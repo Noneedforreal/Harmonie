@@ -24,15 +24,37 @@
   <div id="boot" class="boot"><div class="logo">harmonie<i>.</i></div><p id="bootMsg"></p></div>
 
   <section id="welcome" class="welcome" hidden>
-    <form id="hello" class="hello" autocomplete="off">
+    <form id="hello" class="hello">
       <div class="logo big">harmonie<i>.</i></div>
       <p class="lede">Messages and calls that travel straight from your device to your friends'.</p>
       <div id="helloAv" class="hello-av"></div>
       <label for="helloName">What should friends call you?</label>
       <input id="helloName" maxlength="40" required placeholder="Your name" autocomplete="nickname" enterkeyhint="go">
       <div class="swatches" id="helloColors" role="radiogroup" aria-label="Colour"></div>
+      <input type="text" id="helloUser" autocomplete="username" hidden>
+      <label for="helloPw" class="pw-only">Choose a password</label>
+      <input id="helloPw" class="pw-only" type="password" placeholder="At least 8 characters" autocomplete="new-password">
+      <input id="helloPw2" class="pw-only" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go">
+      <label class="check pw-only"><input type="checkbox" id="helloStay"> Stay signed in on this device</label>
+      <p class="err" id="helloErr" role="alert" hidden></p>
       <button class="btn primary wide" id="helloGo">Start</button>
-      <p class="fine" id="helloNote">No account, and no server keeping your chats: everything stays on this device.</p>
+      <p class="fine" id="helloNote">No account and no server keeping your chats. Your password locks harmonie and encrypts everything it keeps on this device. It can’t be recovered, so keep it somewhere safe.</p>
+    </form>
+  </section>
+
+  <section id="auth" class="welcome" hidden>
+    <form id="authForm" class="hello">
+      <div class="logo">harmonie<i>.</i></div>
+      <div id="authAv" class="hello-av"></div>
+      <h1 id="authTitle" class="auth-t"></h1>
+      <p id="authSub" class="lede"></p>
+      <input type="text" id="authUser" autocomplete="username" hidden>
+      <input id="authPw" type="password" required aria-label="Password" autocomplete="current-password" enterkeyhint="go">
+      <input id="authPw2" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go" hidden>
+      <label class="check"><input type="checkbox" id="authStay"> Stay signed in on this device</label>
+      <p class="err" id="authErr" role="alert" hidden></p>
+      <button class="btn primary wide" id="authGo">Sign in</button>
+      <button type="button" class="link" id="authForgot">Forgot your password?</button>
     </form>
   </section>
 

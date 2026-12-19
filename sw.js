@@ -1,6 +1,7 @@
-// Keeps harmonie installable and opening offline. Always tries the network
-// first, so a new version is picked up on the next load.
-const CACHE = 'harmonie-v1';
+// Keeps harmonie installable and opening offline. Always asks the network
+// first (checking with the server, never trusting the browser cache), so a new
+// version is picked up on the next load and its files always match.
+const CACHE = 'harmonie-v2';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/net.js', 'js/call.js', 'js/ui.js', 'js/store.js',
@@ -21,8 +22,9 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const r = e.request;
   if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
+  const fresh = r.mode === 'navigate' ? new Request(r.url, { cache: 'no-cache' }) : new Request(r, { cache: 'no-cache' });
   e.respondWith(
-    fetch(r)
+    fetch(fresh)
       .then(res => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(r, copy)); }
         return res;

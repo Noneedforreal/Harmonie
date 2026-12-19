@@ -1,11 +1,14 @@
 // harmonie: app state, logic and rendering.
 
-import { db, uid, makeKeys, loadSigner, idFromPub, ID_RE } from './store.js';
+import {
+  db, uid, makeKeys, loadSigner, idFromPub, ID_RE,
+  makeVault, openVault, changePassword, remember, forget, isRemembered, openRemembered, sealAll, isUnlocked,
+} from './store.js';
 import * as net from './net.js';
 import * as rtc from './call.js';
 import {
   $, $$, esc, icon, avatar, COLORS, safeColor, safeImg, initials, fmtTime, fmtDay, ago, fmtDur, fmtClock,
-  fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, menu, closeMenu, sfx, notify,
+  fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx, notify,
 } from './ui.js';
 import qrcode from '../vendor/qrcode.mjs';
 
@@ -65,7 +68,7 @@ function presence(pid) {
 function statusText(pid) {
   const c = S.contacts[pid];
   if (!c) return '';
-  if (c.friend && !c.they) return c.name ? 'Friend request sent' : 'Waiting for them to come online';
+  if (c.friend && !c.they) return c.key ? (net.isOnline(pid) ? 'Connecting…' : 'Friends as soon as they are online') : c.name ? 'Friend request sent' : 'Waiting for them to come online';
   if (!c.friend && c.they) return 'Wants to be friends';
   if (inCallAnywhere(pid)) return 'In a call';
   const p = presence(pid);
@@ -93,15 +96,19 @@ const convAv = (cv, size) => (cv.kind === 'dm' ? ringAv(others(cv)[0], size) : g
 
 /* ---------- persistence ---------- */
 
+// Changes are written within a quarter second, however busy things get.
 const dirty = new Set();
 let saveT = 0;
 function save(...keys) {
   keys.forEach(k => dirty.add(k));
-  clearTimeout(saveT);
-  saveT = setTimeout(flushSave, 250);
+  saveT ||= setTimeout(flushSave, 250);
 }
-async function flushSave() {
-  for (const k of [...dirty]) { dirty.delete(k); await db.put('kv', S[k], k); }
+function flushSave() {
+  clearTimeout(saveT);
+  saveT = 0;
+  const keys = [...dirty];
+  dirty.clear();
+  return Promise.all(keys.map(k => db.put('kv', S[k], k))).catch(e => console.error(e));
 }
 
 function insert(list, m) {
@@ -125,19 +132,28 @@ async function main() {
     $('#bootMsg').textContent = 'harmonie needs a secure (https) address and a modern browser.';
     return;
   }
+  if (await stalePage()) return;
   setViewport();
+  // Nothing on this device can be read until it is unlocked with your password.
+  const vault = await db.get('kv', 'vault');
+  $('#boot').hidden = true;
+  if (vault) {
+    if (!(await openRemembered())) await signIn(vault);
+    if (vault.sealed === false) await finishSealing(vault);
+  } else if (await db.get('kv', 'me')) await protect(await db.get('kv', 'me'));
   let me0 = await db.get('kv', 'me'), keys = await db.get('kv', 'keys');
+  if (!me0 || !keys) ({ me: me0, keys } = await welcome());
+  staySignedIn = await isRemembered();
   Object.assign(S.settings, (await db.get('kv', 'settings')) || {});
   takeServerFromLink(true);
-  $('#boot').hidden = true;
-  if (!me0 || !keys) ({ me: me0, keys } = await welcome());
   S.me = me0;
   S.keys = keys;
+  if (!S.me.inv) { S.me.inv = uid(16); save('me'); }
   await loadSigner(keys.priv);
   S.contacts = (await db.get('kv', 'contacts')) || {};
   S.convs = (await db.get('kv', 'convs')) || {};
   S.blocked = (await db.get('kv', 'blocked')) || [];
-  try { S.drafts = JSON.parse(localStorage.getItem('harmonie.drafts') || '{}'); } catch {}
+  S.drafts = (await db.get('kv', 'drafts')) || {};
   for (const m of await db.all('msgs')) { msgsOf(m.conv).push(m); S.index.set(m.id, m); }
   for (const k in S.msgs) S.msgs[k].sort((a, b) => a.ts - b.ts);
   for (const l of Object.values(S.msgs)) S.clock = Math.max(S.clock, l.at(-1)?.ts || 0);
@@ -163,10 +179,51 @@ async function main() {
   registerSW();
 }
 
+// Right after an update a browser can, for a few minutes, pair a cached page from
+// the old version with this script. Fetch every file fresh and start again, once.
+async function stalePage() {
+  if ($('#auth')) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
+  if (sessionStorage.getItem('harmonie.refreshed')) return false;
+  sessionStorage.setItem('harmonie.refreshed', '1');
+  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/call.js', 'js/ui.js'];
+  await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
+  location.reload();
+  return true;
+}
+
+let staySignedIn = false;
+const PW_MIN = 8;
+// Enter in a field moves on to the next one while that one is still empty.
+function nextOnEnter(input, next) {
+  input.addEventListener('keydown', e => {
+    const n = next();
+    if (e.key !== 'Enter' || e.isComposing || !n || n.value || !input.value.trim()) return;
+    e.preventDefault();
+    n.focus();
+  });
+}
+function pwProblem(pw, pw2) {
+  if (pw.length < PW_MIN) return `Use at least ${PW_MIN} characters.`;
+  if (pw !== pw2) return 'The two passwords are not the same.';
+  return '';
+}
+function showErr(el, text) {
+  el.textContent = text;
+  el.hidden = !text;
+  if (text) { el.closest('form').classList.remove('shake'); void el.offsetWidth; el.closest('form').classList.add('shake'); }
+}
+
 function welcome() {
   return new Promise(resolve => {
-    const w = $('#welcome'), nameIn = $('#helloName');
+    const w = $('#welcome'), nameIn = $('#helloName'), pwIn = $('#helloPw'), pw2In = $('#helloPw2');
+    // Already unlocked means set-up was interrupted after the password was chosen.
+    const needPw = !isUnlocked();
+    for (const el of $$('.pw-only', w)) el.hidden = !needPw;
+    pwIn.required = pw2In.required = needPw;
+    nameIn.enterKeyHint = needPw ? 'next' : 'go';
     w.hidden = false;
+    nextOnEnter(nameIn, () => needPw && pwIn);
+    nextOnEnter(pwIn, () => pw2In);
     let color = COLORS[Math.floor(Math.random() * 9)];
     const draw = () => {
       $('#helloAv').innerHTML = avatar({ name: nameIn.value.trim() || '?', color }, 92);
@@ -174,8 +231,17 @@ function welcome() {
         `<button type="button" role="radio" aria-checked="${c === color}" aria-label="Colour" style="--c:${c}" data-c="${c}"></button>`).join('');
     };
     draw();
-    if (linkFriend()) $('#helloNote').textContent = 'A friend sent you this link. Pick a name and you will be connected to them.';
-    nameIn.addEventListener('input', () => { $('#helloAv').innerHTML = avatar({ name: nameIn.value.trim() || '?', color }, 92); });
+    if (linkFriend()) {
+      const who = nameHint(linkParams()) || 'A friend';
+      $('#hello .lede').textContent = linkKey(linkParams())
+        ? `${who} invited you. Set up harmonie and you are friends straight away.`
+        : `${who} invited you. Set up harmonie to send them a friend request.`;
+    }
+    if (!needPw) $('#helloNote').textContent = 'No account, and no server keeping your chats: everything stays on this device.';
+    nameIn.addEventListener('input', () => {
+      $('#helloAv').innerHTML = avatar({ name: nameIn.value.trim() || '?', color }, 92);
+      $('#helloUser').value = nameIn.value.trim();
+    });
     $('#helloColors').addEventListener('click', e => {
       const b = e.target.closest('[data-c]');
       if (b) { color = b.dataset.c; draw(); }
@@ -184,16 +250,107 @@ function welcome() {
       e.preventDefault();
       const name = nameIn.value.trim().slice(0, 40);
       if (!name) { nameIn.focus(); return; }
+      if (needPw) {
+        const bad = pwProblem(pwIn.value, pw2In.value);
+        showErr($('#helloErr'), bad);
+        if (bad) { (pwIn.value.length < PW_MIN ? pwIn : pw2In).focus(); return; }
+      }
       $('#helloGo').disabled = true;
       $('#helloGo').textContent = 'Setting up…';
+      if (needPw) {
+        const vault = await makeVault(pwIn.value, { name, color });
+        await db.put('kv', vault, 'vault');
+        if ($('#helloStay').checked) await remember();
+      }
+      pwIn.value = pw2In.value = '';
       const keys = await makeKeys();
-      const me0 = { id: await idFromPub(keys.pub), name, color, status: '', avatar: '', v: now() };
+      const me0 = { id: await idFromPub(keys.pub), name, color, status: '', avatar: '', v: now(), inv: uid(16) };
       await db.put('kv', keys, 'keys');
       await db.put('kv', me0, 'me');
       w.hidden = true;
       resolve({ me: me0, keys });
     });
     setTimeout(() => nameIn.focus(), 60);
+  });
+}
+
+// The sign-in screen. mode 'in': unlock with the password. mode 'set': choose one
+// (for harmonie set up before passwords existed).
+function authScreen(mode, hint, onSubmit) {
+  return new Promise(resolve => {
+    const a = $('#auth'), form = $('#authForm'), pw = $('#authPw'), pw2 = $('#authPw2'), go = $('#authGo');
+    const setting = mode === 'set', first = hint?.name ? firstName(hint.name) : '';
+    $('#authAv').innerHTML = avatar({ name: hint?.name || '?', color: hint?.color || '#8a8f98' }, 84);
+    $('#authTitle').textContent = setting ? 'Protect harmonie with a password' : `Welcome back${first ? ', ' + first : ''}`;
+    $('#authSub').textContent = setting
+      ? 'Your password locks harmonie and encrypts everything it keeps on this device. It can’t be recovered, so keep it somewhere safe.'
+      : 'Enter your password to unlock harmonie on this device.';
+    $('#authUser').value = hint?.name || '';
+    pw.autocomplete = setting ? 'new-password' : 'current-password';
+    pw.placeholder = setting ? `New password (at least ${PW_MIN} characters)` : 'Password';
+    pw2.hidden = !setting;
+    pw2.required = setting;
+    $('#authForgot').hidden = setting;
+    go.textContent = setting ? 'Protect harmonie' : 'Sign in';
+    a.hidden = false;
+    if (setting) nextOnEnter(pw, () => pw2);
+    setTimeout(() => pw.focus(), 60);
+    $('#authForgot').onclick = forgotSheet;
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const bad = setting ? pwProblem(pw.value, pw2.value) : pw.value ? '' : 'Enter your password.';
+      showErr($('#authErr'), bad);
+      if (bad) return;
+      go.disabled = true;
+      go.textContent = setting ? 'Encrypting…' : 'Unlocking…';
+      const ok = await onSubmit(pw.value);
+      go.disabled = false;
+      go.textContent = setting ? 'Protect harmonie' : 'Sign in';
+      if (!ok) { showErr($('#authErr'), 'That password is not right.'); pw.select(); return; }
+      if ($('#authStay').checked) await remember();
+      pw.value = pw2.value = '';
+      a.hidden = true;
+      resolve();
+    };
+  });
+}
+
+const signIn = vault => authScreen('in', vault.hint, pw => openVault(vault, pw));
+
+async function protect(me0) {
+  await authScreen('set', me0, async pw => {
+    const vault = await makeVault(pw, { name: me0.name, color: me0.color });
+    vault.sealed = false; // the header goes first, so an interrupted switch can resume
+    await db.put('kv', vault, 'vault');
+    await finishSealing(vault);
+    return true;
+  });
+}
+
+// Encrypt everything that was stored before the password existed.
+async function finishSealing(vault) {
+  await sealAll();
+  try {
+    const old = JSON.parse(localStorage.getItem('harmonie.drafts') || 'null');
+    if (old) await db.put('kv', old, 'drafts');
+    localStorage.removeItem('harmonie.drafts');
+  } catch {}
+  vault.sealed = true;
+  await db.put('kv', vault, 'vault');
+}
+
+function forgotSheet() {
+  const el = sheet(`<h2>Forgot your password?</h2>
+    <p class="sub">It can’t be recovered. Your password is the only key to what harmonie keeps on this device, and it never leaves it.</p>
+    <p class="sub">You can erase harmonie here and start again. You get a new identity, so your friends have to add you again, and your old messages are gone from this device.</p>
+    <div class="actions"><button class="btn" data-close autofocus>Keep trying</button><button class="btn danger-fill" data-x="erase">Erase and start again</button></div>`);
+  let armed = false;
+  el.addEventListener('click', async e => {
+    if (!e.target.closest('[data-x="erase"]')) return;
+    if (!armed) { armed = true; e.target.closest('button').textContent = 'Tap again to erase'; return; }
+    await db.wipe();
+    try { localStorage.removeItem('harmonie.drafts'); } catch {}
+    location.reload();
   });
 }
 
@@ -221,11 +378,14 @@ function parseServer(u) {
     return { host: x.hostname, port: +x.port || (x.protocol === 'https:' ? 443 : 80), path: x.pathname || '/', secure: x.protocol === 'https:' };
   } catch { return null; }
 }
+// Your link carries a private invite key: whoever opens it becomes your friend
+// without you having to accept. Resetting the key turns old links back into requests.
 function myLink() {
   const srv = serverUrl();
   const n = encodeURIComponent(S.me.name.slice(0, 40));
-  return `${location.origin}${location.pathname}#add=${me()}&n=${n}${srv ? '&srv=' + encodeURIComponent(srv) : ''}`;
+  return `${location.origin}${location.pathname}#add=${me()}&n=${n}&k=${S.me.inv}${srv ? '&srv=' + encodeURIComponent(srv) : ''}`;
 }
+const linkKey = q => (/^[a-z2-7]{8,40}$/.test(q.get('k') || '') ? q.get('k') : '');
 // A link can carry the introduction server its sender uses.
 function takeServerFromLink(early) {
   const srv = linkParams().get('srv');
@@ -247,7 +407,7 @@ function handleHash() {
   if (!location.hash) return;
   if (takeServerFromLink(false)) net.boot();
   const id = linkFriend();
-  if (id) addFriend(id, nameHint(linkParams()));
+  if (id) addFriend(id, nameHint(linkParams()), linkKey(linkParams()));
   history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -284,7 +444,7 @@ function onReady(pid, pub) {
   c.pub = pub;
   save('contacts');
   net.send(pid, { t: 'prof', p: profile() });
-  net.send(pid, { t: 'rel', f: !!c.friend });
+  net.send(pid, relPkt(c));
   net.send(pid, { t: 'pres', s: myState });
   for (const cv of Object.values(S.convs)) {
     if (cv.left || !cv.members.includes(pid)) continue;
@@ -325,7 +485,8 @@ async function onPacket(pid, d) {
   if (S.blocked.includes(pid) || !S.contacts[pid]) return;
   switch (d.t) {
     case 'prof': return gotProfile(pid, d.p);
-    case 'rel': return gotRel(pid, !!d.f);
+    case 'rel': return gotRel(pid, !!d.f, d.k);
+    case 'kx': return gotOldKey(pid);
     case 'pres':
       S.pres[pid] = d.s === 'away' ? 'away' : 'active';
       paint('dock', 'top', 'home');
@@ -358,9 +519,30 @@ function gotProfile(pid, p) {
   paint('dock', 'top', 'feed', 'home', 'stage');
 }
 
-function gotRel(pid, f) {
+function gotRel(pid, f, k) {
   const c = S.contacts[pid], was = c.they;
   c.they = f;
+  if (f) delete c.key;
+  if (f && !c.friend && typeof k === 'string' && k === S.me.inv) {
+    // They opened your link or scanned your code: no request, you are friends.
+    c.friend = true;
+    ensureDm(pid);
+    save('contacts');
+    net.send(pid, { t: 'rel', f: true });
+    net.flush(pid);
+    const who = c.name || 'Someone';
+    const showingCode = addSheetEl?.isConnected && sheetOpen();
+    if (showingCode) closeSheet();
+    if (showingCode || !S.conv) openConv(ensureDm(pid).id);
+    toast(`${who} opened your link. You are now friends.`, { key: 'fr:' + pid, action: S.conv === dmId(pid) ? '' : 'Say hi', onAction: () => openFriend(pid) });
+    if (S.settings.sounds) sfx.msg();
+    notify(`${who} is now your friend`, 'They opened your harmonie link', dmId(pid));
+    paint('dock', 'top', 'composer', 'feed', 'home');
+    updateTitle();
+    return;
+  }
+  // A key from a link you have since replaced: it becomes an ordinary request.
+  if (f && !c.friend && typeof k === 'string') net.send(pid, { t: 'kx' });
   save('contacts');
   if (f && !was) {
     net.flush(pid); // anything they could not accept before goes out now
@@ -374,6 +556,15 @@ function gotRel(pid, f) {
   }
   paint('dock', 'top', 'composer', 'feed', 'home');
   updateTitle();
+}
+
+function gotOldKey(pid) {
+  const c = S.contacts[pid];
+  if (!c.key || c.they) return;
+  delete c.key;
+  save('contacts');
+  toast(`${cap(c.name || 'your friend')} has a new link since then, so they need to accept your request.`, { key: 'fr:' + pid, ms: 7000 });
+  paint('dock', 'top', 'feed', 'home');
 }
 
 function canPost(pid, cid) {
@@ -689,7 +880,7 @@ function typed() {
 
 /* ---------- friends & groups ---------- */
 
-function addFriend(id, hint) {
+function addFriend(id, hint, key) {
   if (!ID_RE.test(id || '')) { toast('That does not look like a harmonie link'); return; }
   if (id === me()) { toast('That is your own link. Send it to a friend.'); return; }
   untoast('fr:' + id);
@@ -698,14 +889,19 @@ function addFriend(id, hint) {
   const c = S.contacts[id] ||= { id, name: '', color: '#8a8f98', avatar: '', status: '', v: 0, friend: false, they: false, added: now() };
   // The name from their link shows until their own profile replaces it (v -1 loses to any real one).
   if (hint && !c.name) Object.assign(c, { name: hint, v: -1 });
-  if (c.friend) { toast(`${c.name || 'They'} ${c.name ? 'is' : 'are'} already in your friends`); openConv(ensureDm(id).id); return; }
+  if (key && !c.they) c.key = key;
+  const name = c.name || 'your friend';
+  if (c.friend && c.they) { toast(`${cap(name)} is already in your friends`); openConv(ensureDm(id).id); return; }
   c.friend = true;
   save('contacts');
-  if (net.isOnline(id)) net.send(id, { t: 'rel', f: true });
+  if (net.isOnline(id)) net.send(id, relPkt(c));
   else net.poke(id);
-  toast(c.they ? `You and ${c.name} are now friends` : c.name ? `Friend request sent to ${c.name}` : 'Friend added. They will light up as soon as they are online.', { key: 'fr:' + id });
-  paint('dock', 'home', 'top');
+  toast(c.they ? `You and ${name} are now friends` : c.key ? `Connecting you with ${name}…` : `Friend request sent to ${name}`, { key: 'fr:' + id });
+  openConv(ensureDm(id).id);
 }
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+// Until they have us as a friend too, we show them the key from their link.
+const relPkt = c => (c.friend && !c.they && c.key ? { t: 'rel', f: true, k: c.key } : { t: 'rel', f: !!c.friend });
 
 function acceptFriend(pid) {
   untoast('fr:' + pid);
@@ -984,6 +1180,7 @@ function activity() {
   document.addEventListener('visibilitychange', () => {
     checkState();
     if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); }
+    else if (dirty.size) flushSave(); // the page may be closing
   });
   addEventListener('focus', () => { checkState(); markReadSoon(); });
   addEventListener('blur', () => checkState());
@@ -1281,7 +1478,7 @@ function renderHome() {
       <div class="qr">${qrSvg(link)}</div>
       <div class="inv-t">
         <h2>${friends.length ? 'Invite more friends' : 'Add your first friend'}</h2>
-        <p>Send them your link, or let them point their phone camera at this code. When they open it, you are connected: no accounts, no phone numbers.</p>
+        <p>Send them your link, or let them point their phone camera at this code. When they open it, you are friends right away: no accounts, no phone numbers.</p>
         <div class="linkbox"><input class="input" readonly value="${esc(link)}" aria-label="Your harmonie link"><button class="btn primary" data-act="copylink">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn" data-act="sharelink">${icon('share')}Share</button>` : ''}</div>
         <button class="link" data-act="add">Got a friend's link? Add it here</button>
       </div>
@@ -1376,7 +1573,7 @@ function intro(cv) {
   const pid = others(cv)[0], c = S.contacts[pid] || {};
   const n = known(pid) || 'your friend';
   const note = !c.friend ? 'You are not friends.' :
-    !c.they ? (c.name ? `Waiting for ${n} to accept your request. You can write already: messages are delivered once they accept.` : 'Waiting for your friend to open harmonie for the first time.') :
+    !c.they ? (c.key ? `You opened ${n}’s link, so you are friends as soon as you are both online. You can write already.` : c.name ? `Waiting for ${n} to accept your request. You can write already: messages are delivered once they accept.` : 'Waiting for your friend to open harmonie for the first time.') :
       `This chat is just you and ${n}. Messages and calls go directly between your devices.`;
   return `<div class="intro"><span class="ring ${presence(pid)}">${avatar(c, 76)}</span><h2>${esc(c.name || 'New friend')}</h2><p>${esc(note)}</p></div>`;
 }
@@ -1452,7 +1649,7 @@ function receipt(cv, m) {
   let t;
   if (cv.kind === 'dm') {
     const p = oth[0], n = known(p) || 'your friend';
-    t = read.length ? 'Seen' : dl.length ? 'Delivered' : !mutual(p) ? `Delivered once ${n} accepts your request` : net.isOnline(p) ? 'Sending…' : `Waiting for ${n} to come online`;
+    t = read.length ? 'Seen' : dl.length ? 'Delivered' : !mutual(p) ? (contact(p)?.key ? `Delivered once ${n} is online` : `Delivered once ${n} accepts your request`) : net.isOnline(p) ? 'Sending…' : `Waiting for ${n} to come online`;
   } else {
     t = read.length === oth.length ? 'Seen by everyone' : read.length ? `Seen by ${read.map(p => firstName(nameOf(p))).join(', ')}` :
       dl.length === oth.length ? 'Delivered' : dl.length ? `Delivered to ${dl.length} of ${oth.length}` : 'Waiting for the group to come online';
@@ -1507,7 +1704,7 @@ function autosize() {
 }
 function afterType() { autosize(); syncSend(); }
 
-function saveDrafts() { try { localStorage.setItem('harmonie.drafts', JSON.stringify(S.drafts)); } catch {} }
+const saveDrafts = () => save('drafts');
 
 function addTray(files) {
   const cv = cur();
@@ -1816,23 +2013,26 @@ function groupSheet(cv) {
   });
 }
 
+let addSheetEl = null;
 function addSheet() {
-  const link = myLink();
-  const el = sheet(`<h2>Add friends</h2>
-    <p class="sub">Send your link to a friend, or let them scan this code with their phone's camera.</p>
+  let link = myLink();
+  const el = addSheetEl = sheet(`<h2>Add friends</h2>
+    <p class="sub">Send your link to a friend, or let them scan this code with their phone's camera. Whoever opens it becomes your friend straight away.</p>
     <div class="invite small"><div class="qr">${qrSvg(link)}</div>
       <div class="inv-t"><div class="linkbox"><input class="input" readonly value="${esc(link)}" aria-label="Your link"><button class="btn primary" data-x="copy">${icon('copy')}Copy</button></div>
-      ${navigator.share ? `<button class="btn" data-x="share">${icon('share')}Share link</button>` : ''}</div></div>
+      ${navigator.share ? `<button class="btn" data-x="share">${icon('share')}Share link</button>` : ''}
+      <button class="link reset" data-x="reset">Shared it with the wrong person? Get a new link</button></div></div>
     <div class="field"><label for="code">Got a friend's link?</label><div class="rowx"><input class="input" id="code" placeholder="Paste it here" autocomplete="off"><button class="btn primary" data-x="addcode">Add</button></div></div>
     <button class="crow" data-x="group"><span class="av sq ico" style="--s:44px;--c:#2a2c31">${icon('users')}</span><span class="tx"><b>Start a group</b><small>Chat and call with several friends at once</small></span></button>`);
   const addCode = () => {
     const v = el.querySelector('#code').value.trim();
     const id = (/h[a-z2-7]{25}/.exec(v) || [])[0];
     if (!id) { toast('Paste the whole link your friend sent you'); return; }
-    let hint = '';
+    let hint = '', key = '';
     try {
       const q = new URLSearchParams(new URL(v).hash.slice(1));
       hint = nameHint(q);
+      key = linkKey(q);
       const srv = q.get('srv');
       if (srv && srv !== serverUrl()) {
         const s = parseServer(srv);
@@ -1840,13 +2040,22 @@ function addSheet() {
       }
     } catch {}
     closeSheet();
-    addFriend(id, hint);
+    addFriend(id, hint, key);
   };
   el.querySelector('#code').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addCode(); } });
   el.addEventListener('click', e => {
     const x = e.target.closest('[data-x]')?.dataset.x;
     if (x === 'copy') copy(link, 'Link copied');
     else if (x === 'share') navigator.share({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: link }).catch(() => {});
+    else if (x === 'reset') {
+      S.me.inv = uid(16);
+      save('me');
+      link = myLink();
+      el.querySelector('.qr').innerHTML = qrSvg(link);
+      el.querySelector('.linkbox .input').value = link;
+      paint('home');
+      toast('New link ready. Old links now only send a friend request.');
+    }
     else if (x === 'addcode') addCode();
     else if (x === 'group') newGroupSheet();
   });
@@ -1939,8 +2148,55 @@ async function resizeAvatar(file) {
 function broadcastProfile() {
   S.me.v = now();
   save('me');
+  updateHint();
   for (const pid of onlinePeers()) net.send(pid, { t: 'prof', p: profile() });
   paint('dock', 'home', 'stage');
+}
+
+async function updateHint() {
+  const vault = await db.get('kv', 'vault');
+  if (!vault || (vault.hint?.name === S.me.name && vault.hint?.color === S.me.color)) return;
+  vault.hint = { name: S.me.name, color: S.me.color };
+  await db.put('kv', vault, 'vault');
+}
+
+function passwordSheet() {
+  const el = sheet(`<h2>Change password</h2>
+    <p class="sub">Your messages stay as they are. Only the key that unlocks them changes.</p>
+    <form id="pwForm">
+      <input type="text" autocomplete="username" value="${esc(S.me.name)}" hidden>
+      <div class="field"><label for="pwOld">Current password</label><input class="input" type="password" id="pwOld" autocomplete="current-password" required autofocus></div>
+      <div class="field"><label for="pwNew">New password</label><input class="input" type="password" id="pwNew" autocomplete="new-password" placeholder="At least ${PW_MIN} characters" required></div>
+      <div class="field"><label for="pwNew2">Type the new one again</label><input class="input" type="password" id="pwNew2" autocomplete="new-password" required></div>
+      <p class="err" id="pwErr" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="pwGo">Change password</button></div>
+    </form>`);
+  const q = s => el.querySelector(s);
+  nextOnEnter(q('#pwOld'), () => q('#pwNew'));
+  nextOnEnter(q('#pwNew'), () => q('#pwNew2'));
+  q('#pwForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const old = q('#pwOld').value, pw = q('#pwNew').value;
+    const bad = pwProblem(pw, q('#pwNew2').value) || (pw === old ? 'That is the password you have now.' : '');
+    showErr(q('#pwErr'), bad);
+    if (bad) return;
+    q('#pwGo').disabled = true;
+    q('#pwGo').textContent = 'Changing…';
+    const next = await changePassword(await db.get('kv', 'vault'), old, pw);
+    q('#pwGo').disabled = false;
+    q('#pwGo').textContent = 'Change password';
+    if (!next) { showErr(q('#pwErr'), 'The current password is not right.'); q('#pwOld').select(); return; }
+    await db.put('kv', next, 'vault');
+    closeSheet();
+    toast('Password changed');
+  });
+}
+
+async function lockNow() {
+  rtc.leave();
+  await flushSave();
+  await forget();
+  location.reload();
 }
 
 function settingsSheet() {
@@ -1961,6 +2217,10 @@ function settingsSheet() {
     <label class="sw"><span>Sounds</span><input type="checkbox" id="sSounds" ${s.sounds ? 'checked' : ''}><i></i></label>
     ${notifOk ? `<label class="sw"><span>Notifications while harmonie is in the background</span><input type="checkbox" id="sNotify" ${s.notify && Notification.permission === 'granted' ? 'checked' : ''}><i></i></label>` : ''}
     <label class="sw"><span>Read receipts</span><input type="checkbox" id="sReceipts" ${s.receipts ? 'checked' : ''}><i></i></label>
+    <h3>Security</h3>
+    <p class="sub">Your password encrypts everything harmonie keeps on this device.</p>
+    <label class="sw"><span>Stay signed in on this device</span><input type="checkbox" id="sStay" ${staySignedIn ? 'checked' : ''}><i></i></label>
+    <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
     <details class="adv"><summary>Connection</summary>
       <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly.</p>
       <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
@@ -1989,6 +2249,10 @@ function settingsSheet() {
   });
   el.querySelector('#sSounds').addEventListener('change', e => { s.sounds = e.target.checked; save('settings'); });
   el.querySelector('#sReceipts').addEventListener('change', e => { s.receipts = e.target.checked; save('settings'); });
+  el.querySelector('#sStay').addEventListener('change', async e => {
+    staySignedIn = e.target.checked;
+    await (staySignedIn ? remember() : forget());
+  });
   el.querySelector('#sNotify')?.addEventListener('change', async e => {
     if (!e.target.checked) { s.notify = false; save('settings'); return; }
     const p = await Notification.requestPermission().catch(() => 'denied');
@@ -2012,6 +2276,8 @@ function settingsSheet() {
     else if (x === 'nophoto') { S.me.avatar = ''; broadcastProfile(); redrawAv(); e.target.remove(); }
     else if (x === 'copy') copy(myLink(), 'Link copied');
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
+    else if (x === 'pw') passwordSheet();
+    else if (x === 'lock') lockNow();
     else if (x === 'reconnect') {
       const srv = el.querySelector('#sServer').value.trim();
       const parsed = srv ? parseServer(srv) : null;
@@ -2038,7 +2304,7 @@ function bind() {
   document.addEventListener('click', onClick);
   $('#composer').addEventListener('submit', e => { e.preventDefault(); submit(); });
   const ta = $('#text');
-  ta.addEventListener('input', () => { afterType(); typed(); if (S.conv && !S.edit) S.drafts[S.conv] = ta.value; });
+  ta.addEventListener('input', () => { afterType(); typed(); if (S.conv && !S.edit) { S.drafts[S.conv] = ta.value; saveDrafts(); } });
   ta.addEventListener('blur', saveDrafts);
   ta.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse()) { e.preventDefault(); submit(); }
