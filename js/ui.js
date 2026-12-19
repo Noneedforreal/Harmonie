@@ -1,0 +1,258 @@
+// UI helpers: icons, avatars, text formatting, toasts, sheets, menus, sounds.
+
+export const $ = (s, el = document) => el.querySelector(s);
+export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------- icons (24px grid, stroked) ---------- */
+
+const P = d => `<path d="${d}"/>`;
+const PHONE = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z';
+const ICONS = {
+  phone: P(PHONE),
+  hangup: `<g transform="rotate(135 12 12)">${P(PHONE)}</g>`,
+  video: '<rect x="2" y="6" width="14" height="12" rx="2.5"/>' + P('M16 10.5l6-3.5v10l-6-3.5'),
+  videoOff: '<rect x="2" y="6" width="14" height="12" rx="2.5"/>' + P('M16 10.5l6-3.5v10l-6-3.5M2 2l20 20'),
+  mic: P('M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3'),
+  micOff: P('M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M3 3l18 18'),
+  screen: '<rect x="2" y="3" width="20" height="14" rx="2"/>' + P('M8 21h8M12 17v4'),
+  plus: P('M12 5v14M5 12h14'),
+  clip: P('M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5'),
+  smile: '<circle cx="12" cy="12" r="10"/>' + P('M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01'),
+  send: P('M5 12h14M13 6l6 6-6 6'),
+  reply: P('M9 17l-5-5 5-5M20 18v-2a4 4 0 0 0-4-4H4'),
+  edit: P('M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'),
+  trash: P('M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2'),
+  x: P('M18 6L6 18M6 6l12 12'),
+  check: P('M20 6L9 17l-5-5'),
+  search: '<circle cx="11" cy="11" r="7"/>' + P('M21 21l-4.3-4.3'),
+  sliders: P('M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'),
+  users: P('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8') + '<circle cx="9" cy="7" r="4"/>',
+  userPlus: P('M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M20 8v6M23 11h-6') + '<circle cx="8.5" cy="7" r="4"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/>' + P('M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'),
+  share: P('M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13'),
+  more: '<circle cx="5" cy="12" r="1.6" class="fl"/><circle cx="12" cy="12" r="1.6" class="fl"/><circle cx="19" cy="12" r="1.6" class="fl"/>',
+  back: P('M15 18l-6-6 6-6'),
+  expand: P('M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'),
+  shrink: P('M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7'),
+  headset: P('M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z'),
+  bell: P('M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0'),
+  bellOff: P('M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0M3 3l18 18'),
+  file: P('M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'),
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>' + P('M21 15l-5-5L5 21'),
+  play: '<path class="fl" d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/>',
+  pause: '<rect class="fl" x="6" y="4" width="4" height="16" rx="1"/><rect class="fl" x="14" y="4" width="4" height="16" rx="1"/>',
+  down: P('M12 5v14M19 12l-7 7-7-7'),
+  download: P('M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3'),
+  leave: P('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9'),
+  qr: P('M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM21 14v.01M14 21v.01'),
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/>' + P('M8 11V7a4 4 0 0 1 8 0v4'),
+  link: P('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'),
+  block: '<circle cx="12" cy="12" r="10"/>' + P('M4.9 4.9l14.2 14.2'),
+  wave: P('M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2'),
+};
+export const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+/* ---------- avatars ---------- */
+
+export const COLORS = ['#ff5a4e', '#ff8a3d', '#f2b134', '#3fbf7f', '#19b9a8', '#3f9cff', '#6c6cff', '#b45fe0', '#e85aa0', '#8a8f98'];
+export const safeColor = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#8a8f98');
+export const safeImg = s => (typeof s === 'string' && s.length < 90000 && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) ? s : '');
+export const initials = name => {
+  const w = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  const s = w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2);
+  return [...s].slice(0, 2).join('').toUpperCase();
+};
+export function avatar(p, size = 40, cls = '') {
+  const img = safeImg(p?.avatar);
+  const st = `--s:${size}px;--c:${safeColor(p?.color)}`;
+  return img
+    ? `<span class="av ${cls}" style="${st}"><img src="${img}" alt=""></span>`
+    : `<span class="av ${cls}" style="${st}">${esc(initials(p?.name))}</span>`;
+}
+
+/* ---------- formatting ---------- */
+
+export const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export function fmtDay(ts) {
+  const d = new Date(ts), n = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(n) - day(d)) / 864e5);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff < 7) return d.toLocaleDateString([], { weekday: 'long' });
+  return d.toLocaleDateString([], { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' });
+}
+export function ago(ts) {
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  return fmtDay(ts).toLowerCase();
+}
+export const fmtDur = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const fmtClock = ms => {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600);
+  return (h ? h + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
+};
+export const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+
+const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/g;
+function inline(s) {
+  return s
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?])/g, '$1<b>$2</b>')
+    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?])/g, '$1<i>$2</i>')
+    .replace(/(^|[\s(])~([^~\n]+)~(?=$|[\s).,!?])/g, '$1<s>$2</s>');
+}
+// Escapes first, then adds links and light formatting (*bold* _italic_ ~strike~ `code`).
+export function markup(text) {
+  const t = esc(text);
+  let out = '', last = 0;
+  for (const m of t.matchAll(URL_RE)) {
+    out += inline(t.slice(last, m.index)) + `<a href="${m[0]}" target="_blank" rel="noopener noreferrer">${m[0]}</a>`;
+    last = m.index + m[0].length;
+  }
+  return (out + inline(t.slice(last))).replace(/\n/g, '<br>');
+}
+const seg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter() : null;
+export function bigEmoji(text) {
+  const t = (text || '').trim();
+  if (!t || t.length > 40 || !/^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]+$/u.test(t) || !/\p{Extended_Pictographic}/u.test(t)) return false;
+  const n = seg ? [...seg.segment(t.replace(/\s/g, ''))].length : [...t].length;
+  return n <= 3;
+}
+
+/* ---------- toasts ---------- */
+
+// opt.key: a newer notice with the same key replaces it, and untoast(key) clears it.
+const keyed = new Map();
+export function toast(text, opt = {}) {
+  const host = $('#toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<span>${esc(text)}</span>` + (opt.action ? `<button>${esc(opt.action)}</button>` : '');
+  const done = () => { el.remove(); if (opt.key && keyed.get(opt.key) === el) keyed.delete(opt.key); };
+  el.addEventListener('click', e => { if (e.target.closest('button')) opt.onAction?.(); done(); });
+  if (opt.key) { keyed.get(opt.key)?.remove(); keyed.set(opt.key, el); }
+  host.append(el);
+  setTimeout(() => el.classList.add('out'), opt.ms || 4200);
+  setTimeout(done, (opt.ms || 4200) + 400);
+  return el;
+}
+export function untoast(key) {
+  keyed.get(key)?.remove();
+  keyed.delete(key);
+}
+
+/* ---------- sheets (dialogs) ---------- */
+
+let sheetClose = null;
+export function sheet(html, opt = {}) {
+  closeSheet();
+  const wrap = document.createElement('div');
+  wrap.className = 'scrim';
+  wrap.innerHTML = `<div class="sheet ${opt.cls || ''}" role="dialog" aria-modal="true">${html}</div>`;
+  $('#layer').append(wrap);
+  const el = wrap.firstElementChild;
+  const close = () => {
+    if (!wrap.isConnected) return;
+    wrap.classList.add('out');
+    setTimeout(() => wrap.remove(), 160);
+    sheetClose = null;
+    opt.onClose?.();
+  };
+  sheetClose = close;
+  wrap.addEventListener('pointerdown', e => { if (e.target === wrap) wrap.dataset.down = '1'; });
+  wrap.addEventListener('click', e => {
+    if (e.target === wrap && wrap.dataset.down) close();
+    delete wrap.dataset.down;
+    if (e.target.closest('[data-close]')) close();
+  });
+  requestAnimationFrame(() => (el.querySelector('[autofocus]') || el.querySelector('input,button:not([data-close])'))?.focus({ preventScroll: true }));
+  return el;
+}
+export function closeSheet() { sheetClose?.(); }
+export const sheetOpen = () => !!sheetClose;
+
+/* ---------- popover menus ---------- */
+
+let menuEl = null;
+export function closeMenu() { menuEl?.remove(); menuEl = null; }
+export function menu(anchor, items, opt = {}) {
+  closeMenu();
+  const el = menuEl = document.createElement('div');
+  el.className = 'menu ' + (opt.cls || '');
+  el.setAttribute('role', 'menu');
+  el.innerHTML = (opt.head || '') + items.filter(Boolean).map((it, i) =>
+    `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''}>${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`).join('');
+  const list = items.filter(Boolean);
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-i]');
+    if (b) { closeMenu(); list[+b.dataset.i].on?.(); }
+  });
+  document.body.append(el);
+  const r = anchor.getBoundingClientRect(), m = el.getBoundingClientRect();
+  let x = opt.align === 'right' ? r.right - m.width : r.left;
+  let y = r.bottom + 6;
+  if (y + m.height > innerHeight - 8) y = r.top - m.height - 6;
+  el.style.left = Math.max(8, Math.min(x, innerWidth - m.width - 8)) + 'px';
+  el.style.top = Math.max(8, y) + 'px';
+  el.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+  opt.onMount?.(el);
+  return el;
+}
+addEventListener('pointerdown', e => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape') { if (menuEl) closeMenu(); else closeSheet(); } });
+
+/* ---------- sound ---------- */
+
+let ac = null;
+export const audioCtx = () => {
+  ac ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state === 'suspended') ac.resume().catch(() => {});
+  return ac;
+};
+export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine' } = {}) {
+  try {
+    const a = audioCtx();
+    if (a.state !== 'running') return;
+    let t = a.currentTime + 0.02;
+    for (const f of freqs) {
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = type;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(a.destination);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+      t += gap;
+    }
+  } catch {}
+}
+// A major chord runs through every sound: it is called harmonie, after all.
+export const sfx = {
+  msg: () => tone([987.8, 1318.5], { dur: 0.16, gap: 0.07, vol: 0.04 }),
+  join: () => tone([523.3, 659.3, 784], { dur: 0.22, gap: 0.08 }),
+  leave: () => tone([784, 659.3, 523.3], { dur: 0.22, gap: 0.08 }),
+  ring: () => tone([523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.06, type: 'triangle' }),
+  out: () => tone([659.3], { dur: 0.08, vol: 0.025 }),
+};
+addEventListener('pointerdown', () => { try { audioCtx(); } catch {} }, { once: true, capture: true });
+
+/* ---------- system notifications ---------- */
+
+export async function notify(title, body, tag) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body, tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { tag } };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration?.();
+    if (reg) return reg.showNotification(title, opts);
+  } catch {}
+  try {
+    const n = new Notification(title, opts);
+    n.onclick = () => { window.focus(); dispatchEvent(new CustomEvent('harmonie:open', { detail: tag })); n.close(); };
+  } catch {}
+}

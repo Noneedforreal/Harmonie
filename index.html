@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>harmonie</title>
+<meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
+<meta name="theme-color" content="#111214">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="harmonie">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+<script src="vendor/peerjs.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="boot" class="boot"><div class="logo">harmonie<i>.</i></div><p id="bootMsg"></p></div>
+
+  <section id="welcome" class="welcome" hidden>
+    <form id="hello" class="hello" autocomplete="off">
+      <div class="logo big">harmonie<i>.</i></div>
+      <p class="lede">Messages and calls that travel straight from your device to your friends'.</p>
+      <div id="helloAv" class="hello-av"></div>
+      <label for="helloName">What should friends call you?</label>
+      <input id="helloName" maxlength="40" required placeholder="Your name" autocomplete="nickname" enterkeyhint="go">
+      <div class="swatches" id="helloColors" role="radiogroup" aria-label="Colour"></div>
+      <button class="btn primary wide" id="helloGo">Start</button>
+      <p class="fine" id="helloNote">No account, and no server keeping your chats: everything stays on this device.</p>
+    </form>
+  </section>
+
+  <div id="shell" class="shell" hidden>
+    <main id="main" class="main">
+      <header id="top" class="top"></header>
+      <div id="banner" class="banner"></div>
+      <section id="stage" class="stage" hidden aria-label="Call"></section>
+      <div id="view" class="view">
+        <div id="home" class="home"></div>
+        <div id="feed" class="feed" aria-live="polite" hidden></div>
+        <button type="button" id="jump" class="jump" data-act="bottom" aria-label="Jump to the latest message" hidden></button>
+      </div>
+      <div id="typing" class="typing" aria-live="polite"></div>
+      <form id="composer" class="composer" autocomplete="off" hidden>
+        <div id="cxBar" class="cx-bar" hidden></div>
+        <div id="tray" class="tray" hidden></div>
+        <div class="cx-row" id="cxRow">
+          <button type="button" class="ib round soft" data-act="attach" data-icon="plus" aria-label="Attach photos or files"></button>
+          <input type="file" id="fileIn" multiple hidden>
+          <div class="cx-field">
+            <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
+            <button type="button" class="ib sm" data-act="emoji" data-icon="smile" aria-label="Emoji"></button>
+          </div>
+          <button type="button" class="ib round soft" id="micBtn" data-act="mic" data-icon="mic" aria-label="Record a voice message"></button>
+          <button type="submit" class="ib round go" id="sendBtn" data-icon="send" aria-label="Send" hidden></button>
+        </div>
+        <div class="cx-rec" id="rec" hidden>
+          <button type="button" class="ib round soft" data-act="recCancel" data-icon="trash" aria-label="Discard recording"></button>
+          <span class="recdot"></span><span id="recTime" class="rec-time">0:00</span>
+          <span id="recLvl" class="rec-lvl"></span>
+          <button type="button" class="ib round go" data-act="recSend" data-icon="send" aria-label="Send voice message"></button>
+        </div>
+        <p class="cx-note" id="cxNote" hidden></p>
+      </form>
+    </main>
+    <nav id="dock" class="dock" aria-label="Friends"></nav>
+  </div>
+
+  <div id="layer"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="drop" class="dropzone" hidden>Drop to send</div>
+</body>
+</html>
