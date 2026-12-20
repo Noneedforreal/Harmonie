@@ -163,6 +163,8 @@ async function state(u) {
         top: txt(document.querySelector('#top')),
         dock: [...document.querySelectorAll('#dock .f')].map(f => txt(f) + (f.classList.contains('on') ? ' (on)' : '') + (f.classList.contains('pending') ? ' (pending)' : '')),
         toasts: [...document.querySelectorAll('.toast')].map(txt),
+        tiles: [...document.querySelectorAll('#dock [data-open]')].map(f => f.getAttribute('title') || f.getAttribute('aria-label') || ''),
+        diag: (() => { try { const d = net.diag([...document.querySelectorAll('#dock [data-open]')].map(f => f.dataset.open)); return { friends: d.friends.map(f => ({ who: f.pid.slice(0, 6), route: f.route, link: f.link, steps: f.steps.map(([t, w]) => `${((Date.now() - t) / 1000).toFixed(1)}s ago ${w}`) })), trail: (d.trail || []).map(([t, w]) => `${((Date.now() - t) / 1000).toFixed(1)}s ago ${w}`) }; } catch (e) { return { error: String(e) }; } })(),
       };
     });
     log(`  ${u.name}: status ${s.status} (${s.engine})`);
@@ -174,6 +176,10 @@ async function state(u) {
     log(`    header: ${s.top}`);
     log(`    friends bar: ${s.dock.join(' / ')}`);
     if (s.toasts.length) log(`    toasts: ${s.toasts.join(' / ')}`);
+    log(`    tiles: ${s.tiles.join(' / ')}`);
+    for (const f of s.diag.friends || []) log(`    ${f.who}: route ${f.route || 'none'}${f.link ? ' ' + JSON.stringify(f.link) : ''}; ${f.steps.join('; ')}`);
+    if ((s.diag.trail || []).length) log(`    packets: ${s.diag.trail.join(' | ')}`);
+    if (s.diag.error) log(`    diag error: ${s.diag.error}`);
   } catch (e) { log(`  ${u.name}: could not read the state (${e.message.split('\n')[0]})`); }
   for (const n of u.notes.slice(-40)) log(`    ${n}`);
 }
@@ -229,7 +235,13 @@ async function crossedRequests(C, D) {
   await reopen(C);
   await addByLink(C, linkD);
   log(`${C.name} sent ${D.name} a request while he was away`);
-  await C.page.waitForTimeout(2000);
+  await C.page.waitForTimeout(1500);
+  log(`  ${C.name} right after: ${JSON.stringify(await C.page.evaluate(async id => {
+    const net = await import('./js/net.js');
+    const d = net.diag([id]);
+    return { status: net.status, toasts: [...document.querySelectorAll('.toast')].map(t => t.innerText.replace(/\s+/g, ' ')), sheet: !!document.querySelector('.sheet'), tile: document.querySelector(`#dock [data-open="${id}"]`)?.getAttribute('title') || null, steps: d.friends[0].steps.map(([t, w]) => w) };
+  }, idD))}`);
+  await C.page.waitForTimeout(500);
   const t = Date.now();
   await reopen(D);
   await friends(D, idC);
