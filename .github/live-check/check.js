@@ -21,6 +21,44 @@ const BLOCK = () => {
   window.RTCPeerConnection = Blocked;
 };
 
+// A microphone and camera for a browser that has none here (WebKit on Linux):
+// a tone that comes and goes like speech, and a moving picture, made in the page.
+const FAKE_MEDIA = () => {
+  let md = navigator.mediaDevices;
+  if (!md) { md = new EventTarget(); Object.defineProperty(navigator, 'mediaDevices', { value: md, configurable: true }); }
+  let ac = null;
+  const ctx = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
+  addEventListener('pointerdown', () => { try { ctx().resume(); } catch {} }, true);
+  window.__fakeMedia = { audio: 0, video: 0 };
+  md.getUserMedia = async c => {
+    const tracks = [];
+    if (c && c.audio) {
+      const a = ctx(), o = a.createOscillator(), g = a.createGain(), lfo = a.createOscillator(), lg = a.createGain(), d = a.createMediaStreamDestination();
+      o.frequency.value = 440; g.gain.value = 0.3; lfo.frequency.value = 2; lg.gain.value = 0.3;
+      lfo.connect(lg).connect(g.gain);
+      o.connect(g).connect(d);
+      o.start(); lfo.start();
+      a.resume && a.resume().catch(() => {});
+      tracks.push(...d.stream.getAudioTracks());
+      window.__fakeMedia.audio++;
+    }
+    if (c && c.video) {
+      const cv = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+      const g = cv.getContext('2d');
+      let t = 0;
+      const draw = () => { t++; g.fillStyle = `hsl(${(t * 5) % 360} 70% 50%)`; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fff'; g.fillRect((t * 7) % 580, 200, 60, 60); };
+      draw(); setInterval(draw, 66);
+      tracks.push(...cv.captureStream(15).getVideoTracks());
+      window.__fakeMedia.video++;
+    }
+    return new MediaStream(tracks);
+  };
+  md.enumerateDevices = async () => [
+    { deviceId: 'fake-mic', kind: 'audioinput', label: 'Fake microphone', groupId: 'f', toJSON() { return this; } },
+    { deviceId: 'fake-cam', kind: 'videoinput', label: 'Fake camera', groupId: 'f', toJSON() { return this; } },
+  ];
+};
+
 // Counts what goes over the connection to the server, by kind.
 const WATCH = () => {
   const W = window.WebSocket;
@@ -58,10 +96,11 @@ const WATCH = () => {
   window.WebSocket = Watched;
 };
 
-async function user(browser, name, opts, { block = true } = {}) {
+async function user(browser, name, opts, { block = true, fake = false } = {}) {
   const ctx = await browser.newContext({ ...opts });
   await ctx.addInitScript(WATCH);
   if (block) await ctx.addInitScript(BLOCK);
+  if (fake) await ctx.addInitScript(FAKE_MEDIA);
   const page = await ctx.newPage();
   const notes = [];
   page.on('pageerror', e => notes.push(`pageerror: ${e.message}`));
@@ -196,8 +235,8 @@ async function photo(u) {
 
 /* ---------- scenarios ---------- */
 
-// One opens the other's invite link: friends at once, then messages and a photo.
-async function inviteLink(A, B, wantRoute) {
+// One opens the other's invite link: friends at once.
+async function befriend(A, B, wantRoute) {
   await onboard(A, START);
   const link = await myLink(A);
   const idA = idOf(link);
@@ -209,6 +248,12 @@ async function inviteLink(A, B, wantRoute) {
   await friends(A, idB);
   log(`friends after ${since(t)}; routes: ${A.name} ${await route(A, idB)}, ${B.name} ${await route(B, idA)}`);
   if (wantRoute && (await route(A, idB) !== wantRoute || await route(B, idA) !== wantRoute)) throw new Error(`expected the ${wantRoute} route`);
+  return { idA, idB };
+}
+
+// Friends, then messages and a photo.
+async function inviteLink(A, B, wantRoute) {
+  await befriend(A, B, wantRoute);
   await say(B, A, `Hello ${A.name}, from ${B.name} 👋`);
   await say(A, B, `Hello ${B.name}, got it`);
   const png = await photo(A);
@@ -217,6 +262,106 @@ async function inviteLink(A, B, wantRoute) {
   await B.page.click('#sendBtn');
   await A.page.waitForSelector('#feed .msg.them .img img', { timeout: 60000 });
   log(`${B.name} → ${A.name}: a ${(png.length / 1024).toFixed(0)} kB photo arrived in ${since(t2)}`);
+}
+
+// What u gets of pid's call through the server: packets, pieces of sound and
+// pictures, how loud it is (over ms), and whether u's sound output runs.
+async function hearing(u, pid, ms) {
+  return u.page.evaluate(async ([pid, ms]) => {
+    const m = await import('./js/call.js');
+    const r = m.call.relayed.get(pid);
+    if (!r) return { none: true, direct: !!(m.call.peers.get(pid) || {}).up };
+    const buf = new Float32Array(512);
+    let top = 0;
+    const t0 = r.ctx.currentTime;
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      r.an.getFloatTimeDomainData(buf);
+      let s = 0;
+      for (const x of buf) s += x * x;
+      top = Math.max(top, Math.sqrt(s / buf.length));
+      await new Promise(res => setTimeout(res, 30));
+    }
+    return { ...r.stats, loudest: +top.toFixed(3), sound: r.stats.sound, ctx: r.ctx.state, clock: +(r.ctx.currentTime - t0).toFixed(2), rate: r.ctx.sampleRate };
+  }, [pid, ms]);
+}
+// How much of pid's picture (drawn from what came through the server) isn't dark.
+async function lit(u, pid) {
+  return u.page.evaluate(async pid => {
+    const m = await import('./js/call.js');
+    const c = m.call.relayed.get(pid)?.canvas;
+    if (!c || !c.width) return 0;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++;
+    return +(n / (d.length / 4)).toFixed(2);
+  }, pid);
+}
+const sending = u => u.page.evaluate(async () => { const m = await import('./js/call.js'); const s = m.sending(); return { ...s, to: s.to.length, silent: !!m.call.silent, cam: !!m.call.cam }; });
+const closes = u => u.page.evaluate(() => (window.__ws && window.__ws.closed.length) || 0);
+const toasts = u => u.page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.innerText.replace(/\s+/g, ' ').trim()));
+
+// A calls B with no direct connection possible: sound and pictures go both
+// ways through the server, messages still get through, and the server never
+// hangs up on either of them.
+async function callThroughServer(A, B) {
+  const { idA, idB } = await befriend(A, B, 'relay');
+  const cut0 = [await closes(A), await closes(B)];
+  await A.page.click(`#dock .f[data-open="${idB}"]`);
+  await B.page.click(`#dock .f[data-open="${idA}"]`);
+  const t = Date.now();
+  await A.page.click('#top [data-act="call"]');
+  await B.page.waitForSelector('.sheet.ringing', { timeout: 30000 });
+  log(`${B.name}'s harmonie rings ${since(t)} after ${A.name} called`);
+  await B.page.click('.sheet.ringing [data-x="yes"]');
+  const via = (u, id) => u.page.waitForFunction(id => /through the server/.test((document.querySelector(`#stage [data-tile="${id}"] .name`) || {}).textContent || ''), id, { timeout: 30000 });
+  await Promise.all([via(A, idB), via(B, idA)]);
+  log(`the call goes through the server on both sides, ${since(t)} after calling`);
+  for (const u of [A, B]) { const n = await toasts(u); if (n.length) log(`  ${u.name}'s messages: ${n.join(' / ')}`); }
+
+  // Sound, both ways.
+  await A.page.waitForTimeout(5000);
+  const [ha, hb] = await Promise.all([hearing(A, idB, 3000), hearing(B, idA, 3000)]);
+  log(`${A.name} gets from ${B.name}: ${JSON.stringify(ha)}`);
+  log(`${B.name} gets from ${A.name}: ${JSON.stringify(hb)}`);
+  log(`${A.name} sends: ${JSON.stringify(await sending(A))}; ${B.name} sends: ${JSON.stringify(await sending(B))}`);
+  const heard = (h, who) => {
+    if (!h || h.none) throw new Error(`${who}: nothing arrives through the server`);
+    if (h.packets < 10 || h.sound < 10) throw new Error(`${who}: too little arrives (${h.packets} packets, ${h.sound} pieces of sound)`);
+    if (h.ctx !== 'running') { log(`  NOTE ${who}: the browser's sound output is ${h.ctx} here, so nothing plays (no sound device on this machine?)`); return; }
+    if (h.loudest < 0.01) throw new Error(`${who}: the sound that arrives is silent`);
+  };
+  heard(ha, `${A.name} hearing ${B.name}`);
+  heard(hb, `${B.name} hearing ${A.name}`);
+
+  // Cameras, one after the other.
+  for (const [from, to, idFrom] of [[A, B, idA], [B, A, idB]]) {
+    const tc = Date.now();
+    await from.page.click('#stage [data-call="cam"]');
+    await to.page.waitForSelector(`#stage [data-tile="${idFrom}"].vid canvas.rv`, { timeout: 20000 });
+    await to.page.waitForTimeout(3000);
+    const h = await hearing(to, idFrom, 200), l = await lit(to, idFrom);
+    log(`${to.name} sees ${from.name}'s camera ${since(tc)} after it went on: ${h.pictures} pictures so far, ${Math.round(l * 100)}% of the picture lit`);
+    if (h.pictures < 5 || l < 0.2) throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
+  }
+
+  // A message while all that goes on.
+  await say(A, B, 'Can you hear me?');
+
+  // A while longer: the server mustn't hang up on anyone.
+  await A.page.waitForTimeout(15000);
+  const [la, lb] = await Promise.all([hearing(A, idB, 2000), hearing(B, idA, 2000)]);
+  log(`after 15 s more: ${A.name} got ${la.packets} packets (${la.pictures} pictures, ${la.skipped} skipped), ${B.name} got ${lb.packets} (${lb.pictures} pictures, ${lb.skipped} skipped)`);
+  for (const [u, id] of [[A, idB], [B, idA]]) {
+    const link = await u.page.evaluate(async id => (await import('./js/net.js')).diag([id]).friends[0].link, id);
+    log(`  ${u.name}'s server route: ${JSON.stringify(link)}`);
+  }
+  const cut1 = [await closes(A), await closes(B)];
+  if (cut1[0] > cut0[0] || cut1[1] > cut0[1]) throw new Error(`the server hung up during the call (${cut1[0] - cut0[0]} / ${cut1[1] - cut0[1]} times)`);
+  if (la.none || lb.none) throw new Error('the call stopped arriving');
+
+  await A.page.click('#stage [data-call="leave"]');
+  await B.page.waitForFunction(() => document.querySelector('#stage').hidden, null, { timeout: 30000 });
+  log('call ended on both sides');
 }
 
 // Like the report: each sent the other a request while the other wasn't there,
@@ -284,6 +429,8 @@ async function crossedRequests(C, D) {
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
   await run('crossed friend requests, no direct connection possible',
     async () => [await user(chrome, 'Ana', android), await user(chrome, 'Ben', phone)], crossedRequests);
+  await run('call with no direct connection possible (two computers)',
+    async () => [await user(chrome, 'Ivy', desk), await user(chrome, 'Jon', desk)], callThroughServer);
   await run('invite link, direct connection allowed',
     async () => [await user(chrome, 'Eve', desk, { block: false }), await user(chrome, 'Finn', phone, { block: false })], (a, b) => inviteLink(a, b, 'direct'));
 
@@ -293,6 +440,8 @@ async function crossedRequests(C, D) {
   if (wk) {
     await run('invite link, iPhone engine (WebKit) and a computer, no direct connection possible',
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
+    await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
+      async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { fake: true })], callThroughServer);
     await wk.close();
   }
   await chrome.close();

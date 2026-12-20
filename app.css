@@ -23,7 +23,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 7; /* the release; app.js checks it matches */
+  --harmonie: 8; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -266,6 +266,10 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .tile.vid video { opacity: 1; }
 .tile.scr video { object-fit: contain; background: #000; }
 .tile.mirror video { transform: scaleX(-1); }
+.tile canvas.rv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; }
+.tile.vid canvas.rv { opacity: 1; }
+.tile.scr canvas.rv { object-fit: contain; background: #000; }
+.tile.via video { display: none; }
 .tile .who { transition: opacity .3s; }
 .tile.vid .who { opacity: 0; }
 .tile .who .av { --s: min(96px, 34cqmin) !important; transition: box-shadow .12s; }

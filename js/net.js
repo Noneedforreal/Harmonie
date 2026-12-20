@@ -312,11 +312,19 @@ function topUp() {
   allow.n = Math.min(allow.cap, allow.n + (now - allow.at) * allow.rate / 1000);
   allow.at = now;
 }
+// While a call goes through the server, pieces leave some allowance for it.
+let mediaAt = 0;
+const keep = () => Date.now() - mediaAt < 2000 ? 16 : 0;
 function pump() {
   clearTimeout(pumpT); pumpT = 0;
   topUp();
-  for (const q of turns) while (q.length && allow.n >= 1) { allow.n--; q.shift()(); }
-  if (turns[0].length || turns[1].length) pumpT = setTimeout(pump, Math.max(20, Math.ceil((1 - allow.n) * 1000 / allow.rate)));
+  const k = keep();
+  while (turns[0].length && allow.n >= 1) { allow.n--; turns[0].shift()(); }
+  while (turns[1].length && allow.n >= 1 + k) { allow.n--; turns[1].shift()(); }
+  if (turns[0].length || turns[1].length) {
+    const need = (turns[0].length ? 1 : 1 + k) - allow.n;
+    pumpT = setTimeout(pump, Math.max(20, Math.ceil(need * 1000 / allow.rate)));
+  }
 }
 const turn = piece => new Promise(go => { turns[piece ? 1 : 0].push(go); pump(); });
 const spare = () => { topUp(); return allow.n; };
@@ -338,6 +346,38 @@ function toServer(dst, hm, now) {
   turn(false).then(() => { if (p === peer && !p.disconnected) note(p, dst, hm); });
 }
 const buffered = () => peer?.socket?._socket?.bufferedAmount || 0;
+
+// A call's sound and picture through the server: one packet every few hundred
+// ms. Late is no use, so nothing waits: without allowance, or with the line to
+// the server backed up, a packet is dropped. Resolves with whether it went.
+export const mediaRoom = () => frameSize;
+export async function sendMedia(pid, bytes) {
+  const c = best(pid), p = peer;
+  if (!c) return false;
+  // A direct channel (while the call's own connection comes up): no allowance to keep to.
+  if (!c.relay) return (c.dataChannel?.bufferedAmount || 0) < 1 << 16 && raw(c, { t: 'med', b: bytes });
+  if (!p || p.disconnected || info.notesOff || bytes.length > frameSize) return false;
+  mediaAt = Date.now();
+  topUp();
+  if (allow.n < 1 + turns[0].length || buffered() > 1 << 15) { c.mDrop++; return false; }
+  allow.n--;
+  const n = ++c.mtx;
+  const s = await R.sealMedia(c.keys.tx, c.sid, n, bytes);
+  if (c.dead || p !== peer) return false;
+  note(p, pid, { v: 1, k: 'a', s: c.sid, i: n, c: s });
+  return true;
+}
+async function mediaIn(pid, d) {
+  if (!okStr(d.s, 40) || !Number.isSafeInteger(d.i) || !okStr(d.c, 40000)) return;
+  const c = relayOf(pid, d.s);
+  if (!c || d.i <= c.mrx) return;
+  let bytes;
+  try { bytes = await R.unsealMedia(c.keys.rx, c.sid, d.i, d.c); } catch { return; }
+  if (c.dead || d.i <= c.mrx) return;
+  c.mrx = d.i;
+  heard.set(pid, Date.now());
+  emit('media', pid, bytes);
+}
 
 // If the server hangs up right after a note, our notes are what it objects to.
 // Too big: smaller pieces. Otherwise slow down, and after three in a row stop
@@ -482,7 +522,7 @@ export function diag(pids) {
       const b = best(pid);
       return {
         pid, route: route(pid), away: away.get(pid) || 0, heard: heard.get(pid) || 0, steps: [...(steps.get(pid) || [])],
-        link: b?.relay ? { out: b.txN, in: b.rxN, late: b.late, bad: b.bad, gaps: b.gaps, early: b.ahead.size, waiting: b.pend } : null,
+        link: b?.relay ? { out: b.txN, in: b.rxN, late: b.late, bad: b.bad, gaps: b.gaps, early: b.ahead.size, waiting: b.pend, mOut: b.mtx, mIn: b.mrx, mDrop: b.mDrop } : null,
       };
     }),
     trail: trail.map(([t, dir, k, via, who]) => [t, `${dir} ${k} ${via} …${who}`]),
@@ -551,6 +591,7 @@ async function offer(pid) {
 async function relayStep(pid, d) {
   switch (d.k) {
     case 'm': return frame(pid, d);
+    case 'a': return mediaIn(pid, d);
     case 'h0': {
       step(pid, 'server route: they asked');
       // They have no session with us: offer one, unless one has just opened (this crossed it).
@@ -623,7 +664,7 @@ class Relay {
     Object.assign(this, {
       peer: pid, sid, keys, rpub, relay: true, ok: true, okAt: Date.now(), born: Date.now(), dead: false,
       rx: {}, chain: Promise.resolve(), out: Promise.resolve(), txN: 0, rxN: 0, parts: [], size: 0, pend: 0,
-      ahead: new Map(), gapT: 0, late: 0, bad: 0, gaps: 0,
+      ahead: new Map(), gapT: 0, late: 0, bad: 0, gaps: 0, mtx: 0, mrx: 0, mDrop: 0,
     });
   }
   get open() { return !this.dead && !!peer; }
@@ -853,7 +894,7 @@ function drop(c) {
 async function handle(c, d) {
   if (!d || typeof d !== 'object' || c.dead) return;
   const pid = c.peer;
-  if (d.t !== 'fc') mark('in', c, d.t);
+  if (d.t !== 'fc' && d.t !== 'med') mark('in', c, d.t);
   heard.set(pid, Date.now());
   away.delete(pid);
 
@@ -894,13 +935,18 @@ async function handle(c, d) {
       if (typeof d.k === 'string') { await db.del('outbox', pid + '|' + d.k); emit('acked', pid, d.k); }
       return;
     case 'fc': return chunk(c, d);
+    case 'med': {
+      const b = d.b instanceof ArrayBuffer ? new Uint8Array(d.b) : ArrayBuffer.isView(d.b) ? new Uint8Array(d.b.buffer, d.b.byteOffset, d.b.byteLength) : null;
+      if (b && b.length <= 65536) emit('media', pid, b);
+      return;
+    }
   }
   if (handler) await handler(pid, d);
 }
 
 function raw(c, p) {
   if (!c.open || c.dead) return false;
-  if (p?.t !== 'fc') mark('out', c, p?.t);
+  if (p?.t !== 'fc' && p?.t !== 'med') mark('out', c, p?.t);
   try { c.send(p); return true; } catch { return false; }
 }
 
