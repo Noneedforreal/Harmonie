@@ -1517,8 +1517,8 @@ async function checkPush() {
     pushErr = String(e?.message || e);
     pushFailed = Date.now();
     console.warn('harmonie: no push address', e);
-    // The first time can be slow (Chrome took 22 s on a new profile; harmonie's
-    // helper may still be installing). The browser keeps at it: look again soon.
+    // The first time can be slow (Chrome took up to 29 s on a new profile, and
+    // harmonie's helper may still be installing). The browser keeps at it: look again soon.
     if (/didn’t answer|isn’t running/.test(pushErr) && pushSlow < 3) {
       clearTimeout(pushWait);
       pushWait = setTimeout(() => { pushWait = 0; pushCheck(); }, 30000 * 2 ** pushSlow++);
