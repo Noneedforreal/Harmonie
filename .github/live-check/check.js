@@ -595,6 +595,30 @@ async function waitShown(u, test, ms, what) {
 }
 const showing = n => `"${n.title}: ${n.body}"${n.actions.length ? ` with ${n.actions.join(' and ')}` : ''}`;
 
+// Chrome's own connection to Google's push service, from chrome://gcm-internals,
+// which records its logs while it's open. Pushes wait at Google until it's up.
+async function gcm(u) {
+  try {
+    if (!u.gcmPage || u.gcmPage.isClosed()) {
+      u.gcmPage = await u.ctx.newPage();
+      await u.gcmPage.goto('chrome://gcm-internals', { timeout: 10000 });
+    } else await u.gcmPage.click('text=Refresh', { timeout: 3000 }).catch(() => u.gcmPage.reload());
+    await u.gcmPage.waitForTimeout(300);
+    const text = await u.gcmPage.evaluate(() => document.body.innerText);
+    const get = k => ((new RegExp(k + '[ \\t]*([^\\n]*)').exec(text) || [])[1] || '').trim();
+    const part = (from, to) => {
+      const i = text.indexOf('\n' + from + '\n'), j = text.indexOf('\n' + to + '\n', i + 1);
+      return i < 0 ? '' : text.slice(i + from.length + 2, j < 0 ? undefined : j).split('\n').slice(1).join(' | ').replace(/\t/g, ' ');
+    };
+    return {
+      connection: get('Connection State') || 'none', client: get('GCM Client State') || '?', checkin: get('Last Checkin') || 'none',
+      connLog: part('Connection Log', 'Registration Log'), received: part('Receive Message Log', 'Message Decryption Failure Log'), failed: part('Message Decryption Failure Log', 'Send Message Log'),
+    };
+  } catch (e) { return { error: e.message.split('\n')[0] }; }
+}
+const gcmSays = g => g.error ? `can't tell (${g.error})` : `connection ${g.connection}, client ${g.client}, last checkin ${g.checkin}`;
+const gcmLogs = g => g.error ? '' : `; connection log: ${g.connLog || 'empty'}; received: ${g.received || 'nothing'}${g.failed ? `; couldn't decrypt: ${g.failed}` : ''}`;
+
 // What u's harmonie asked the relay, and what it answered.
 function watchRelay(u) {
   u.relayed = [];
@@ -637,6 +661,8 @@ async function wakeByPush(A, B) {
   const dm = 'd:' + [idA, idB].sort().join('~');
 
   // Omar's Chrome gets a push address from Google.
+  await gcm(B); // its logs start now
+  await B.page.bringToFront();
   await B.page.click('#top [data-home]:visible', { timeout: 3000 }).catch(() => {});
   await B.page.click('.nudge [data-act="notifyon"]');
   let t = Date.now(), host = null;
@@ -651,13 +677,23 @@ async function wakeByPush(A, B) {
   if (!host) throw new Error(`${B.name}: no push address after 60 s${said ? ` (${said})` : ''}`);
   log(`${B.name}: notifications on, push address from ${host} after ${since(t)}${said ? ` (${said})` : ''}`);
 
+  // His Chrome connects to Google's push service.
+  t = Date.now();
+  let g = await gcm(B);
+  while (!g.error && g.connection !== 'CONNECTED' && Date.now() - t < 120000) { await wait(1000); g = await gcm(B); }
+  log(`${B.name}'s Chrome and Google's push service: ${gcmSays(g)}, after ${since(t)}`);
+
   // Send a test, from Settings: from his page, through the relay and Google, to his Chrome.
   await settingsTab(B, 'av');
   await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
   t = Date.now();
   await B.page.click('#pushNote [data-x="pushtest"]');
   await relayed(B, 1, 'Send a test');
-  const nt = await waitShown(B, n => n.tag === 'test', 30000, 'the test notification');
+  const nt = await waitShown(B, n => n.tag === 'test', 90000, 'the test notification').catch(async e => {
+    const g = await gcm(B);
+    throw new Error(`${e.message}; Chrome: ${gcmSays(g)}${gcmLogs(g)}`);
+  });
+  await B.page.bringToFront();
   log(`${B.name}: Send a test came back as ${showing(nt)} after ${since(t)}`);
   await B.page.keyboard.press('Escape');
 
