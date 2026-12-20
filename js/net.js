@@ -48,6 +48,12 @@ function step(pid, what) {
   if (l.length > 8) l.shift();
   steps.set(pid, l);
 }
+// The kinds of the last packets in and out (never what's in them).
+const trail = [];
+function mark(dir, c, t) {
+  trail.push([Date.now(), dir, String(t || '?').slice(0, 8), c.relay ? 'server' : 'direct', c.peer.slice(-5)]);
+  if (trail.length > 40) trail.shift();
+}
 
 export const getPeer = () => peer;
 
@@ -111,7 +117,7 @@ export function start(o) {
   bc?.addEventListener('message', onTab);
   boot();
   setInterval(tick, 4000);
-  let hiddenAt = 0;
+  let hiddenAt = document.hidden ? Date.now() : 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hiddenAt = Date.now();
     else wake(Date.now() - hiddenAt > 3000);
@@ -140,6 +146,7 @@ function stop() {
 export function boot() {
   stop();
   if (!window.Peer) { setStatus('unsupported'); return; }
+  knowEchoes();
   setStatus('connecting');
   let p;
   try { p = peer = new window.Peer(cfg.id, { debug: 0, token: cfg.token, ...cfg.server() }); }
@@ -147,7 +154,7 @@ export function boot() {
 
   p.socket?.on('message', m => { if (p === peer) fromServer(m); });
   count(p);
-  p.on('open', () => { if (p === peer) { hookClose(p); linked(); } });
+  p.on('open', () => { if (p === peer) linked(); });
   p.on('connection', c => {
     if (p !== peer || cfg.blocked?.(c.peer)) { try { c.close(); } catch {} return; }
     setup(c);
@@ -174,11 +181,13 @@ export function boot() {
     unlinked(navigator.onLine === false ? 'offline' : 'connecting');
     retry();
   });
+  knockOnOpen(p);
   watch(p);
 }
 
 function linked() {
   clearTimeout(watchT);
+  if (peer) hookClose(peer);
   if (status === 'online') return;
   retryDelay = 1500;
   takenTries = 0;
@@ -217,7 +226,14 @@ function again() {
   if (!p.disconnected) { quiet = true; try { p.disconnect(); } catch {} quiet = false; }
   unlinked(navigator.onLine === false ? 'offline' : 'connecting');
   try { p.reconnect(); } catch { boot(); return; }
+  knockOnOpen(p);
   watch(p);
+}
+
+// When the server gives us our place back (same ID and token, while it still
+// holds the old line) it doesn't say "open". So as soon as the line is up, ask.
+function knockOnOpen(p) {
+  try { p.socket._socket.addEventListener('open', () => { if (p === peer && status !== 'online') probe(true); }, { once: true }); } catch {}
 }
 
 // After 2 s without word, ask the server whether it has us. After 10 s, knock
@@ -367,12 +383,26 @@ function enqueue(pid, hm) {
   q.then(() => { if (inbox.get(pid) === q) inbox.delete(pid); });
 }
 
-// A note to ourselves: if it comes back, the server has us. A server that
-// never sends such notes back is simply not asked (echoes stays false).
-let probeN = '', probeT = 0, lastProbe = 0, echoes = false;
-function probe(knock) {
+// A note to ourselves: if it comes back, the server has us. Whether this
+// server sends such notes back is remembered between visits, so the check
+// after the network changes can rely on it from the start.
+const ECHO_KEY = 'harmonie.echoes';
+let probeN = '', probeT = 0, lastProbe = 0, echoes = false, misses = 0;
+const serverKey = () => { const o = cfg?.server?.() || {}; return `${o.host || '0.peerjs.com'}:${o.port || 443}${o.path || '/'}`; };
+function knowEchoes() { try { echoes = localStorage.getItem(ECHO_KEY) === serverKey(); } catch { echoes = false; } }
+function sawEcho() {
+  misses = 0;
+  if (echoes) return;
+  echoes = true;
+  try { localStorage.setItem(ECHO_KEY, serverKey()); } catch {}
+}
+// A knock only asks (while connecting: whether the server has us back), and no
+// answer proves nothing. A check expects the answer: without one the line is
+// dead, so we reconnect. A check replaces a note already on its way, which may
+// have left on a line that has since died, or never left at all.
+function probe(knock = false) {
   const p = peer;
-  if (!p || p.destroyed || p.disconnected || probeN) return;
+  if (!p || p.destroyed || p.disconnected || (probeN && knock)) return;
   probeN = uid(12);
   lastProbe = Date.now();
   toServer(cfg.id, { k: 'echo', n: probeN });
@@ -380,16 +410,20 @@ function probe(knock) {
   probeT = setTimeout(() => {
     if (p !== peer || !probeN) return;
     probeN = '';
+    if (knock || status !== 'online') return;
     // Nothing came back: the line to the server died without anyone noticing.
-    if (!knock && echoes && status === 'online') again();
+    // (If this server has stopped sending notes back, every check would end
+    // here: after three in a row, stop counting on it.)
+    if (echoes && ++misses >= 3) { misses = 0; echoes = false; try { localStorage.removeItem(ECHO_KEY); } catch {} }
+    again();
   }, 5000);
 }
 function echoed(n) {
+  sawEcho(); // even a late one shows that this server sends them back
   const check = checks.get(n);
   if (check) { checks.delete(n); check(); return; }
   if (!probeN || n !== probeN) return;
   probeN = '';
-  echoes = true;
   info.echoMs = Date.now() - lastProbe;
   info.echoAt = Date.now();
   clearTimeout(probeT);
@@ -408,7 +442,6 @@ export function echoTest(ms = 5000) {
     const timer = setTimeout(() => { checks.delete(n); resolve(null); }, ms);
     checks.set(n, () => {
       clearTimeout(timer);
-      echoes = true;
       info.echoMs = Date.now() - t;
       info.echoAt = Date.now();
       resolve(info.echoMs);
@@ -444,8 +477,15 @@ export function reachTest(pid, ms = 8000) {
 
 export function diag(pids) {
   return {
-    status, id: cfg?.id || '', echoes, ...info, frameSize, allowance: Math.floor(spare()), rate: allow.rate,
-    friends: pids.map(pid => ({ pid, route: route(pid), away: away.get(pid) || 0, heard: heard.get(pid) || 0, steps: [...(steps.get(pid) || [])] })),
+    status, id: cfg?.id || '', echoes, probing: probeN ? lastProbe : 0, misses, ...info, frameSize, allowance: Math.floor(spare()), rate: allow.rate,
+    friends: pids.map(pid => {
+      const b = best(pid);
+      return {
+        pid, route: route(pid), away: away.get(pid) || 0, heard: heard.get(pid) || 0, steps: [...(steps.get(pid) || [])],
+        link: b?.relay ? { out: b.txN, in: b.rxN, late: b.late, bad: b.bad, gaps: b.gaps, early: b.ahead.size, waiting: b.pend } : null,
+      };
+    }),
+    trail: trail.map(([t, dir, k, via, who]) => [t, `${dir} ${k} ${via} …${who}`]),
   };
 }
 
@@ -583,10 +623,11 @@ class Relay {
     Object.assign(this, {
       peer: pid, sid, keys, rpub, relay: true, ok: true, okAt: Date.now(), born: Date.now(), dead: false,
       rx: {}, chain: Promise.resolve(), out: Promise.resolve(), txN: 0, rxN: 0, parts: [], size: 0, pend: 0,
+      ahead: new Map(), gapT: 0, late: 0, bad: 0, gaps: 0,
     });
   }
   get open() { return !this.dead && !!peer; }
-  close() { this.dead = true; }
+  close() { this.dead = true; clearTimeout(this.gapT); this.ahead.clear(); }
   send(p) {
     const body = R.pack(p);
     this.pend += body.length;
@@ -635,12 +676,44 @@ async function frame(pid, d) {
     if (now - (resetAt.get(pid) || 0) > 5000) { resetAt.set(pid, now); toServer(pid, { v: 1, k: 'r', s: d.s }); }
     return;
   }
-  if (!Number.isSafeInteger(d.i) || d.i <= c.rxN || !okStr(d.c, 100000)) return;
+  if (!Number.isSafeInteger(d.i) || d.i <= c.rxN || !okStr(d.c, 100000)) { c.late++; return; }
+  // The server doesn't promise to keep the order: a piece that comes early
+  // waits for the ones before it.
+  if (d.i > c.rxN + 1) {
+    if (c.ahead.size < 300) c.ahead.set(d.i, d);
+    if (!c.gapT) c.gapT = setTimeout(() => skip(pid, c), 4000);
+    return;
+  }
+  await take(pid, c, d);
+  while (!c.dead && c.ahead.has(c.rxN + 1)) {
+    const n = c.ahead.get(c.rxN + 1);
+    c.ahead.delete(n.i);
+    await take(pid, c, n);
+  }
+  // Another gap gets its own few seconds.
+  clearTimeout(c.gapT);
+  c.gapT = c.ahead.size && !c.dead ? setTimeout(() => skip(pid, c), 4000) : 0;
+}
+
+// A piece that hasn't come in a few seconds isn't coming. The packet it was
+// part of is lost: go on from the next piece that is here.
+function skip(pid, c) {
+  c.gapT = 0;
+  if (c.dead || !c.ahead.size) return;
+  const next = Math.min(...c.ahead.keys()), d = c.ahead.get(next);
+  c.ahead.delete(next);
+  c.gaps++;
+  c.parts = [];
+  c.size = 0;
+  c.rxN = next - 1;
+  enqueue(pid, d);
+}
+
+async function take(pid, c, d) {
   let bytes;
-  try { bytes = await R.unseal(c.keys.rx, c.sid, d.i, !!d.m, d.c); } catch { return; }
+  try { bytes = await R.unseal(c.keys.rx, c.sid, d.i, !!d.m, d.c); }
+  catch { c.bad++; c.rxN = d.i; c.parts = []; c.size = 0; return; }
   if (c.dead) return;
-  // Something was lost on the way: a packet that was partly here can't be finished.
-  if (d.i !== c.rxN + 1) { c.parts = []; c.size = 0; }
   c.rxN = d.i;
   heard.set(pid, Date.now());
   c.parts.push(bytes);
@@ -780,6 +853,7 @@ function drop(c) {
 async function handle(c, d) {
   if (!d || typeof d !== 'object' || c.dead) return;
   const pid = c.peer;
+  if (d.t !== 'fc') mark('in', c, d.t);
   heard.set(pid, Date.now());
   away.delete(pid);
 
@@ -826,6 +900,7 @@ async function handle(c, d) {
 
 function raw(c, p) {
   if (!c.open || c.dead) return false;
+  if (p?.t !== 'fc') mark('out', c, p?.t);
   try { c.send(p); return true; } catch { return false; }
 }
 
@@ -939,6 +1014,6 @@ function tick() {
     if (now - (heard.get(pid) || 0) > 60000) for (const c of [...set]) drop(c);
   }
   if (status !== 'online') return;
-  if (now - lastProbe > 60000) probe();
+  if (now - lastProbe > 60000) probe(!echoes);
   for (const id of cfg.wanted()) dial(id);
 }
