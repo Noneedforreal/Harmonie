@@ -367,7 +367,15 @@ async function callThroughServer(A, B) {
     const shown = await to.page.waitForSelector(`#stage [data-tile="${idFrom}"].vid canvas.rv`, { timeout: 20000 }).then(() => true, () => false);
     if (!shown) {
       log(`${from.name} sends: ${JSON.stringify(await sending(from))}; ${to.name} gets: ${JSON.stringify(await hearing(to, idFrom, 200))}`);
-      log(`${from.name}'s camera: ${JSON.stringify(await camState(from))}`);
+      const cs = await camState(from);
+      log(`${from.name}'s camera: ${JSON.stringify(cs)}`);
+      // WebKit on Linux shows no camera frames in any video, not even a new
+      // visible one: nothing to take pictures from on this machine.
+      if (/a new visible video: .* 0x0$/.test(cs.frame) && cs.videos.every(v => / 0x0$/.test(v))) {
+        log(`  NOTE ${from.name}'s browser can't show its own camera in a video here, so it has no pictures to send; skipping that direction`);
+        await from.page.click('#stage [data-call="cam"]');
+        continue;
+      }
       throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
     }
     await to.page.waitForTimeout(3000);
