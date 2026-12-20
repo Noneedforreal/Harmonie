@@ -100,7 +100,10 @@ async function user(browser, name, opts, { block = true, fake = false } = {}) {
   const ctx = await browser.newContext({ ...opts });
   await ctx.addInitScript(WATCH);
   if (block) await ctx.addInitScript(BLOCK);
-  if (fake) await ctx.addInitScript(FAKE_MEDIA);
+  if (fake) {
+    await ctx.addInitScript(FAKE_MEDIA);
+    await ctx.grantPermissions(['microphone', 'camera']).then(() => log(`${name}: microphone and camera allowed`), e => log(`${name}: can't allow the microphone and camera here (${e.message.split('\n')[0]})`));
+  }
   const page = await ctx.newPage();
   const notes = [];
   page.on('pageerror', e => notes.push(`pageerror: ${e.message}`));
@@ -298,6 +301,24 @@ async function lit(u, pid) {
 }
 const sending = u => u.page.evaluate(async () => { const m = await import('./js/call.js'); const s = m.sending(); return { ...s, to: s.to.length, silent: !!m.call.silent, cam: !!m.call.cam }; });
 const closes = u => u.page.evaluate(() => (window.__ws && window.__ws.closed.length) || 0);
+// What the browser offers for calls through the server, tried for real.
+async function mediaProbe(u) {
+  return u.page.evaluate(async () => {
+    const r = { mediaDevices: !!navigator.mediaDevices, fake: window.__fakeMedia || null };
+    try { r.ownGum = Object.prototype.hasOwnProperty.call(navigator.mediaDevices, 'getUserMedia'); } catch (e) { r.ownGum = String(e); }
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+      r.mic = 'ok: ' + st.getAudioTracks().map(t => `${t.label || t.kind} ${t.readyState}`).join(', ');
+      st.getTracks().forEach(t => t.stop());
+    } catch (e) { r.mic = `${e.name}: ${e.message}`; }
+    r.webcodecs = `AudioEncoder ${typeof window.AudioEncoder}, AudioDecoder ${typeof window.AudioDecoder}`;
+    try { r.opus = await (await import('./js/media.js')).opus(); } catch (e) { r.opus = String(e); }
+    r.worklet = !!window.AudioWorkletNode;
+    r.jpeg = await new Promise(res => { try { const c = Object.assign(document.createElement('canvas'), { width: 32, height: 24 }); c.getContext('2d').fillRect(0, 0, 8, 8); c.toBlob(b => res(b ? `${b.type} ${b.size} bytes` : 'none'), 'image/jpeg', 0.6); } catch (e) { res(String(e)); } });
+    r.bitmap = typeof window.createImageBitmap;
+    return r;
+  });
+}
 const toasts = u => u.page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.innerText.replace(/\s+/g, ' ').trim()));
 
 // A calls B with no direct connection possible: sound and pictures go both
@@ -305,6 +326,7 @@ const toasts = u => u.page.evaluate(() => [...document.querySelectorAll('.toast'
 // hangs up on either of them.
 async function callThroughServer(A, B) {
   const { idA, idB } = await befriend(A, B, 'relay');
+  for (const u of [A, B]) log(`${u.name}'s browser: ${JSON.stringify(await mediaProbe(u))}`);
   const cut0 = [await closes(A), await closes(B)];
   await A.page.click(`#dock .f[data-open="${idB}"]`);
   await B.page.click(`#dock .f[data-open="${idA}"]`);
