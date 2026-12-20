@@ -381,7 +381,8 @@ async function callThroughServer(A, B) {
     await to.page.waitForTimeout(3000);
     const h = await hearing(to, idFrom, 200), l = await lit(to, idFrom);
     log(`${to.name} sees ${from.name}'s camera ${since(tc)} after it went on: ${h.pictures} pictures so far, ${Math.round(l * 100)}% of the picture lit; ${from.name} made them from: ${JSON.stringify((await sending(from)).pictures)}`);
-    if (h.pictures < 5 || l < 0.2) throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
+    // (WebKit's mock camera is mostly black, so just not all of it.)
+    if (h.pictures < 5 || l < 0.02) throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
   }
 
   // A message while all that goes on.
