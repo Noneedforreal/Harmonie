@@ -31,7 +31,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 6;
+const VERSION = 7;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -336,7 +336,7 @@ function authScreen(mode, hint, onSubmit) {
     go.textContent = setting ? 'Protect harmonie' : 'Sign in';
     a.hidden = false;
     if (setting) nextOnEnter(pw, () => pw2);
-    setTimeout(() => pw.focus(), 60);
+    setTimeout(() => { if (!form.contains(document.activeElement)) pw.focus(); }, 60);
     $('#authForgot').onclick = forgotSheet;
     form.onsubmit = async e => {
       e.preventDefault();
@@ -2101,9 +2101,11 @@ async function connCheck() {
     for (const f of d.friends) {
       const c = S.contacts[f.pid] || {};
       const rel = mutual(f.pid) ? 'friends' : c.friend ? 'you asked' : 'they asked';
-      out.push(`${dn(c) ? firstName(dn(c)) : 'Someone'} …${idTail(f.pid)} (${rel}, v${c.app || '?'}): ${done.f[f.pid] || 'not checked'}${f.heard ? `, last heard ${since(f.heard)} ago` : ''}`);
+      const l = f.link;
+      out.push(`${dn(c) ? firstName(dn(c)) : 'Someone'} …${idTail(f.pid)} (${rel}, v${c.app || '?'}): ${done.f[f.pid] || 'not checked'}${f.heard ? `, last heard ${since(f.heard)} ago` : ''}${l ? `, server route ${l.out} out, ${l.in} in${l.bad || l.late || l.gaps ? ` (${l.bad} unreadable, ${l.late} late, ${l.gaps} gaps)` : ''}` : ''}`);
       if (f.steps.length) out.push('  ' + f.steps.map(([t, w]) => `${since(t)} ago ${w}`).join('; '));
     }
+    if (d.trail.length) out.push('Recent packets: ' + d.trail.slice(-24).map(([t, w]) => `${since(t)} ago ${w}`).join('; '));
     return out.join('\n');
   }
 

@@ -184,7 +184,11 @@ export function sheet(html, opt = {}) {
     delete wrap.dataset.down;
     if (e.target.closest('[data-close]')) close();
   });
-  requestAnimationFrame(() => (el.querySelector('[autofocus]') || el.querySelector('input,button:not([data-close])'))?.focus({ preventScroll: true }));
+  // Unless they already went to a field (a fast typist, or a slow phone).
+  requestAnimationFrame(() => {
+    if (el.contains(document.activeElement) && document.activeElement !== el) return;
+    (el.querySelector('[autofocus]') || el.querySelector('input,button:not([data-close])'))?.focus({ preventScroll: true });
+  });
   return el;
 }
 export function closeSheet() { sheetClose?.(); }
