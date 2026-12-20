@@ -50,12 +50,24 @@ No accounts, no phone numbers, and no server that keeps your messages.
 ## How it works
 
 - Every device creates its own key pair the first time harmonie opens. Your ID is made from your public key.
-- An *introduction server* only helps two devices find each other. By default this is the free public [PeerJS](https://peerjs.com) server.
+- An *introduction server* helps two devices find each other. By default this is the free public [PeerJS](https://peerjs.com) server.
 - After that, messages, files and calls travel **directly between the two devices** over WebRTC, which encrypts everything in transit.
 - Each time two devices connect, both prove they own the key behind their ID. The proof is tied to that connection's encryption, so the introduction server can't pretend to be your friend or listen in.
 - Messages are stored only on the devices in the conversation, in the browser's storage, encrypted with your password.
 - If a friend is offline, your message waits on your device and goes out the next time you are both online.
-- If a direct connection is impossible (for example, some mobile networks or strict office Wi-Fi), traffic passes through a *relay* (TURN) server. It stays encrypted.
+- Some networks don't allow a direct connection, which is common on mobile data and strict Wi-Fi. Then messages go **through the introduction server**, end-to-end encrypted, and your friend's status shows **via server**. See [When there's no direct connection](#when-theres-no-direct-connection).
+- harmonie reconnects by itself when the connection drops, when you come back to it, and when your phone switches networks.
+
+## When there's no direct connection
+
+Two devices often can't connect directly when one of them is on mobile data, or on Wi-Fi that blocks it. harmonie then sends messages, friend requests, reactions, photos and files up to 3 MB through the introduction server instead.
+
+- **It's end-to-end encrypted.** For each session, the two devices agree on new keys (ECDH P-256) that the server never sees, and both sign that exchange with their identity key. Everything is then encrypted with AES-256-GCM, so the server can't read anything, change it or pretend to be your friend.
+- **The server keeps nothing.** It only passes things on while both of you have harmonie open, just like the direct route.
+- **Calls need a direct connection**, and so do files over 3 MB, which wait until there is one. harmonie keeps trying for a direct connection in the background and switches to it as soon as it works.
+- **To make calls work on those networks**, add a relay (TURN) server. See [Optional: a relay for calls](#optional-a-relay-for-calls).
+
+Both of you need the latest version for this: close harmonie completely and open it again.
 
 ## Your password
 
@@ -83,9 +95,16 @@ Links from before invite keys existed carry no key, so they still send a request
 - **Opening a friend's link again** when you are already friends just opens your chat.
 - **Block** stops someone from messaging or calling you, and they see you as offline. **Unblock** them from **Settings → Privacy**, or from your chat with them. If you were friends before, you are friends again.
 
+### A request that stays "Pending" while you're both online
+
+Your two devices couldn't connect to each other, which is common on mobile data. Earlier versions kept waiting for a direct connection that never came. harmonie now sends requests and messages through the introduction server instead (see [When there's no direct connection](#when-theres-no-direct-connection)).
+
+1. **Both of you close harmonie completely and open it again**, so you both have the latest version. If it says **A new version of harmonie is ready**, tap **Update**.
+2. **On iPhone, use the copy of harmonie you set up.** The camera opens links in Safari, which keeps a separate copy of harmonie with its own ID. If you use harmonie from your Home Screen, paste your friend's link into **Add friends → Got a friend's link?** instead of scanning it.
+
 ### A request that seemed stuck
 
-Earlier versions could get stuck: one of you saw the other as a friend, the other only had a request, and adding the person again said "already in your friends".
+Earlier versions could also get stuck in another way: one of you saw the other as a friend, the other only had a request, and adding the person again said "already in your friends".
 
 To fix it, **both of you close harmonie completely and open it again**, so you both have the latest version. Then either open the other person's link, or tap **Send request again** in your chat with them.
 
@@ -131,18 +150,25 @@ For phones and other computers to reach it, put it behind `https://`.
 
 Then in harmonie, open **Settings → Privacy → Connection → Introduction server** and enter its address (for example `https://peer.example.com/`). Everyone has to use the same server. Invite links carry it automatically, so friends who open your link switch to it.
 
-## Optional: your own relay
+## Optional: a relay for calls
 
-Some networks block direct connections. In that case, harmonie falls back to the PeerJS relay. You can use your own relay instead, such as [coturn](https://github.com/coturn/coturn): enter it in **Settings → Privacy → Connection → Relay (TURN) server**.
+When your networks don't allow a direct connection, messages still get through the introduction server, but calls don't. A relay (TURN) server fixes that: it passes the call along, still encrypted.
+
+harmonie doesn't come with one, because the free relays that PeerJS used to provide have stopped working. You can:
+
+- sign up for a TURN service (several have a free tier), or
+- run your own, such as [coturn](https://github.com/coturn/coturn).
+
+Then enter its address, username and password in **Settings → Privacy → Connection → Relay (TURN) server**, and press **Save and reconnect**. For a call between two people, it's usually enough for one of you to have a relay. For group calls, it's simplest if everyone enters the same one.
 
 ## Good to know
 
 - **Both devices must be online at the same time** for a message to arrive, because no server holds messages for you. Until then, it waits on the sender's device.
 - **Each device is a separate person.** Your phone and your computer each get their own ID, and history doesn't sync between them. To use both, add one as a friend of the other.
-- **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it.
+- **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you.
 - **There are no usernames or accounts.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key.
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
-- **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again.
+- **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds.
 - **Calls** connect everyone to everyone, so they work best with up to about 6 people.
 - **Choosing a speaker** works in Chrome, Edge and other Chromium browsers on computers.
   - **iPhone and iPad** don't let websites choose the speaker: choose it in Control Centre instead.
@@ -156,7 +182,8 @@ Some networks block direct connections. In that case, harmonie falls back to the
 | --- | --- |
 | `index.html`, `app.css` | The page and its look |
 | `js/app.js` | App state, chats, groups, presence and everything on screen |
-| `js/net.js` | Connections, identity checks, delivery and the outbox |
+| `js/net.js` | Connections, identity checks, delivery, the outbox and the server route |
+| `js/relay.js` | End-to-end encryption for the server route |
 | `js/call.js` | Voice and video calls |
 | `js/store.js` | Encrypted storage, your password and identity keys |
 | `js/ui.js` | Small helpers: icons, toasts, sheets and sounds |

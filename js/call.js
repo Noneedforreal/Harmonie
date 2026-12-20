@@ -110,7 +110,14 @@ let H = {};
 export const init = hooks => { H = hooks; setInterval(mesh, 2500); };
 export const media = () => ({ mic: call.mic && !call.silent, cam: call.cam, scr: call.scr });
 export const canShare = () => !!navigator.mediaDevices?.getDisplayMedia && !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
-export const streamOf = pid => (pid === H.me ? call.local : call.peers.get(pid)?.stream || null);
+// Someone's sound and picture, once the connection to them actually carries
+// media: the stream object turns up as soon as the call is negotiated, even
+// when no route between the devices is ever found.
+export const streamOf = pid => {
+  if (pid === H.me) return call.local;
+  const p = call.peers.get(pid);
+  return p?.up ? p.stream : null;
+};
 
 function blankTrack() {
   try {
@@ -234,7 +241,9 @@ export async function incoming(mc) {
   if (!call.conv || call.conv !== conv || !call.local || !H.allowed(pid, conv)) { try { mc.close(); } catch {} return; }
   H.saw(pid, conv);
   hook(pid, mc);
-  try { mc.answer(call.local); } catch { const p = call.peers.get(pid); call.peers.delete(pid); closePeer(p); }
+  try { mc.answer(call.local); } catch { const p = call.peers.get(pid); call.peers.delete(pid); closePeer(p); return; }
+  const p = call.peers.get(pid);
+  if (p?.mc === mc) track(p);
 }
 
 function dial(pid) {
@@ -242,7 +251,9 @@ function dial(pid) {
   if (!peer) return;
   let mc;
   try { mc = peer.call(pid, call.local, { metadata: { conv: call.conv } }); } catch { return; }
-  if (mc) hook(pid, mc);
+  if (!mc) return;
+  hook(pid, mc);
+  track(call.peers.get(pid));
 }
 
 function hook(pid, mc) {
@@ -260,6 +271,7 @@ function hook(pid, mc) {
       p.audio.play().catch(() => H.needsTap?.());
     }
     if (!p.an && s.getAudioTracks().length) p.an = analyser(s);
+    track(p);
     sendFp(p);
     H.changed();
   });
@@ -270,6 +282,24 @@ function hook(pid, mc) {
     H.changed();
   });
   mc.on('error', () => { try { mc.close(); } catch {} });
+}
+
+// Follow the connection's state: up once media can flow.
+const isUp = pc => ['connected', 'completed'].includes(pc?.iceConnectionState) || pc?.connectionState === 'connected';
+function track(p) {
+  const pc = p?.mc.peerConnection;
+  if (!pc || p.pc === pc) return;
+  p.pc = pc;
+  const upd = () => {
+    const up = isUp(pc);
+    if (up === !!p.up) return;
+    p.up = up;
+    if (!up) p.downAt = Date.now();
+    if (call.peers.get(p.pid) === p) H.changed();
+  };
+  pc.addEventListener('iceconnectionstatechange', upd);
+  pc.addEventListener('connectionstatechange', upd);
+  upd();
 }
 
 function closePeer(p) {
@@ -287,9 +317,11 @@ export function mesh() {
   for (const pid of parts) {
     const p = call.peers.get(pid);
     if (p) {
-      if (p.stream || now - p.t < 20000) continue;
+      // Give a new connection 20 s to come up, and one that dropped 12 s to recover.
+      if (p.up || now - p.t < 20000 || (p.downAt && now - p.downAt < 12000)) continue;
       call.peers.delete(pid);
       closePeer(p);
+      H.changed();
     }
     if (H.me < pid && net.isOnline(pid)) dial(pid);
   }

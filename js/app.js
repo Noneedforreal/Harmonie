@@ -31,7 +31,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 3;
+const VERSION = 4;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -70,6 +70,17 @@ function presence(pid) {
   if (!net.isOnline(pid)) return 'off';
   if (inCallAnywhere(pid) || S.pres[pid] !== 'away') return 'on';
   return 'idle';
+}
+
+// How this device reaches someone, in words, for their card and the chat intro.
+function routeNote(pid) {
+  const n = known(pid) || 'them';
+  switch (net.route(pid)) {
+    case 'direct': return 'Connected directly.';
+    case 'relay': return `Your networks don’t allow a direct connection to ${n} right now, so messages go through the introduction server, end-to-end encrypted: it can’t read them. Calls need a direct connection.`;
+    case 'away': return `${cap(n)}’s harmonie isn’t open right now.`;
+  }
+  return net.status === 'online' && wanted().includes(pid) ? `Trying to reach ${n}…` : '';
 }
 
 function statusText(pid) {
@@ -181,7 +192,9 @@ async function main() {
   net.on('acked', onAcked);
   net.on('call', mc => rtc.incoming(mc));
   net.on('progress', onProgress);
-  net.start({ id: me0.id, pub: keys.pub, wanted, server: serverOpts });
+  net.on('route', () => paint('top', 'feed', 'stage', 'home'));
+  net.on('held', () => paint('feed'));
+  net.start({ id: me0.id, pub: keys.pub, wanted, blocked: pid => S.blocked.includes(pid), server: serverOpts });
   paint('all');
   activity();
   handleHash();
@@ -200,7 +213,7 @@ async function stalePage() {
   if (html === VERSION && css === VERSION) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
-  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/call.js', 'js/ui.js'];
+  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/ui.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -255,6 +268,15 @@ function welcome() {
       $('#hello .lede').textContent = linkKey(linkParams())
         ? `${who} invited you. Set up harmonie and you are friends straight away.`
         : `${who} invited you. Set up harmonie to send them a friend request.`;
+      // On iPhone a scanned code opens Safari, which keeps its own separate harmonie.
+      if (iosBrowser()) {
+        const link = location.href;
+        const tip = document.createElement('div');
+        tip.className = 'tip';
+        tip.innerHTML = `<p>Already use harmonie from your Home Screen? This is Safari, which keeps a separate copy. Copy this link, open harmonie from your Home Screen, and paste it under <b>Add friends</b>.</p><button type="button" class="btn sm">${icon('copy')}Copy link</button>`;
+        tip.querySelector('button').addEventListener('click', () => copy(link, 'Link copied. Now open harmonie from your Home Screen.'));
+        $('#hello .lede').after(tip);
+      }
     }
     if (!needPw) $('#helloNote').textContent = 'No account, and no server keeping your chats: everything stays on this device.';
     nameIn.addEventListener('input', () => {
@@ -385,6 +407,9 @@ function pruneStrangers() {
 
 const linkParams = () => new URLSearchParams(location.hash.slice(1));
 const nameHint = q => (q.get('n') || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40);
+// Safari on an iPhone or iPad, rather than harmonie opened from the Home Screen.
+const iosBrowser = () => (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
+  && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
 function linkFriend() { const id = linkParams().get('add'); return ID_RE.test(id || '') ? id : null; }
 function serverUrl() {
   const s = S.settings.server;
@@ -441,17 +466,16 @@ function wanted() {
   return [...out];
 }
 
+// Public STUN servers tell a device its address as the internet sees it. The
+// relay (TURN) servers PeerJS used to offer stopped working in 2026, so a relay
+// for calls only comes from Settings; messages fall back to the server route.
+const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }];
 function serverOpts() {
   const o = {}, s = S.settings.server, t = S.settings.turn;
   if (s?.host) Object.assign(o, { host: s.host, port: s.port || 443, path: s.path || '/', secure: s.secure !== false, key: 'peerjs' });
-  if (t?.urls) {
-    o.config = {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: t.urls.split(/[\s,]+/).filter(Boolean), username: t.username || undefined, credential: t.credential || undefined },
-      ],
-    };
-  }
+  const ice = [...STUN];
+  if (t?.urls) ice.push({ urls: t.urls.split(/[\s,]+/).filter(Boolean), username: t.username || undefined, credential: t.credential || undefined });
+  o.config = { iceServers: ice, sdpSemantics: 'unified-plan' };
   return o;
 }
 
@@ -1231,6 +1255,7 @@ async function startCall(video) {
   } else if (cv.left) return;
   await rtc.join(cv.id, { video });
   deviceLists();
+  watchCall(cv.id);
   if (cv.kind === 'dm') {
     clearTimeout(noAnswerT);
     noAnswerT = setTimeout(() => {
@@ -1244,6 +1269,25 @@ async function joinCall(cid, video) {
   if (S.conv !== cid) openConv(cid);
   await rtc.join(cid, { video });
   deviceLists();
+  watchCall(cid);
+}
+
+// Calls need a direct connection. With someone we only reach through the
+// server, try for one now, and if the call still can't connect, say why.
+let callWatchT = 0;
+const unreachable = cid => [...(S.calls[cid]?.keys() || []), ...rtc.call.peers.keys()]
+  .filter(p => p !== me() && !rtc.streamOf(p) && net.route(p) === 'relay');
+function watchCall(cid) {
+  for (const p of others(S.convs[cid] || { members: [] })) if (net.route(p) === 'relay') net.poke(p);
+  clearTimeout(callWatchT);
+  callWatchT = setTimeout(() => {
+    if (rtc.call.conv !== cid) return;
+    paint('stage');
+    const stuck = [...new Set(unreachable(cid))];
+    if (!stuck.length) return;
+    toast(`Your network and ${listNames(stuck)}’s don’t allow a direct connection, which calls need. Messages still work. A relay (TURN) server fixes calls.`,
+      { ms: 12000, action: 'Settings', onAction: () => settingsSheet('privacy', 'connection') });
+  }, 15000);
 }
 
 function sendCallReact(e) {
@@ -1399,8 +1443,8 @@ function subtitle(cv) {
   if (cv.kind === 'dm') {
     const pid = others(cv)[0], c = S.contacts[pid];
     if (typers.length) return { t: 'typing…', cls: 'live' };
-    const st = statusText(pid);
-    return { t: st + (c?.status && presence(pid) !== 'off' ? ' · ' + c.status : ''), cls: presence(pid) };
+    const via = net.route(pid) === 'relay' && mutual(pid);
+    return { t: statusText(pid) + (c?.status && presence(pid) !== 'off' ? ' · ' + c.status : ''), cls: presence(pid), via };
   }
   if (cv.left) return { t: 'You left this group', cls: '' };
   if (typers.length) return { t: `${typers.map(p => firstName(nameOf(p))).join(', ')} ${typers.length > 1 ? 'are' : 'is'} typing…`, cls: 'live' };
@@ -1424,7 +1468,7 @@ function renderTop() {
     <span class="vr wide-only"></span>
     <button class="who" data-act="info" aria-label="Details">
       ${convAv(cv, 38)}
-      <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${esc(sub.t)}</small></span>
+      <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${esc(sub.t)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span>
     </button>
     <span class="grow"></span>
     ${connPill()}
@@ -1509,7 +1553,8 @@ function renderStage() {
     const c = contact(pid), key = `${dn(c)}|${c?.color}|${c?.avatar?.length}`;
     const who = t.querySelector('.who');
     if (who.dataset.k !== key) { who.innerHTML = avatar(c, 96); who.dataset.k = key; }
-    t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : ' · connecting…');
+    const stuck = !stream && net.route(pid) === 'relay' && now() - rtc.call.since > 14000;
+    t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : stuck ? ' · no direct connection' : ' · connecting…');
     t.querySelector('.badges').innerHTML = m.mic === false ? icon('micOff') : '';
   }
   tiles.classList.toggle('spot', !!sharer);
@@ -1676,7 +1721,13 @@ function intro(cv) {
   else if (!c.they && c.key) note = `You opened ${n}’s link, so you become friends as soon as you are both online. You can start writing now.`;
   else if (!c.they && c.name) { note = `Waiting for ${n} to accept your request. You can start writing now: messages are delivered once they accept.`; acts = btn('resend', 'Send request again') + btn('cancelreq', 'Cancel request'); }
   else if (!c.they) note = 'Waiting for your friend to open harmonie for the first time.';
+  else if (net.route(pid) === 'relay') note = `This chat is just you and ${n}. ${routeNote(pid)}`;
   else note = `This chat is just you and ${n}. Messages and calls go directly between your devices.`;
+  // Not connected yet: say what we know, so a request that seems stuck isn't a mystery.
+  if (c.friend && !c.they && !S.blocked.includes(pid) && !net.isOnline(pid)) {
+    if (net.route(pid) === 'away') note += ` ${cap(n)}’s harmonie isn’t open right now.`;
+    else if (net.status === 'online') note += ` If you both have harmonie open and this doesn’t change within a minute, close harmonie completely on both phones and open it again, so you both have the latest version.`;
+  }
   // A version from before invite keys cannot take your link, so say so.
   if (c.friend && !c.they && c.v > 0 && (c.app || 0) < VERSION) note += ` ${cap(n)} is on an older version of harmonie: ask them to close it and open it again.`;
   return `<div class="intro"><span class="ring ${presence(pid)}">${avatar(c, 76)}</span><h2>${esc(dn(c) || 'New friend')}</h2><p>${esc(note)}</p>${acts ? `<div class="intro-acts">${acts}</div>` : ''}</div>`;
@@ -1726,7 +1777,10 @@ function reactions(m) {
 function fileHtml(m) {
   const f = m.file, url = fileUrl(f.id), p = S.progress[f.id];
   const dir = m.from === me() ? 'out' : 'in';
-  const wait = p ? `${dir === 'in' ? 'Receiving' : 'Sending'} ${Math.round(p * 100)}%` : dir === 'in' ? 'Arrives when the sender is online' : 'Preparing…';
+  const wait = p ? `${dir === 'in' ? 'Receiving' : 'Sending'} ${Math.round(p * 100)}%`
+    : dir === 'out' ? 'Preparing…'
+    : net.route(m.from) === 'relay' && net.waitsForDirect(f.size) ? 'Too big to go through the server: arrives once you have a direct connection'
+    : 'Arrives when the sender is online';
   if (f.voice || /^audio\//.test(f.type)) {
     const bars = Array.from({ length: 30 }, (_, i) => `<i style="height:${22 + ((hash(f.id + i) % 70))}%"></i>`).join('');
     return `<div class="voice ${url ? '' : 'wait'}" data-voice="${f.id}" data-dur="${f.dur || 0}">
@@ -1753,7 +1807,9 @@ function receipt(cv, m) {
   let t;
   if (cv.kind === 'dm') {
     const p = oth[0], n = known(p) || 'your friend';
-    t = read.length ? 'Seen' : dl.length ? 'Delivered' : !mutual(p) ? (contact(p)?.key ? `Delivered once ${n} is online` : `Delivered once ${n} accepts your request`) : net.isOnline(p) ? 'Sending…' : `Waiting for ${n} to come online`;
+    t = m.file && net.isHeld(p, m.file.id) ? 'The file is too big to go through the server: it waits for a direct connection'
+      : read.length ? 'Seen' : dl.length ? 'Delivered' : !mutual(p) ? (contact(p)?.key ? `Delivered once ${n} is online` : `Delivered once ${n} accepts your request`)
+      : net.isOnline(p) ? 'Sending…' : `Waiting for ${n} to come online`;
   } else {
     t = read.length === oth.length ? 'Seen by everyone' : read.length ? `Seen by ${read.map(p => firstName(nameOf(p))).join(', ')}` :
       dl.length === oth.length ? 'Delivered' : dl.length ? `Delivered to ${dl.length} of ${oth.length}` : 'Waiting for the group to come online';
@@ -2078,6 +2134,7 @@ function contactSheet(pid) {
       ${renamed ? `<p class="sub">Their own name: ${esc(c.name)}</p>` : ''}
       <p class="sub">${esc(blocked ? 'Blocked' : statusText(pid))}</p>
       ${c.status && !blocked ? `<p class="status-q">${esc(c.status)}</p>` : ''}
+      ${!blocked && routeNote(pid) ? `<p class="fine route">${esc(routeNote(pid))}</p>` : ''}
     </div>
     <div class="actions">${
       blocked ? `<button class="btn primary" data-x="unblock">Unblock</button>` :
@@ -2300,6 +2357,7 @@ function addSheet() {
   let link = myLink();
   const el = addSheetEl = sheet(`<h2>Add friends</h2>
     <p class="sub">Send your link to a friend, or let them scan this code with their phone's camera. Whoever opens it becomes your friend straight away.</p>
+    <p class="fine">On iPhone, the camera opens the code in Safari, which keeps a separate harmonie. If your friend uses harmonie from their Home Screen, send them the link instead.</p>
     <div class="invite small"><div class="qr">${qrSvg(link)}</div>
       <div class="inv-t"><div class="linkbox"><input class="input" readonly value="${esc(link)}" aria-label="Your link"><button class="btn primary" data-x="copy">${icon('copy')}Copy</button></div>
       ${navigator.share ? `<button class="btn" data-x="share">${icon('share')}Share link</button>` : ''}
@@ -2686,7 +2744,7 @@ const segHtml = (name, cur, opts) => `<div class="seg" role="radiogroup" data-se
   `<button type="button" role="radio" aria-checked="${v === cur}" data-v="${v}">${ic ? icon(ic) : ''}${esc(label)}</button>`).join('')}</div>`;
 const swHtml = (id, label, on, note = '') => `<label class="sw"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
 
-function settingsSheet(tab = 'profile') {
+function settingsSheet(tab = 'profile', part = '') {
   const s = S.settings;
   const notifOk = 'Notification' in window;
   // A shorter name for when the tabs are narrow (phones).
@@ -2753,8 +2811,9 @@ function settingsSheet(tab = 'profile') {
       <p class="sub">Your password encrypts everything harmonie keeps on this device.</p>
       ${swHtml('sStay', 'Stay signed in on this device', staySignedIn)}
       <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
-      <details class="adv"><summary>Connection</summary>
-        <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly.</p>
+      <details class="adv" id="connBox"><summary>Connection</summary>
+        <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly. Where a network doesn’t allow that, messages go through the server instead, still end-to-end encrypted.</p>
+        <p class="sub">Calls always need a direct connection. On networks that block one (often phone networks), a relay (TURN) server makes calls work: enter one you have an account with.</p>
         <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
         <div class="field"><label for="sTurn">Relay (TURN) server, for strict networks</label><input class="input" id="sTurn" placeholder="turn:turn.example.com:3478" value="${esc(s.turn?.urls || '')}"></div>
         <div class="rowx"><input class="input" id="sTurnU" placeholder="Username" aria-label="Relay username" value="${esc(s.turn?.username || '')}"><input class="input" id="sTurnP" placeholder="Password" aria-label="Relay password" type="password" value="${esc(s.turn?.credential || '')}"></div>
@@ -2961,6 +3020,11 @@ function settingsSheet(tab = 'profile') {
     }
   });
   show(tab);
+  if (part === 'connection') {
+    const box = $in('#connBox');
+    box.open = true;
+    setTimeout(() => box.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
+  }
 }
 
 // The devices button in a call: switch microphone, speaker or camera without leaving.

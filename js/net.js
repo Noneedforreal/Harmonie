@@ -4,8 +4,14 @@
 // WebRTC data channel. Each side proves it owns the key behind its ID, and
 // the proof is bound to that channel's DTLS fingerprints, so a meddling
 // introduction server can neither impersonate nor sit in the middle.
+//
+// Some networks (many phone networks among them) don't let two devices reach
+// each other directly. Then packets go through the introduction server
+// instead, end-to-end encrypted (relay.js), and a direct channel is tried
+// again now and then.
 
-import { db, sign, verify, idFromPub, uid, sleep } from './store.js';
+import { db, sign, verify, idFromPub, uid, sleep, ID_RE } from './store.js';
+import * as R from './relay.js';
 
 const L = {};
 export const on = (ev, fn) => (L[ev] ||= []).push(fn);
@@ -18,11 +24,14 @@ export const setHandler = fn => { handler = fn; };
 
 let peer = null, cfg = null;
 export let status = 'off'; // off | connecting | online | offline | elsewhere | taken | unsupported
-const live = new Map();    // pid -> Set of authenticated connections
-const every = new Set();   // every connection, to time out ones that never authenticate
-const dialing = new Map(); // pid -> outgoing connection still being set up
-const backoff = new Map(); // pid -> { next, delay }
+const live = new Map();    // pid -> Set of authenticated connections, direct or relayed
+const every = new Set();   // every direct connection, to time out ones that never authenticate
+const dialing = new Map(); // pid -> outgoing direct connection still being set up
+const backoff = new Map(); // pid -> { next, delay }: when to try someone who wasn't there
+const upgrade = new Map(); // pid -> { next, delay }: when to try a direct channel again while relayed
 const heard = new Map();   // pid -> last time we heard anything
+const away = new Map();    // pid -> when the server last said they aren't connected to it
+const relayed = new Map(); // pid -> when we last reached them only through the relay
 
 export const getPeer = () => peer;
 
@@ -32,12 +41,22 @@ function setStatus(s) {
   emit('status', s);
 }
 
+// A direct channel beats the relay; among equals the newest wins.
 export function best(pid) {
   let b = null;
-  for (const c of live.get(pid) || []) if (c.open && (!b || c.okAt > b.okAt)) b = c;
+  for (const c of live.get(pid) || []) {
+    if (!c.open) continue;
+    if (!b || (b.relay && !c.relay) || (!!b.relay === !!c.relay && c.okAt > b.okAt)) b = c;
+  }
   return b;
 }
 export const isOnline = pid => !!best(pid);
+// How we reach someone: 'direct', 'relay', or '' with 'away' if the server says they're not there.
+export function route(pid) {
+  const b = best(pid);
+  if (b) return b.relay ? 'relay' : 'direct';
+  return away.has(pid) ? 'away' : '';
+}
 
 const fp = sdp => (/a=fingerprint:\S+ (\S+)/.exec(sdp || '') || [])[1] || '';
 export const fps = pc => [
@@ -61,30 +80,45 @@ export async function takeover() {
   boot();
 }
 
-/* ---------- the introduction server ---------- */
+/* ---------- the introduction server ----------
+   PeerJS's link to the server can stall: the server may take a long time to
+   say we're in, or, after a phone wakes up, take us back without saying so at
+   all. So every attempt is watched, and we ask the server directly whether it
+   has us by sending a note to ourselves through it. */
 
-let retryT = 0, retryDelay = 1500, takenTries = 0;
+let retryT = 0, retryDelay = 1500, takenTries = 0, watchT = 0, stalls = 0, quiet = false;
 
 export function start(o) {
-  cfg = o; // { id, pub, wanted: () => ids, server: () => PeerJS options }
+  cfg = o; // { id, pub, wanted: () => ids, blocked: id => bool, server: () => PeerJS options }
+  // The same for the life of this page, so after a sleep the server lets us have our place back.
+  cfg.token = uid(20);
   bc?.addEventListener('message', onTab);
   boot();
   setInterval(tick, 4000);
-  addEventListener('online', () => { if (!['online', 'elsewhere'].includes(status)) boot(); });
-  addEventListener('pagehide', () => { for (const pid of live.keys()) send(pid, { t: 'bye' }); });
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else wake(Date.now() - hiddenAt > 3000);
+  });
+  addEventListener('pageshow', e => { if (e.persisted) wake(true); });
+  addEventListener('online', () => wake(true));
+  addEventListener('focus', () => wake(false));
+  addEventListener('pagehide', () => {
+    for (const [pid, set] of live) {
+      for (const c of set) if (c.relay) { toServer(pid, { v: 1, k: 'r', s: c.sid }); drop(c); }
+      send(pid, { t: 'bye' });
+    }
+  });
 }
 
 function stop() {
   const p = peer;
   peer = null;
-  clearTimeout(retryT);
+  clearTimeout(retryT); retryT = 0;
+  clearTimeout(watchT);
+  clearTimeout(probeT); probeN = '';
+  dropRelays();
   if (p && !p.destroyed) { try { p.destroy(); } catch {} }
-}
-
-function retry(fn) {
-  clearTimeout(retryT);
-  retryT = setTimeout(fn, retryDelay);
-  retryDelay = Math.min(retryDelay * 2, 30000);
 }
 
 export function boot() {
@@ -92,58 +126,394 @@ export function boot() {
   if (!window.Peer) { setStatus('unsupported'); return; }
   setStatus('connecting');
   let p;
-  try { p = peer = new window.Peer(cfg.id, { debug: 0, ...cfg.server() }); }
-  catch { setStatus('offline'); retry(boot); return; }
+  try { p = peer = new window.Peer(cfg.id, { debug: 0, token: cfg.token, ...cfg.server() }); }
+  catch { setStatus('offline'); retry(); return; }
 
-  p.on('open', () => {
-    if (p !== peer) return;
-    retryDelay = 1500;
-    takenTries = 0;
-    setStatus('online');
-    for (const id of cfg.wanted()) dial(id);
+  p.socket?.on('message', m => { if (p === peer) fromServer(m); });
+  p.on('open', () => { if (p === peer) linked(); });
+  p.on('connection', c => {
+    if (p !== peer || cfg.blocked?.(c.peer)) { try { c.close(); } catch {} return; }
+    setup(c);
   });
-  p.on('connection', c => { if (p === peer) setup(c); else c.close(); });
   p.on('call', mc => { if (p === peer) emit('call', mc); else mc.close(); });
   p.on('disconnected', () => {
-    if (p !== peer || p.destroyed) return;
-    setStatus('connecting');
-    retry(() => { if (p !== peer) return; if (p.destroyed) boot(); else if (p.disconnected) p.reconnect(); });
+    if (p !== peer || p.destroyed || quiet) return;
+    unlinked();
+    retry();
   });
   p.on('error', e => {
     if (p !== peer) return;
     const t = e.type;
     if (t === 'peer-unavailable') {
       const id = (/peer (\S+)/.exec(e.message || '') || [])[1];
-      if (id) failed(id);
+      if (id) unavailable(id);
       return;
     }
     if (t === 'webrtc') return;
     if (t === 'unavailable-id') { taken(); return; }
     if (t === 'browser-incompatible') { stop(); setStatus('unsupported'); return; }
-    setStatus(navigator.onLine === false ? 'offline' : 'connecting');
-    retry(() => { if (p !== peer) return; if (p.destroyed) boot(); else if (p.disconnected) p.reconnect(); });
+    unlinked(navigator.onLine === false ? 'offline' : 'connecting');
+    retry();
   });
+  watch(p);
+}
+
+function linked() {
+  clearTimeout(watchT);
+  if (status === 'online') return;
+  retryDelay = 1500;
+  takenTries = 0;
+  stalls = 0;
+  lastProbe = Date.now();
+  backoff.clear();
+  away.clear();
+  setStatus('online');
+  for (const id of cfg.wanted()) dial(id);
+  if (!echoes) setTimeout(() => probe(true), 1500); // learn whether this server echoes
+}
+
+function unlinked(s = 'connecting') {
+  setStatus(s);
+  clearTimeout(probeT); probeN = '';
+  // The fallback route runs through the server, so it is gone too.
+  dropRelays();
+}
+
+// Try again after a while, waiting longer each time.
+function retry() {
+  if (retryT) return;
+  retryT = setTimeout(() => { retryT = 0; if (status !== 'online') again(); }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 30000);
+}
+
+// Get back onto the server: reconnect this peer, which keeps its direct
+// channels open, or start a new one if it can't.
+function again() {
+  clearTimeout(retryT); retryT = 0;
+  clearTimeout(probeT); probeN = '';
+  const p = peer;
+  if (!p || p.destroyed) { boot(); return; }
+  if (!p.disconnected) { quiet = true; try { p.disconnect(); } catch {} quiet = false; }
+  unlinked(navigator.onLine === false ? 'offline' : 'connecting');
+  try { p.reconnect(); } catch { boot(); return; }
+  watch(p);
+}
+
+// After 2 s without word, ask the server whether it has us. After 10 s, knock
+// again, and after three of those start from scratch.
+function watch(p) {
+  clearTimeout(watchT);
+  watchT = setTimeout(() => {
+    if (p !== peer || status === 'online') return;
+    probe(true);
+    watchT = setTimeout(() => {
+      if (p !== peer || status === 'online') return;
+      if (++stalls >= 3) { stalls = 0; boot(); } else again();
+    }, 8000);
+  }, 2000);
 }
 
 // Our ID is already registered: another tab, or our previous session that the
-// server has not noticed is gone yet.
+// server has not noticed is gone yet (it notices within a minute or so).
 async function taken() {
   stop();
   heardTab = false;
   bc?.postMessage('who');
   await sleep(700);
+  if (peer || status === 'elsewhere') return;
   if (heardTab) { setStatus('elsewhere'); return; }
-  if (++takenTries > 6) { setStatus('taken'); return; }
+  if (++takenTries > 10) { setStatus('taken'); return; }
   setStatus('connecting');
-  retryT = setTimeout(boot, 2500 * takenTries);
+  retryT = setTimeout(() => { retryT = 0; if (!peer) boot(); }, Math.min(2500 * takenTries, 15000));
+}
+
+// Coming back to the app (or the network coming back): check the link to the
+// server, and try everyone again now rather than when the waits say.
+let wokeAt = 0;
+export function wake(check) {
+  if (!cfg || status === 'elsewhere' || status === 'unsupported') return;
+  const p = peer;
+  if (!p || p.destroyed || status === 'taken') {
+    if (!p && retryT && status !== 'taken') return; // taken() is about to try again
+    takenTries = 0; retryDelay = 1500; boot(); return;
+  }
+  if (status !== 'online') {
+    retryDelay = 1500;
+    if (retryT || p.disconnected) again();
+    return;
+  }
+  if (check) probe();
+  const now = Date.now();
+  if (now - wokeAt < 5000) return;
+  wokeAt = now;
+  backoff.clear();
+  for (const id of cfg.wanted()) dial(id);
+}
+
+/* ---------- notes through the server ---------- */
+
+const toServer = (dst, hm) => { try { peer?.socket?.send({ type: 'CANDIDATE', dst, payload: { hm } }); } catch {} };
+const buffered = () => peer?.socket?._socket?.bufferedAmount || 0;
+
+function fromServer(m) {
+  const hm = m?.payload?.hm;
+  if (m?.type !== 'CANDIDATE' || !hm || typeof hm !== 'object' || typeof m.src !== 'string') return;
+  if (m.src === cfg.id) { if (hm.k === 'echo') echoed(hm.n); return; }
+  if (!ID_RE.test(m.src) || cfg.blocked?.(m.src)) return;
+  away.delete(m.src);
+  const q = (inbox.get(m.src) || Promise.resolve()).then(() => relayStep(m.src, hm)).catch(e => console.warn('harmonie: relay', e));
+  inbox.set(m.src, q);
+  q.then(() => { if (inbox.get(m.src) === q) inbox.delete(m.src); });
+}
+
+// A note to ourselves: if it comes back, the server has us. A server that
+// never sends such notes back is simply not asked (echoes stays false).
+let probeN = '', probeT = 0, lastProbe = 0, echoes = false;
+function probe(knock) {
+  const p = peer;
+  if (!p || p.destroyed || p.disconnected || probeN) return;
+  probeN = uid(12);
+  lastProbe = Date.now();
+  toServer(cfg.id, { k: 'echo', n: probeN });
+  clearTimeout(probeT);
+  probeT = setTimeout(() => {
+    if (p !== peer || !probeN) return;
+    probeN = '';
+    // Nothing came back: the line to the server died without anyone noticing.
+    if (!knock && echoes && status === 'online') again();
+  }, 5000);
+}
+function echoed(n) {
+  if (!probeN || n !== probeN) return;
+  probeN = '';
+  echoes = true;
+  clearTimeout(probeT);
+  if (status === 'connecting' || status === 'offline') linked();
+}
+
+/* ---------- the relay ---------- */
+
+const pending = new Map(); // `${pid}|${sid}` -> a key exchange under way
+const asked = new Map();   // pid -> when we last started or asked for a relay session
+const inbox = new Map();   // pid -> their notes, handled one at a time
+const tried = new Map();   // pid -> when we last answered a key exchange of theirs
+const resetAt = new Map(); // pid -> when we last told them a session was unknown
+let budget = { t: 0, n: 0 };
+const RELAY_FILE = 3 << 20; // bigger files wait for a direct channel
+const FRAME = 32768;
+
+const okStr = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max;
+const relayOf = (pid, sid) => { for (const c of live.get(pid) || []) if (c.relay && c.sid === sid) return c; return null; };
+
+// Key exchanges cost some work, so strangers can't make us do many.
+function spend(pid) {
+  const now = Date.now();
+  if (now - (tried.get(pid) || 0) < 1500) return false;
+  if (now - budget.t > 60000) budget = { t: now, n: 0 };
+  if (++budget.n > 40) return false;
+  tried.set(pid, now);
+  return true;
+}
+
+// The device with the smaller ID starts; the other one asks it to.
+function relayStart(pid, force) {
+  const now = Date.now();
+  if (!force && now - (asked.get(pid) || 0) < 8000) return;
+  asked.set(pid, now);
+  if (cfg.id < pid) offer(pid).catch(() => {});
+  else toServer(pid, { v: 1, k: 'h0' });
+}
+
+async function offer(pid) {
+  for (const [k, s] of pending) if (s.pid === pid && s.role === 'a') pending.delete(k);
+  const e = await R.ephemeral(), sid = uid(16), n = uid(16);
+  pending.set(pid + '|' + sid, { pid, role: 'a', e, n, at: Date.now() });
+  toServer(pid, { v: 1, k: 'h1', s: sid, pub: cfg.pub, e: e.pub, n });
+}
+
+async function relayStep(pid, d) {
+  switch (d.k) {
+    case 'm': return frame(pid, d);
+    case 'h0': {
+      if (cfg.id > pid) return;
+      for (const s of pending.values()) if (s.pid === pid && s.role === 'a' && Date.now() - s.at < 5000) return;
+      if (spend(pid)) { asked.set(pid, Date.now()); await offer(pid); }
+      return;
+    }
+    case 'h1': return answer(pid, d);
+    case 'h2': return confirm(pid, d);
+    case 'h3': return confirmed(pid, d);
+    case 'r': {
+      const c = okStr(d.s, 40) && relayOf(pid, d.s);
+      if (!c) return;
+      drop(c);
+      asked.delete(pid);
+      if (!isOnline(pid) && cfg.wanted().includes(pid)) dial(pid, true);
+    }
+  }
+}
+
+// h1, at the answering side: prove who we are and fix the keys.
+async function answer(pid, d) {
+  if (cfg.id < pid || !okStr(d.s, 40) || !okStr(d.pub, 200) || !okStr(d.e, 200) || !okStr(d.n, 40)) return;
+  if (!spend(pid)) return;
+  if (await idFromPub(d.pub) !== pid) return;
+  for (const [k, s] of pending) if (s.pid === pid && s.role === 'b') pending.delete(k);
+  const e = await R.ephemeral(), n = uid(16);
+  const s = { pid, role: 'b', sid: d.s, a: pid, b: cfg.id, ea: d.e, eb: e.pub, na: d.n, nb: n, rpub: d.pub, at: Date.now() };
+  s.t = R.transcript(s);
+  try { s.keys = await R.sessionKeys(e.priv, d.e, s.t, false); } catch { return; }
+  pending.set(pid + '|' + d.s, s);
+  toServer(pid, { v: 1, k: 'h2', s: d.s, pub: cfg.pub, e: e.pub, n, g: await sign(s.t + '|b') });
+}
+
+// h2, at the starting side: check their proof, send ours, and the session is open.
+async function confirm(pid, d) {
+  const key = pid + '|' + d.s, s = pending.get(key);
+  if (!s || s.role !== 'a' || !okStr(d.pub, 200) || !okStr(d.e, 200) || !okStr(d.n, 40) || !okStr(d.g, 200)) return;
+  pending.delete(key);
+  if (await idFromPub(d.pub) !== pid) return;
+  const t = R.transcript({ a: cfg.id, b: pid, ea: s.e.pub, eb: d.e, na: s.n, nb: d.n, sid: d.s });
+  if (!(await verify(d.pub, t + '|b', d.g))) return;
+  let keys;
+  try { keys = await R.sessionKeys(s.e.priv, d.e, t, true); } catch { return; }
+  toServer(pid, { v: 1, k: 'h3', s: d.s, g: await sign(t + '|a') });
+  opened(pid, d.s, keys, d.pub);
+}
+
+// h3, at the answering side: their proof completes it.
+async function confirmed(pid, d) {
+  const key = pid + '|' + d.s, s = pending.get(key);
+  if (!s || s.role !== 'b' || !okStr(d.g, 200)) return;
+  if (!(await verify(s.rpub, s.t + '|a', d.g))) return;
+  pending.delete(key);
+  opened(pid, d.s, s.keys, s.rpub);
+}
+
+class Relay {
+  constructor(pid, sid, keys, rpub) {
+    Object.assign(this, {
+      peer: pid, sid, keys, rpub, relay: true, ok: true, okAt: Date.now(), born: Date.now(), dead: false,
+      rx: {}, chain: Promise.resolve(), out: Promise.resolve(), txN: 0, rxN: 0, parts: [], size: 0, pend: 0,
+    });
+  }
+  get open() { return !this.dead && !!peer; }
+  close() { this.dead = true; }
+  send(p) {
+    const body = R.pack(p);
+    this.pend += body.length;
+    this.out = this.out.then(() => this.push(body)).catch(() => {}).then(() => { this.pend -= body.length; });
+  }
+  async push(body) {
+    for (let o = 0; o < body.length; o += FRAME) {
+      while (!this.dead && buffered() > 1 << 19) await sleep(40);
+      if (this.dead) return;
+      const n = ++this.txN, more = o + FRAME < body.length;
+      const c = await R.seal(this.keys.tx, this.sid, n, more, body.subarray(o, o + FRAME));
+      if (this.dead) return;
+      toServer(this.peer, more ? { v: 1, k: 'm', s: this.sid, i: n, c, m: 1 } : { v: 1, k: 'm', s: this.sid, i: n, c });
+    }
+  }
+}
+
+function opened(pid, sid, keys, rpub) {
+  if (!peer) return;
+  const was = route(pid);
+  const c = new Relay(pid, sid, keys, rpub);
+  if (!live.has(pid)) live.set(pid, new Set());
+  live.get(pid).add(c);
+  for (const o of [...live.get(pid)]) if (o.relay && o !== c) drop(o);
+  heard.set(pid, Date.now());
+  backoff.delete(pid);
+  if (!upgrade.has(pid)) upgrade.set(pid, { next: Date.now() + 20000, delay: 20000 });
+  if (was !== 'direct') relayed.set(pid, Date.now());
+  if (was !== 'direct' && was !== 'relay') emit('online', pid);
+  if (was !== 'direct') emit('ready', pid, rpub);
+  emit('route', pid);
+}
+
+async function frame(pid, d) {
+  if (!okStr(d.s, 40)) return;
+  const c = relayOf(pid, d.s);
+  if (!c) {
+    // A session we don't know (we restarted): they should start a new one.
+    const now = Date.now();
+    if (now - (resetAt.get(pid) || 0) > 5000) { resetAt.set(pid, now); toServer(pid, { v: 1, k: 'r', s: d.s }); }
+    return;
+  }
+  if (!Number.isSafeInteger(d.i) || d.i <= c.rxN || !okStr(d.c, 100000)) return;
+  let bytes;
+  try { bytes = await R.unseal(c.keys.rx, c.sid, d.i, !!d.m, d.c); } catch { return; }
+  if (c.dead) return;
+  // Something was lost on the way: a packet that was partly here can't be finished.
+  if (d.i !== c.rxN + 1) { c.parts = []; c.size = 0; }
+  c.rxN = d.i;
+  heard.set(pid, Date.now());
+  c.parts.push(bytes);
+  c.size += bytes.length;
+  if (c.size > 1 << 20) { c.parts = []; c.size = 0; return; }
+  if (d.m) return;
+  const body = R.join(c.parts);
+  c.parts = [];
+  c.size = 0;
+  let p;
+  try { p = R.unpack(body); } catch { return; }
+  c.chain = c.chain.then(() => handle(c, p)).catch(e => console.warn('harmonie: packet failed', e));
+}
+
+function dropRelays() {
+  pending.clear();
+  asked.clear();
+  for (const set of [...live.values()]) for (const c of [...set]) if (c.relay) drop(c);
+}
+
+// The server says they're not connected to it.
+function unavailable(pid) {
+  away.set(pid, Date.now());
+  for (const c of [...(live.get(pid) || [])]) if (c.relay) drop(c);
+  for (const [k, s] of pending) if (s.pid === pid) pending.delete(k);
+  asked.delete(pid);
+  failed(pid);
+  emit('route', pid);
 }
 
 /* ---------- connections ---------- */
 
+const relayT = new Map();
 export function dial(pid, force) {
-  if (!peer || status !== 'online' || !pid || pid === cfg.id || isOnline(pid) || dialing.has(pid)) return;
-  const b = backoff.get(pid);
-  if (!force && b && Date.now() < b.next) return;
+  if (!peer || status !== 'online' || !pid || pid === cfg.id) return;
+  const b = best(pid);
+  if (b) {
+    // Relayed: now and then try for a direct channel again. One side is enough.
+    if (!b.relay || (cfg.id > pid && !force)) return;
+    const u = upgrade.get(pid) || { next: 0, delay: 20000 };
+    if (!force && Date.now() < u.next) return;
+    u.next = Date.now() + u.delay;
+    u.delay = Math.min(u.delay * 2, 5 * 60000);
+    upgrade.set(pid, u);
+    direct(pid, force);
+    return;
+  }
+  const bo = backoff.get(pid);
+  if (!force && bo && Date.now() < bo.next) return;
+  direct(pid, force);
+  // Give the direct channel a head start, unless it didn't work with them lately.
+  // If it isn't up soon, take the relay.
+  const now = force || Date.now() - (relayed.get(pid) || 0) < 15 * 60000;
+  if (now || !relayT.has(pid)) {
+    clearTimeout(relayT.get(pid));
+    relayT.set(pid, setTimeout(() => {
+      relayT.delete(pid);
+      if (status === 'online' && !isOnline(pid)) relayStart(pid, force);
+    }, now ? 0 : 2500));
+  }
+}
+
+// A direct attempt. Asked for on purpose, one that has been stuck a while is replaced.
+function direct(pid, fresh) {
+  const d = dialing.get(pid);
+  if (d && fresh && Date.now() - d.born > 3000) drop(d);
+  if (dialing.has(pid)) return;
   let c;
   try { c = peer.connect(pid, { reliable: true, serialization: 'binary' }); } catch { return; }
   if (!c) return;
@@ -153,15 +523,20 @@ export function dial(pid, force) {
 
 function failed(pid) {
   const c = dialing.get(pid);
-  dialing.delete(pid);
-  if (c) drop(c);
+  if (c) drop(c); // which notes the failure
+  else later(pid);
+}
+
+// They weren't reachable: wait a while before trying again, longer each time.
+function later(pid) {
+  if (isOnline(pid)) return;
   const b = backoff.get(pid) || { delay: 4000 };
-  b.delay = Math.min(b.delay * 1.7, 90000);
+  b.delay = Math.min(b.delay * 1.7, document.hidden ? 90000 : 20000);
   b.next = Date.now() + b.delay;
   backoff.set(pid, b);
 }
 
-export const poke = pid => { backoff.delete(pid); dial(pid, true); };
+export const poke = pid => { backoff.delete(pid); asked.delete(pid); dial(pid, true); };
 
 export function hangUp(pid) {
   for (const c of [...(live.get(pid) || [])]) drop(c);
@@ -191,9 +566,12 @@ function drop(c) {
   c.dead = true;
   every.delete(c);
   const pid = c.peer;
-  if (dialing.get(pid) === c) dialing.delete(pid);
+  if (dialing.get(pid) === c) { dialing.delete(pid); if (!c.ok) later(pid); }
   const set = live.get(pid);
-  if (set?.delete(c) && !set.size) { live.delete(pid); emit('offline', pid); }
+  if (set?.delete(c)) {
+    if (!set.size) { live.delete(pid); emit('offline', pid); }
+    else { emit('route', pid); flush(pid); } // what was on its way goes the other way
+  }
   try { c.close(); } catch {}
 }
 
@@ -201,6 +579,7 @@ async function handle(c, d) {
   if (!d || typeof d !== 'object' || c.dead) return;
   const pid = c.peer;
   heard.set(pid, Date.now());
+  away.delete(pid);
 
   if (d.t === 'hello') {
     if (c.rpub || typeof d.pub !== 'string' || typeof d.n !== 'string') return;
@@ -219,11 +598,14 @@ async function handle(c, d) {
     c.okAt = Date.now();
     if (dialing.get(pid) === c) dialing.delete(pid);
     backoff.delete(pid);
-    const was = isOnline(pid);
+    upgrade.delete(pid);
+    relayed.delete(pid);
+    const was = route(pid);
     if (!live.has(pid)) live.set(pid, new Set());
     live.get(pid).add(c);
-    if (!was) emit('online', pid);
+    if (was !== 'direct' && was !== 'relay') emit('online', pid);
     emit('ready', pid, c.rpub);
+    emit('route', pid);
     return;
   }
   if (!c.ok) return;
@@ -283,24 +665,34 @@ export async function flush(pid, small) {
 }
 
 const CH = 64000;
+const sending = new Set(); // `${pid}|${file id}` on its way
+const held = new Set();    // `${pid}|${file id}` too big for the relay, waiting for a direct channel
+export const isHeld = (pid, fid) => held.has(pid + '|' + fid);
+const busy = c => (c.relay ? c.pend > 1 << 18 : (c.dataChannel?.bufferedAmount || 0) > 1 << 20 || c.bufferSize > 0);
+export const waitsForDirect = size => size > RELAY_FILE;
 async function sendFile(c, e) {
   const f = await db.get('files', e.pkt.id);
   if (!f) { await db.del('outbox', e.k); return; }
-  c.tx ||= new Set();
-  if (c.tx.has(f.id)) return;
-  c.tx.add(f.id);
+  const key = c.peer + '|' + f.id;
+  if (c.relay && waitsForDirect(f.blob.size)) { // too big for the relay: it waits for a direct channel
+    if (!held.has(key)) { held.add(key); emit('held', f.id); }
+    return;
+  }
+  if (sending.has(key)) return;
+  if (held.delete(key)) emit('held', f.id);
+  sending.add(key);
   try {
     const buf = await f.blob.arrayBuffer();
     const n = Math.max(1, Math.ceil(buf.byteLength / CH));
     for (let i = 0; i < n; i++) {
-      while (c.open && !c.dead && ((c.dataChannel?.bufferedAmount || 0) > 1 << 20 || c.bufferSize > 0)) await sleep(30);
+      while (c.open && !c.dead && busy(c)) await sleep(30);
       if (!c.open || c.dead) return;
       const p = { t: 'fc', id: f.id, i, n, ty: f.type, b: buf.slice(i * CH, (i + 1) * CH) };
       if (i === n - 1) p.k = e.key;
       raw(c, p);
       emit('progress', f.id, (i + 1) / n);
     }
-  } finally { c.tx.delete(f.id); }
+  } finally { sending.delete(key); }
 }
 
 async function chunk(c, d) {
@@ -335,6 +727,7 @@ function tick() {
     if (c.ok || now - c.born < (c.open ? 25000 : 12000)) continue;
     if (dialing.get(c.peer) === c) failed(c.peer); else drop(c);
   }
+  for (const [k, s] of pending) if (now - s.at > 20000) pending.delete(k);
   if (now - lastPing > 15000) {
     lastPing = now;
     for (const pid of live.keys()) send(pid, { t: 'ping' });
@@ -342,5 +735,7 @@ function tick() {
   for (const [pid, set] of live) {
     if (now - (heard.get(pid) || 0) > 60000) for (const c of [...set]) drop(c);
   }
-  if (status === 'online') for (const id of cfg.wanted()) dial(id);
+  if (status !== 'online') return;
+  if (now - lastProbe > 60000) probe();
+  for (const id of cfg.wanted()) dial(id);
 }

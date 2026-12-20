@@ -23,7 +23,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 3; /* the release; app.js checks it matches */
+  --harmonie: 4; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -201,6 +201,10 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .hello .swatches button[aria-checked="true"] { box-shadow: 0 0 0 3px var(--dock), 0 0 0 5px #fff; }
 .welcome .btn.primary { background: #fff; color: #111; margin-top: 6px; }
 .welcome .fine { color: #8c8e95; justify-content: center; text-align: center; }
+.welcome .tip { display: grid; gap: 10px; justify-items: center; padding: 12px 14px; border-radius: 14px; background: #18191d; border: 1px solid #2b2d33; color: #b9bac0; font-size: 14px; }
+.welcome .tip p { margin: 0; }
+.welcome .tip b { color: #fff; }
+.welcome .tip .btn { background: #26282d; color: #fff; }
 
 /* ---------- layout ---------- */
 
@@ -524,6 +528,8 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .profile { display: grid; justify-items: center; text-align: center; gap: 8px; margin-bottom: 8px; }
 .profile h2 { margin: 6px 0 0; }
 .profile .sub { margin: 0; }
+.profile .route { display: block; max-width: 34ch; line-height: 1.45; }
+@media (max-width: 560px) { .top .via { display: none; } }
 .status-q { margin: 4px 0 0; padding: 8px 14px; border-radius: 14px; background: var(--soft); font-size: 14px; }
 .avpick { position: relative; border-radius: 50%; }
 .avpick .cam { position: absolute; right: -2px; bottom: -2px; width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; box-shadow: 0 0 0 3px var(--bg); }
