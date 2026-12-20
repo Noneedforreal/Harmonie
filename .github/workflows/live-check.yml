@@ -8,6 +8,19 @@ on:
 permissions:
   contents: read
 jobs:
+  probe:
+    # Which messages the public PeerJS server passes along, and which make it hang up.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ws
+        working-directory: .github/live-check
+        run: |
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund ws@8
+      - name: Probe the public PeerJS server
+        run: node .github/live-check/probe.mjs
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 20
