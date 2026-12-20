@@ -31,7 +31,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 5;
+const VERSION = 6;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -2095,7 +2095,7 @@ async function connCheck() {
       `harmonie connection check, ${new Date().toLocaleString()}`,
       `harmonie ${VERSION} on ${deviceKind()}${nw ? `, network: ${nw}` : ''}${navigator.onLine === false ? ', offline' : ''}`,
       `Server: ${done.srv || d.status}${S.settings.server ? ' (own server)' : ''}${d.drops ? `, lost ${d.drops}×` : ''}${d.err ? `, last error ${d.err} ${since(d.errAt)} ago` : ''}`,
-      `Through the server: ${done.echo || 'not checked'}${S.settings.turn?.urls ? ' · relay (TURN) set' : ''}`,
+      `Through the server: ${done.echo || 'not checked'}${d.cutoffs || d.notesOff ? `, server hung up after notes${d.notesOff ? ' (off)' : ` ${d.cutoffs}×`} code ${d.cutCode} ${since(d.cutAt)} ago` : ''}, pieces ${d.frameSize}, allowance ${d.allowance}/${d.rate}s${S.settings.turn?.urls ? ' · relay (TURN) set' : ''}`,
       `Your ID: …${idTail(me())}`,
     ];
     for (const f of d.friends) {
@@ -2129,9 +2129,10 @@ async function connCheck() {
       : 'Can’t reach the introduction server. harmonie keeps trying: if this lasts, the server may be down for a while.'));
   }
   // Notes through the server: the same path messages take when there's no direct connection.
-  const ms = net.status === 'online' ? await net.echoTest() : null;
+  const ms = net.status === 'online' && !d0.notesOff ? await net.echoTest() : null;
   if (!live()) return;
   if (ms != null) { done.echo = `works (${ms} ms)`; put(echo, 'ok', `Messages through the server: work (${(ms / 1000).toFixed(2)} s).`); }
+  else if (d0.notesOff) { done.echo = 'off: the server hangs up on them'; put(echo, 'bad', 'Messages through the server: this introduction server hangs up on them, so they’re off. Direct connections still work. Reloading harmonie tries again.'); }
   else { done.echo = net.status === 'online' ? 'no answer in 5 s' : 'not checked (offline)'; put(echo, 'bad', net.status === 'online' ? 'Messages through the server: no answer. The server may be busy: press Check again in a minute.' : 'Messages through the server: can’t check without the server.'); }
 
   // Each friend.
@@ -2151,10 +2152,13 @@ async function connCheck() {
     if (!there) {
       return say('bad', `The server says ${theirs} harmonie isn’t connected right now. If it is open, compare your ID endings (below).`, 'the server says their harmonie isn’t connected');
     }
+    if (there === 'quiet') {
+      return say('bad', `${cap(theirs)} harmonie is connected to the server but doesn’t answer, so ${nm ? 'it' : 'theirs'} is probably an older version that can’t connect. Ask ${nm || 'them'} to close harmonie completely and open it again, to update to version ${VERSION}.`, 'on the server, but no answer (older version?)');
+    }
     for (let i = 0; i < 48 && !net.isOnline(c.id) && live(); i++) await sleep(250);
     if (!live()) return;
     if (net.isOnline(c.id)) return ok();
-    say('bad', `${cap(theirs)} harmonie is connected to the server but doesn’t answer. ${nm || 'They'} may have an older version: ask ${nm || 'them'} to close harmonie completely and open it again.`, 'on the server, but no answer');
+    say('bad', `${cap(theirs)} harmonie answers, but the connection didn’t finish yet. Press Check again in a minute. If it keeps happening, copy the report.`, 'answers, but not connected yet');
   }));
 }
 

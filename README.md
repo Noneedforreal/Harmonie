@@ -67,15 +67,16 @@ Two devices often can't connect directly when one of them is on mobile data, or 
 - **The server keeps nothing.** It only passes things on while both of you have harmonie open, just like the direct route.
 - **Calls need a direct connection**, and so do files over 3 MB, which wait until there is one. harmonie keeps trying for a direct connection in the background and switches to it as soon as it works.
 - **To make calls work on those networks**, add a relay (TURN) server. See [Optional: a relay for calls](#optional-a-relay-for-calls).
+- **Big files are slower this way.** The public PeerJS server only passes on messages that look like its own, up to about 20 kB each, and hangs up on a connection that sends more than about 10 a second for long. So harmonie sends things in 12 kB pieces, wrapped the way the server expects, and paces them. Messages and photos still arrive in a second or two. A 3 MB file takes about 15 seconds.
 
-Both of you need the latest version for this: close harmonie completely and open it again.
+Both of you need **version 6 or later** for this. Versions 4 and 5 sent messages in a form the public server rejects: it hung up on every one of them, so those versions kept losing their connection to the server, and even direct connections failed. To update, close harmonie completely and open it again, or tap **Update** when harmonie says a new version is ready.
 
 ## Connection check
 
 If you can't reach a friend, open **Check connection**. It's in your chat with them while they can't be reached, and in **Settings → Privacy → Connection**. It checks, step by step:
 
 - that harmonie can reach the introduction server, and that messages get through it;
-- for each friend and request: whether you're connected, whether their harmonie is connected to the server, and whether it answers.
+- for each friend and request: whether you're connected, whether their harmonie is connected to the server, and whether it answers. A harmonie that is connected but doesn't answer is an older version: ask your friend to close harmonie completely and open it again.
 
 Each result says what to do next. **Copy report** copies the results as text, to send to whoever is helping you.
 
@@ -111,7 +112,7 @@ Links from before invite keys existed carry no key, so they still send a request
 
 Your two devices couldn't connect to each other, which is common on mobile data. Earlier versions kept waiting for a direct connection that never came. harmonie now sends requests and messages through the introduction server instead (see [When there's no direct connection](#when-theres-no-direct-connection)).
 
-1. **Both of you close harmonie completely and open it again**, so you both have the latest version. If it says **A new version of harmonie is ready**, tap **Update**.
+1. **Both of you close harmonie completely and open it again**, so you both have version 6 or later. The first line of **Check connection** (in **Settings → Privacy → Connection**) shows your version. If it says **A new version of harmonie is ready**, tap **Update**. Versions 4 and 5 can't connect through the public server at all.
 2. **On iPhone, use the copy of harmonie you set up.** The camera opens links in Safari, which keeps a separate copy of harmonie with its own ID. If you use harmonie from your Home Screen, paste your friend's link into **Add friends → Got a friend's link?** instead of scanning it.
 3. **Still pending?** Tap **Check connection** in your chat with them. It says what's wrong (see [Connection check](#connection-check)).
 

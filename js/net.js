@@ -9,6 +9,12 @@
 // each other directly. Then packets go through the introduction server
 // instead, end-to-end encrypted (relay.js), and a direct channel is tried
 // again now and then.
+//
+// The public PeerJS server is strict about what it passes on (measured in
+// December 2026): it hangs up on a message that isn't shaped like PeerJS's own,
+// on one over about 20 kB, and on a connection that sends more than 200
+// messages in a burst (the allowance comes back at 10 a second). So our notes
+// travel inside an ICE-candidate message, in pieces of 12 kB, paced.
 
 import { db, sign, verify, idFromPub, uid, sleep, ID_RE } from './store.js';
 import * as R from './relay.js';
@@ -35,7 +41,7 @@ const relayed = new Map(); // pid -> when we last reached them only through the 
 
 // For the connection check: what happened lately, with the server and with each person.
 const steps = new Map();   // pid -> [[when, what], ...], the last few
-const info = { linkedAt: 0, drops: 0, err: '', errAt: 0, echoMs: null, echoAt: 0 };
+const info = { linkedAt: 0, drops: 0, err: '', errAt: 0, echoMs: null, echoAt: 0, cutoffs: 0, cutAt: 0, cutCode: 0, notesOff: false };
 function step(pid, what) {
   const l = steps.get(pid) || [];
   l.push([Date.now(), what]);
@@ -115,7 +121,7 @@ export function start(o) {
   addEventListener('focus', () => wake(false));
   addEventListener('pagehide', () => {
     for (const [pid, set] of live) {
-      for (const c of set) if (c.relay) { toServer(pid, { v: 1, k: 'r', s: c.sid }); drop(c); }
+      for (const c of set) if (c.relay) { toServer(pid, { v: 1, k: 'r', s: c.sid }, true); drop(c); }
       send(pid, { t: 'bye' });
     }
   });
@@ -140,7 +146,8 @@ export function boot() {
   catch { setStatus('offline'); retry(); return; }
 
   p.socket?.on('message', m => { if (p === peer) fromServer(m); });
-  p.on('open', () => { if (p === peer) linked(); });
+  count(p);
+  p.on('open', () => { if (p === peer) { hookClose(p); linked(); } });
   p.on('connection', c => {
     if (p !== peer || cfg.blocked?.(c.peer)) { try { c.close(); } catch {} return; }
     setup(c);
@@ -266,12 +273,88 @@ export function wake(check) {
 
 /* ---------- notes through the server ---------- */
 
-const toServer = (dst, hm) => { try { peer?.socket?.send({ type: 'CANDIDATE', dst, payload: { hm } }); } catch {} };
+// Our notes ride in an ICE candidate for a connection that doesn't exist. The
+// server checks that a candidate message has a connection ID, a type and a
+// candidate object with a candidate line, and passes the rest along untouched.
+const NOTE = 'hm';
+let frameSize = 12288; // bytes of packet per note: about 16.5k characters once sealed and wrapped
+
+function note(p, dst, hm) {
+  noteAt = Date.now();
+  try { p.socket.send({ type: 'CANDIDATE', dst, payload: { type: 'data', connectionId: NOTE, candidate: { candidate: '', sdpMid: '0', sdpMLineIndex: 0, hm } } }); } catch {}
+}
+
+// The server's allowance for each connection: 200 messages, coming back at 10 a
+// second. We keep to 150 and 8, and count PeerJS's own messages (offers,
+// answers, candidates) against it too. Notes wait for their turn: handshakes
+// and other short notes first, then pieces of packets.
+const allow = { cap: 150, rate: 8, n: 150, at: Date.now() };
+const turns = [[], []]; // [short notes, pieces]
+let pumpT = 0, noteAt = 0;
+function topUp() {
+  const now = Date.now();
+  allow.n = Math.min(allow.cap, allow.n + (now - allow.at) * allow.rate / 1000);
+  allow.at = now;
+}
+function pump() {
+  clearTimeout(pumpT); pumpT = 0;
+  topUp();
+  for (const q of turns) while (q.length && allow.n >= 1) { allow.n--; q.shift()(); }
+  if (turns[0].length || turns[1].length) pumpT = setTimeout(pump, Math.max(20, Math.ceil((1 - allow.n) * 1000 / allow.rate)));
+}
+const turn = piece => new Promise(go => { turns[piece ? 1 : 0].push(go); pump(); });
+const spare = () => { topUp(); return allow.n; };
+
+function count(p) {
+  const sock = p.socket, send0 = sock?.send;
+  if (!send0) return;
+  sock.send = function (m) {
+    if (m?.payload?.connectionId !== NOTE) { topUp(); allow.n--; }
+    return send0.call(this, m);
+  };
+}
+
+// A short note. `now` skips the queue (the page is closing).
+function toServer(dst, hm, now) {
+  const p = peer;
+  if (!p || info.notesOff) return;
+  if (now) { topUp(); allow.n--; note(p, dst, hm); return; }
+  turn(false).then(() => { if (p === peer && !p.disconnected) note(p, dst, hm); });
+}
 const buffered = () => peer?.socket?._socket?.bufferedAmount || 0;
 
+// If the server hangs up right after a note, our notes are what it objects to.
+// Too big: smaller pieces. Otherwise slow down, and after three in a row stop
+// sending notes for now, so at least direct connections keep working.
+const hooked = new WeakSet();
+function hookClose(p) {
+  const ws = p.socket?._socket;
+  if (!ws || hooked.has(ws)) return;
+  hooked.add(ws);
+  ws.addEventListener('close', e => {
+    if (p !== peer || Date.now() - noteAt > 1500 || ![1000, 1008, 1009].includes(e.code)) return;
+    info.cutAt = Date.now();
+    info.cutCode = e.code;
+    if (e.code === 1009) { frameSize = Math.max(2048, frameSize >> 1); return; }
+    allow.n = 0;
+    allow.rate = Math.max(2, allow.rate / 2);
+    if (++info.cutoffs >= 3) {
+      info.notesOff = true;
+      console.warn('harmonie: the introduction server hangs up on our notes, so the server route is off');
+      dropRelays();
+    }
+  });
+}
+
 function fromServer(m) {
-  const hm = m?.payload?.hm;
-  if (m?.type !== 'CANDIDATE' || !hm || typeof hm !== 'object' || typeof m.src !== 'string') return;
+  if (m?.type !== 'CANDIDATE' || typeof m.src !== 'string') return;
+  const pl = m.payload || {};
+  // In a candidate since v6; v4 and v5 sent notes bare (only a self-hosted server passes those).
+  const hm = pl.candidate?.hm || pl.hm;
+  if (!hm || typeof hm !== 'object') return;
+  // PeerJS keeps candidates for connections it doesn't know, in case one turns up.
+  if (pl.connectionId === NOTE) { try { peer?._lostMessages?.delete(NOTE); } catch {} }
+  info.cutoffs = 0;
   if (m.src === cfg.id) { if (hm.k === 'echo') echoed(hm.n); return; }
   if (!ID_RE.test(m.src) || cfg.blocked?.(m.src)) return;
   away.delete(m.src);
@@ -334,9 +417,13 @@ export function echoTest(ms = 5000) {
   });
 }
 
-// Is someone's harmonie connected to the server under this ID? A note that
-// nobody takes comes back as "unavailable" after a few seconds. Resolves with
-// true, false, or null if we aren't on the server ourselves.
+// Is someone's harmonie connected to the server under this ID, and does it
+// answer? A note that nobody takes comes back as "unavailable"; harmonie 6 and
+// later answer a 'p' with a 'P'. Resolves with 'answers', 'quiet' (connected
+// but no answer: an older harmonie, or another app), false (not connected), or
+// null if we aren't on the server ourselves.
+const pongs = new Map(); // pid -> when they last answered
+const pongAt = new Map(); // pid -> when we last answered them
 export function reachTest(pid, ms = 8000) {
   return new Promise(resolve => {
     if (!peer || status !== 'online') { resolve(null); return; }
@@ -344,19 +431,20 @@ export function reachTest(pid, ms = 8000) {
     toServer(pid, { v: 1, k: 'p' });
     const iv = setInterval(() => {
       let r;
-      if ((away.get(pid) || 0) >= t) r = false;
-      else if (isOnline(pid) || Date.now() - t > ms) r = true;
+      if ((pongs.get(pid) || 0) >= t || isOnline(pid)) r = 'answers';
+      else if ((away.get(pid) || 0) >= t) r = false;
       else if (status !== 'online') r = null;
+      else if (Date.now() - t > ms) r = 'quiet';
       else return;
       clearInterval(iv);
       resolve(r);
-    }, 250);
+    }, 200);
   });
 }
 
 export function diag(pids) {
   return {
-    status, id: cfg?.id || '', echoes, ...info,
+    status, id: cfg?.id || '', echoes, ...info, frameSize, allowance: Math.floor(spare()), rate: allow.rate,
     friends: pids.map(pid => ({ pid, route: route(pid), away: away.get(pid) || 0, heard: heard.get(pid) || 0, steps: [...(steps.get(pid) || [])] })),
   };
 }
@@ -371,7 +459,6 @@ const resetAt = new Map(); // pid -> when we last told them a session was unknow
 const waiting = new Map(); // `${pid}|${kind}` -> timer for a note that came too soon
 let budget = { t: 0, n: 0 };
 const RELAY_FILE = 3 << 20; // bigger files wait for a direct channel
-const FRAME = 32768;
 
 const okStr = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max;
 const relayOf = (pid, sid) => { for (const c of live.get(pid) || []) if (c.relay && c.sid === sid) return c; return null; };
@@ -434,6 +521,14 @@ async function relayStep(pid, d) {
     case 'h1': return answer(pid, d);
     case 'h2': return confirm(pid, d);
     case 'h3': return confirmed(pid, d);
+    case 'p': {
+      const now = Date.now();
+      if (now - (pongAt.get(pid) || 0) < 2000) return;
+      pongAt.set(pid, now);
+      toServer(pid, { v: 1, k: 'P' });
+      return;
+    }
+    case 'P': pongs.set(pid, Date.now()); return;
     case 'r': {
       const c = okStr(d.s, 40) && relayOf(pid, d.s);
       if (!c) return;
@@ -498,13 +593,16 @@ class Relay {
     this.out = this.out.then(() => this.push(body)).catch(() => {}).then(() => { this.pend -= body.length; });
   }
   async push(body) {
-    for (let o = 0; o < body.length; o += FRAME) {
-      while (!this.dead && buffered() > 1 << 19) await sleep(40);
+    for (let o = 0, size = frameSize; o < body.length; o += size, size = frameSize) {
+      while (!this.dead && buffered() > 1 << 18) await sleep(40);
       if (this.dead) return;
-      const n = ++this.txN, more = o + FRAME < body.length;
-      const c = await R.seal(this.keys.tx, this.sid, n, more, body.subarray(o, o + FRAME));
-      if (this.dead) return;
-      toServer(this.peer, more ? { v: 1, k: 'm', s: this.sid, i: n, c, m: 1 } : { v: 1, k: 'm', s: this.sid, i: n, c });
+      await turn(true);
+      const p = peer;
+      if (this.dead || !p || p.disconnected) return;
+      const n = ++this.txN, more = o + size < body.length;
+      const c = await R.seal(this.keys.tx, this.sid, n, more, body.subarray(o, o + size));
+      if (this.dead || p !== peer) return;
+      note(p, this.peer, more ? { v: 1, k: 'm', s: this.sid, i: n, c, m: 1 } : { v: 1, k: 'm', s: this.sid, i: n, c });
     }
   }
 }
@@ -613,6 +711,9 @@ function direct(pid, fresh) {
   const d = dialing.get(pid);
   if (d && fresh && Date.now() - d.born > 3000) drop(d);
   if (dialing.has(pid)) return;
+  // An attempt sends the server an offer and several candidates: leave room in
+  // the allowance for notes. The next round of tries comes soon enough.
+  if (spare() < 20) return;
   let c;
   try { c = peer.connect(pid, { reliable: true, serialization: 'binary' }); } catch { return; }
   if (!c) return;
