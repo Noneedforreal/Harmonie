@@ -45,3 +45,11 @@ jobs:
           npx playwright install --with-deps chromium webkit
       - name: Check the live site through the public PeerJS server
         run: node .github/live-check/check.js
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-check-screenshots
+          path: .github/live-check/shots/
+          if-no-files-found: ignore
+          retention-days: 7

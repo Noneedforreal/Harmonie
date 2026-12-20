@@ -3,6 +3,8 @@
 // as between two phones on mobile data, so everything has to go through the
 // server route. It prints each step, and what went over the server connection.
 const { chromium, webkit, devices } = require('playwright');
+const fs = require('fs');
+const path = require('path');
 
 const LIVE = process.env.LIVE_URL || 'https://pinkbingojam-hub.github.io/harmonie/';
 // For trying the check itself against a local copy and a local PeerJS server.
@@ -325,6 +327,46 @@ async function mediaProbe(u) {
   });
 }
 const toasts = u => u.page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.innerText.replace(/\s+/g, ' ').trim()));
+const looping = u => u.page.evaluate(async () => (await import('./js/ui.js')).looping());
+
+// Screenshots, kept with the run on GitHub.
+const SHOTS = path.join(__dirname, 'shots');
+let shots = 0;
+async function shot(u, what) {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const file = path.join(SHOTS, `${String(++shots).padStart(2, '0')}-${u.name}-${what}.png`);
+  await u.page.screenshot({ path: file }).then(() => log(`  screenshot ${path.basename(file)}`), e => log(`  no screenshot of ${u.name}: ${e.message.split('\n')[0]}`));
+}
+
+// The call screen (v9): it fits on the screen, covers the app, rings, and the
+// caller learns that it rings.
+async function ringing(A, B, idB, t, problems) {
+  await B.page.waitForTimeout(700); // it fades in
+  const s = await B.page.evaluate(async () => {
+    const ui = await import('./js/ui.js');
+    const el = document.querySelector('.callin'), W = innerWidth, H = innerHeight;
+    const off = [...el.querySelectorAll('.ci-acts button, .ci-msg')].filter(b => {
+      const r = b.getBoundingClientRect();
+      return !r.width || r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1;
+    }).map(b => b.dataset.x || b.className);
+    const f = document.activeElement;
+    return {
+      sound: ui.looping() || 'none', soundUnlocked: ui.soundReady(), appCovered: document.querySelector('#shell')?.inert,
+      focus: f?.dataset?.x || f?.className || f?.tagName, offScreen: off, screen: `${W}x${H}`,
+      notifications: typeof Notification === 'undefined' ? 'none' : Notification.permission,
+    };
+  });
+  log(`  ${B.name}'s call screen: ${JSON.stringify(s)}`);
+  await shot(B, 'ringing');
+  if (s.offScreen.length) problems.push(`${B.name}'s call screen has buttons off the screen: ${s.offScreen.join(', ')}`);
+  if (s.sound !== 'ring') problems.push(`${B.name}'s harmonie doesn't ring (sound: ${s.sound})`);
+  if (s.appCovered !== true) problems.push(`the app behind ${B.name}'s call screen can still be used`);
+  if (s.focus !== 'yes') problems.push(`${B.name}'s Answer button doesn't have the focus (${s.focus})`);
+  const back = await A.page.waitForFunction(id => /ringing…/.test((document.querySelector(`#stage [data-tile="${id}"] .name`) || {}).textContent || ''), idB, { timeout: 20000 }).then(() => true, () => false);
+  log(`  ${A.name} ${back ? 'sees "ringing…"' : 'never sees "ringing…"'} (${since(t)} after calling), and plays: ${(await looping(A)) || 'nothing'}`);
+  await shot(A, 'calling');
+  if (!back) problems.push(`${A.name} never learns that ${B.name}'s harmonie rings`);
+}
 
 // A calls B with no direct connection possible: sound and pictures go both
 // ways through the server, messages still get through, and the server never
@@ -335,14 +377,20 @@ async function callThroughServer(A, B) {
   const cut0 = [await closes(A), await closes(B)];
   await A.page.click(`#dock .f[data-open="${idB}"]`);
   await B.page.click(`#dock .f[data-open="${idA}"]`);
-  const t = Date.now();
+  const t = Date.now(), problems = [];
   await A.page.click('#top [data-act="call"]');
-  await B.page.waitForSelector('.sheet.ringing', { timeout: 30000 });
+  await B.page.waitForSelector('.callin', { timeout: 30000 });
   log(`${B.name}'s harmonie rings ${since(t)} after ${A.name} called`);
-  await B.page.click('.sheet.ringing [data-x="yes"]');
+  await ringing(A, B, idB, t, problems);
+  await B.page.click('.callin [data-x="yes"]');
   const via = (u, id) => u.page.waitForFunction(id => /through the server/.test((document.querySelector(`#stage [data-tile="${id}"] .name`) || {}).textContent || ''), id, { timeout: 30000 });
   await Promise.all([via(A, idB), via(B, idA)]);
   log(`the call goes through the server on both sides, ${since(t)} after calling`);
+  await B.page.waitForFunction(() => !document.querySelector('.callin'), null, { timeout: 3000 }).catch(() => {}); // it fades out
+  const after = { [A.name]: (await looping(A)) || 'nothing', [B.name]: (await looping(B)) || 'nothing', callScreen: await B.page.$$eval('.callin', e => e.length), appCovered: await B.page.evaluate(() => document.querySelector('#shell')?.inert) };
+  log(`  once answered, sounds: ${JSON.stringify(after)}`);
+  if (after[A.name] !== 'nothing' || after[B.name] !== 'nothing' || after.callScreen || after.appCovered) problems.push(`still ringing or covered after answering: ${JSON.stringify(after)}`);
+  await shot(B, 'in-call');
   for (const u of [A, B]) { const n = await toasts(u); if (n.length) log(`  ${u.name}'s messages: ${n.join(' / ')}`); }
 
   // Sound, both ways.
@@ -403,6 +451,7 @@ async function callThroughServer(A, B) {
   await A.page.click('#stage [data-call="leave"]');
   await B.page.waitForFunction(() => document.querySelector('#stage').hidden, null, { timeout: 30000 });
   log('call ended on both sides');
+  if (problems.length) throw new Error(problems.join('; '));
 }
 
 // Like the report: each sent the other a request while the other wasn't there,
