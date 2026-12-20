@@ -1,12 +1,12 @@
 // Keeps harmonie installable and opening offline. Always asks the network
 // first (checking with the server, never trusting the browser cache), so a new
 // version is picked up on the next load and its files always match.
-const CACHE = 'harmonie-v8';
+const CACHE = 'harmonie-v9';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/store.js',
   'vendor/peerjs.min.js', 'vendor/qrcode.mjs',
-  'icons/icon.svg', 'icons/icon-192.png',
+  'icons/icon.svg', 'icons/icon-192.png', 'icons/badge-96.png',
 ];
 
 self.addEventListener('install', e => {
@@ -33,12 +33,20 @@ self.addEventListener('fetch', e => {
   );
 });
 
+// A tap on a notification brings harmonie forward and opens what it is about.
+// On a call's, Answer and Decline go to harmonie (Decline without showing it).
 self.addEventListener('notificationclick', e => {
+  const tag = e.notification.data?.tag || '', act = e.action || '';
   e.notification.close();
-  const tag = e.notification.data?.tag;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    const c = list[0];
-    if (c) { c.postMessage({ open: tag }); return c.focus(); }
-    return self.clients.openWindow('./');
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(all => {
+    // Other sites can share the address (GitHub Pages): only harmonie's own windows.
+    const list = all.filter(w => w.url.startsWith(self.registration.scope));
+    const c = list.find(w => w.focused) || list.find(w => w.visibilityState === 'visible') || list[0];
+    if (c) {
+      c.postMessage({ open: tag, act });
+      return act === 'decline' ? undefined : c.focus().catch(() => {});
+    }
+    if (act === 'decline') return undefined;
+    return self.clients.openWindow(tag && !tag.startsWith('call:') ? './#open=' + encodeURIComponent(tag) : './');
   }));
 });
