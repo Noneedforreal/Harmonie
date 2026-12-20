@@ -104,31 +104,77 @@ async function trial(name, build, { to = 'B', wait = 2000, count = 1, gap = 0 } 
 
 console.log(`${sec()}  server: ${BASE.replace(/key=.*/, '')}`);
 
-// Round 1 (shapes) found: the server hangs up on a CANDIDATE unless its payload has
-// type 'data' (or 'media'), a connectionId and a candidate object; extra fields
-// pass; it hangs up with 1009 somewhere between 16.3k and 32.3k characters.
-// Round 2: the exact format harmonie v6 uses, the size limit, and bursts.
+// Round 1 (shapes): the server hangs up on a CANDIDATE unless its payload has
+// type 'data' or 'media', a non-empty connectionId and a candidate object with a
+// candidate string; extra fields pass.
+// Round 2: notes up to 20,000 characters pass, 24,000 don't (1009). About 200
+// messages in a burst pass, then it hangs up (1000).
+// Round 3: how fast the allowance comes back, and whether it is per connection.
 const note = (dst, mk, hmx = {}) => ({ type: 'CANDIDATE', dst, payload: { type: 'data', connectionId: 'hm', candidate: { candidate: '', sdpMid: '0', sdpMLineIndex: 0, hm: { ...hm(mk), ...hmx } } } });
-// A message of exactly n characters, padding the note.
-const sized = n => (dst, mk) => {
-  const m = note(dst, mk, { c: '' });
-  m.payload.candidate.hm.c = 'x'.repeat(Math.max(0, n - JSON.stringify(m).length));
-  return m;
-};
-await trial('v6 note to a friend', note);
-await trial('v6 note to self', note, { to: 'self' });
-await trial('v6 note to nobody', note, { to: 'nobody', wait: 3000 });
-await trial('payload-level hm + standard fields', (dst, mk) => std(dst, mk, { hm: hm(mk) }));
-await trial('candidate {candidate:""} only', (dst, mk) => std(dst, mk, { candidate: { candidate: '', hm: hm(mk) } }));
-await trial('candidate {} + hm', (dst, mk) => std(dst, mk, { candidate: { hm: hm(mk) } }));
-await trial('connectionId empty', (dst, mk) => std(dst, mk, { connectionId: '', candidate: cand('', { hm: hm(mk) }) }));
-await trial('type media', (dst, mk) => std(dst, mk, { type: 'media' }));
-for (const n of [16000, 16384, 16400, 20000, 24000, 28000, 32000, 32768, 33000])
-  await trial(`v6 note of ${n} characters`, sized(n), { wait: 2500 });
-await trial('100 x 11k at once', sized(11000), { count: 100, wait: 8000 });
-await trial('300 x 300 at once', sized(300), { count: 300, wait: 5000 });
-await trial('400 x 11k, 5 ms apart', sized(11000), { count: 400, gap: 5, wait: 10000 });
-await trial('v6 note, then 12 s quiet', note, { wait: 12000 });
+
+async function steady(name, perSec, secs) {
+  const b = await receiver();
+  const a = await connect();
+  const mk = rnd(10), from = Date.now();
+  let sent = 0;
+  while (Date.now() - from < secs * 1000 && !a.closed) {
+    const due = Math.floor((Date.now() - from) * perSec / 1000) + 1;
+    while (sent < due && a.ws.readyState === 1) a.ws.send(JSON.stringify(note(b.id, `${mk}x${sent++}`)));
+    await sleep(5);
+  }
+  await sleep(800);
+  const got = b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk)).length;
+  const r = { name, perSec, secs, sent, got, cut: a.closed ? `${a.closed.code} at ${((a.closed.at - from) / 1000).toFixed(1)} s` : '' };
+  results.push(r);
+  console.log(`${sec()}  ${r.cut ? 'CUT ' : 'ok  '} ${name.padEnd(30)} sent ${String(sent).padStart(4)}  delivered ${String(got).padStart(4)}  ${r.cut ? 'cut ' + r.cut : 'not cut in ' + secs + ' s'}`);
+  shut(a);
+  await sleep(500);
+}
+
+// Two connections at once from the same address, 100 a second each.
+async function pair() {
+  const b = await receiver();
+  const [x, y] = await Promise.all([connect(), connect()]);
+  const mk = rnd(10), from = Date.now();
+  let n = 0;
+  while (Date.now() - from < 4000) {
+    for (const a of [x, y]) if (a.ws.readyState === 1) a.ws.send(JSON.stringify(note(b.id, `${mk}${a === x ? 'X' : 'Y'}${n}`)));
+    n++;
+    await sleep(10);
+  }
+  await sleep(800);
+  const got = w => b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk + w)).length;
+  const line = `two at once: X delivered ${got('X')} ${x.closed ? 'cut ' + x.closed.code : 'not cut'}, Y delivered ${got('Y')} ${y.closed ? 'cut ' + y.closed.code : 'not cut'} (each sent ${n})`;
+  results.push({ name: 'pair', line });
+  console.log(`${sec()}  ${line}`);
+  shut(x); shut(y);
+  await sleep(500);
+}
+
+await steady('100 a second', 100, 8);
+await steady('40 a second', 40, 15);
+await steady('20 a second', 20, 25);
+await steady('10 a second', 10, 40);
+await steady('5 a second', 5, 45);
+await pair();
+// After a burst of 150, how soon can it burst again?
+{
+  const b = await receiver();
+  const a = await connect();
+  const mk = rnd(10);
+  const burst = async (k, n) => { for (let i = 0; i < n && a.ws.readyState === 1; i++) a.ws.send(JSON.stringify(note(b.id, `${mk}b${k}x${i}`))); await sleep(600); return b.got.filter(m => JSON.stringify(m).includes(`${mk}b${k}x`)).length; };
+  const from = Date.now();
+  const out = [];
+  out.push(`150 at 0 s: ${await burst(0, 150)}`);
+  for (const [k, wait] of [[1, 5000], [2, 10000], [3, 20000]]) {
+    await sleep(wait);
+    out.push(`100 more after ${wait / 1000} s: ${await burst(k, 100)}${a.closed ? ' (cut ' + a.closed.code + ' at ' + ((a.closed.at - from) / 1000).toFixed(1) + ' s)' : ''}`);
+    if (a.closed) break;
+  }
+  results.push({ name: 'refill', out });
+  console.log(`${sec()}  refill: ${out.join(' | ')}`);
+  shut(a);
+}
 
 console.log('\nRESULTS ' + JSON.stringify(results));
 for (const s of [B]) if (s) shut(s);

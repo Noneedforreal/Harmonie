@@ -10,6 +10,7 @@ permissions:
 jobs:
   probe:
     # Which messages the public PeerJS server passes along, and which make it hang up.
+    if: ${{ contains(github.event.head_commit.message, '[probe]') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,6 +23,7 @@ jobs:
       - name: Probe the public PeerJS server
         run: node .github/live-check/probe.mjs
   live:
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
