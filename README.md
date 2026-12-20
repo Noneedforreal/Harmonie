@@ -34,7 +34,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - **Groups**, with names, members and their own calls.
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call.
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
-- **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
+- **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
 - **Joining a call that is already going:** a banner shows who is in the call, and anyone in the chat can join.
 - **Invites** by link or QR code. Whoever opens your link or scans your code becomes your friend straight away, with no request to accept.
 - **Hold a friend** in the bar or in your chat list (or right-click on a computer) for a quick menu:
@@ -61,7 +61,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - After that, messages, files and calls travel **directly between the two devices** over WebRTC, which encrypts everything in transit.
 - Each time two devices connect, both prove they own the key behind their ID. The proof is tied to that connection's encryption, so the introduction server can't pretend to be your friend or listen in.
 - Messages are stored only on the devices in the conversation, in the browser's storage, encrypted with your password.
-- If a friend is offline, your message waits on your device and goes out the next time you are both online.
+- If a friend is offline, your message waits on your device and goes out the next time you are both online. If they have notifications on, a notification wakes their device, and carries your message, sealed for their harmonie. See [When harmonie is closed](#when-harmonie-is-closed).
 - Some networks don't allow a direct connection, which is common on mobile data and strict Wi-Fi. Then messages and calls go **through the introduction server**, end-to-end encrypted, and your friend's status shows **via server**. See [When there's no direct connection](#when-theres-no-direct-connection).
 - harmonie reconnects by itself when the connection drops, when you come back to it, and when your phone switches networks.
 
@@ -97,6 +97,7 @@ Both of you need **version 8 or later**. With an older version, the call rings b
 If you can't reach a friend, open **Check connection**. It's in your chat with them while they can't be reached, and in **Settings → Privacy → Connection**. It checks, step by step:
 
 - that harmonie can reach the introduction server, and that messages get through it;
+- whether friends can wake this device while harmonie is closed (see [When harmonie is closed](#when-harmonie-is-closed));
 - for each friend and request: whether you're connected, whether their harmonie is connected to the server, and whether it answers. A harmonie that is connected but doesn't answer is an older version: ask your friend to close harmonie completely and open it again.
 
 Each result says what to do next. **Copy report** copies the results as text, to send to whoever is helping you.
@@ -126,17 +127,32 @@ If harmonie can't use your microphone or camera, the call still starts. You can 
 - **Group calls** ring everyone in the group. **Not now** stops the ringing, and the banner above the chat still lets you join later.
 - **A message in another chat** pops up at the top for a few seconds. Tap it to open that chat, or swipe it up to dismiss it.
 - **Notifications:** turn them on with the card on the home screen, or in **Settings → Sound & video → Notifications**.
-  - They come for messages and calls while harmonie is open but not in front: in another tab, minimised, or behind another app.
+  - They come for messages and calls whenever harmonie isn't in front: in another tab, minimised, behind another app, or closed.
   - On computers and Android, a call's notification has **Answer** and **Decline** buttons.
   - Switch off **Show message text** to keep what people write off your lock screen.
+  - **Send a test**, under the switches, sends you a notification the way a friend's would come while harmonie is closed.
 - **iPhone and iPad** only allow notifications for apps on the Home Screen. In Safari, tap **Share → Add to Home Screen**, open harmonie from there, and turn them on. The silent switch silences the ringtone, as it does for other apps.
 - **Sound needs a tap first.** Browsers only play sound once you've tapped or clicked somewhere in harmonie since opening it. Before that, a call still shows its screen, but may not ring.
 
 ### When harmonie is closed
 
-Notifications and ringing only work while harmonie is running. Phones pause web apps soon after you switch away or lock the screen. After that, nothing arrives until you open harmonie again: messages arrive once you're both online, and calls are missed. On a computer, keep harmonie open in a tab, or install it as an app, and it keeps working in the background.
+Phones pause web apps soon after you switch away or lock the screen, and a closed app can't listen for anything. Since version 10, a friend's harmonie wakes yours through your browser's push service, the way other apps' notifications arrive:
 
-Waking an app that isn't running needs a push service. Apple's, Google's and Microsoft's push services only take requests from a server, not from a web page. harmonie has no server of its own, so it can't wake a closed app. A small push relay, such as a free Cloudflare Worker, could do it, and may come later.
+- **Messages:** if your harmonie is offline, or doesn't confirm a message within a few seconds, your friend's harmonie sends a notification to your device. It shows who wrote, and what, unless you switched off **Show message text**. The message itself comes with it, sealed so that only your harmonie can open it. When you open harmonie it's there, even if your friend is offline by then. A notification carries the newest messages that fit; photos and files, and anything older, come when you're both online.
+- **Calls** show a notification with **Answer** and **Decline** on computers and Android. **Answer** opens harmonie, which joins the call as soon as it has connected (after you sign in, if harmonie asks for your password). While harmonie is closed, a call doesn't ring full screen. If the caller gives up first, the notification turns into a missed call, and so does one that arrives too late.
+- **Muted chats** still show a notification, but a silent one: browsers insist on one for each push.
+
+What it needs:
+
+- **Version 10 or newer** for both of you, with notifications on. Friends' harmonies learn each other's push address when they connect.
+- **On iPhone and iPad:** harmonie on the Home Screen (iOS 16.4 or newer), opened from there, with notifications on.
+- **A browser with a push service.** Chrome, Edge, Firefox, Safari and Samsung Internet have one. Private and incognito windows don't. Brave has one only with **Use Google services for push messaging** on, in its privacy settings.
+
+**Settings → Sound & video** shows whether it's set up, and **Send a test** checks it. The [connection check](#connection-check) says so too, and its report shows which friends you can wake.
+
+**Privacy.** Each notification is encrypted for the one device it goes to, and signed, so neither the relay nor the push service can read it or make one up, and the message inside is also signed by your friend's harmonie key. Your push address only goes to friends and people in your groups. When you remove or block someone, harmonie makes a new push address, so they can't send to the old one any more.
+
+**The push relay.** Google's, Apple's and Microsoft's push services only take requests from a server, never straight from a web page, so harmonie sends each push through a small relay: a free Cloudflare Worker, in [`push-relay/`](push-relay/). It passes pushes on and keeps nothing. If you put your own copy of harmonie online, see [Put it online](#put-it-online).
 
 ## Your password
 
@@ -144,6 +160,7 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 
 - Each record is encrypted with AES-256-GCM, using a random data key. Your password unlocks that key through PBKDF2 (SHA-256, 600,000 rounds). The password itself is never stored.
 - The sign-in screen shows your name and colour, so those two stay readable without the password.
+- **Notifications when harmonie is closed** come without your password, so the few things needed to show them are kept outside the encryption: whether to show message text, whether sounds are on, and which chats are muted, as codes that don't say who they're with. A message that comes with a notification stays sealed until harmonie is unlocked. The notification itself shows who wrote and what, unless you switch off **Show message text**.
 - **Stay signed in on this device** keeps the unlocked key in the browser, so harmonie opens without asking. Anyone who can use that browser can then open harmonie too. You can switch it off, or press **Lock now**, in **Settings → Privacy**.
 - **Change password** is also in **Settings → Privacy**. It's instant, because only the key that unlocks your data changes.
 - A forgotten password can't be recovered. The only way back in is to erase harmonie on that device and start again with a new identity.
@@ -208,6 +225,8 @@ Upload this folder to any static host that serves `https://`, for example GitHub
 
 Open that address on your computer and on your phone. Then add each other with the invite link or by scanning the QR code.
 
+**Notifications when harmonie is closed** go through a push relay, which only accepts requests from harmonie's own page. For your own copy, set up your own relay ([`push-relay/README.md`](push-relay/README.md)) with your page's address in `PAGES`, and put the relay's address in `RELAY`, and your page's address in `SUB`, at the top of `js/push.js`.
+
 ## Optional: your own introduction server
 
 The public PeerJS server is free but best-effort. You can run your own copy of the same software:
@@ -233,12 +252,12 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 
 ## Good to know
 
-- **Both devices must be online at the same time** for a message to arrive, because no server holds messages for you. Until then, it waits on the sender's device.
+- **No server holds messages for you.** A message waits on the sender's device until you are both online. With notifications on, the newest ones also come inside the notification that wakes the other device (see [When harmonie is closed](#when-harmonie-is-closed)).
 - **Each device is a separate person.** Your phone and your computer each get their own ID, and history doesn't sync between them. To use both, add one as a friend of the other.
 - **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you.
 - **There are no usernames or accounts.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key.
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
-- **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds.
+- **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds. With notifications on, messages and calls still reach you as notifications.
 - **Calls** connect everyone to everyone, so they work best with up to about 6 people, or two or three when the call goes through the server.
 - **Choosing a speaker** works in Chrome, Edge and other Chromium browsers on computers.
   - **iPhone and iPad** don't let websites choose the speaker: choose it in Control Centre instead.
@@ -257,6 +276,8 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/call.js` | Voice and video calls |
 | `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
 | `js/store.js` | Encrypted storage, your password and identity keys |
+| `js/push.js` | Notifications when harmonie is closed: push addresses, encrypting and signing pushes, and the sealed inbox |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
-| `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notification buttons, and installing as an app |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
+| `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |

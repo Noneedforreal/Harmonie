@@ -967,6 +967,8 @@ export async function durable(pid, key, pkt) {
 }
 export const unqueue = (pid, key) => db.del('outbox', pid + '|' + key);
 export async function queued(pid, key) { return !!(await db.get('outbox', pid + '|' + key)); }
+// What still waits for this friend, oldest first.
+export async function queuedFor(pid) { return (await db.all('outbox')).filter(e => e.to === pid).sort((a, b) => a.ts - b.ts); }
 
 async function deliver(pid, e) {
   const c = best(pid);
