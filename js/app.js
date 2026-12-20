@@ -1495,7 +1495,7 @@ async function gotMissed(pid, p, live) {
 // This device's push address: made when notifications go on, checked each
 // time harmonie opens, and passed to friends when it changes. The work on it
 // runs one piece at a time, in order.
-let pushErr = '', pushFailed = 0, pushQ = Promise.resolve(), pushNext = null;
+let pushErr = '', pushFailed = 0, pushSlow = 0, pushWait = 0, pushQ = Promise.resolve(), pushNext = null;
 const pushSerial = fn => (pushQ = pushQ.then(fn, fn));
 // Asked for while a check waits its turn: that one will do.
 const pushCheck = () => (pushNext ||= pushSerial(() => { pushNext = null; return checkPush(); }));
@@ -1506,6 +1506,7 @@ async function checkPush() {
     await push.shared.del('kv', 'resub').catch(() => {});
     const sub = await push.subscribe(S.push.vapid, S.push.sub);
     pushErr = '';
+    pushSlow = 0;
     const was = S.push.sub;
     if (!was || sub.e !== was.e || sub.p !== was.p || sub.a !== was.a) {
       S.push.sub = sub;
@@ -1516,6 +1517,12 @@ async function checkPush() {
     pushErr = String(e?.message || e);
     pushFailed = Date.now();
     console.warn('harmonie: no push address', e);
+    // The first time can be slow (Chrome took 22 s on a new profile; harmonie's
+    // helper may still be installing). The browser keeps at it: look again soon.
+    if (/didn’t answer|isn’t running/.test(pushErr) && pushSlow < 3) {
+      clearTimeout(pushWait);
+      pushWait = setTimeout(() => { pushWait = 0; pushCheck(); }, 30000 * 2 ** pushSlow++);
+    }
   }
   paintPushNote();
 }
@@ -1567,6 +1574,7 @@ function pushNoteHtml() {
   if (!push.supported()) return '';
   if (!notesOn()) return 'Notifications also come when harmonie is closed, once they’re on.';
   if (pushOn()) return 'They also come when harmonie is closed, from friends who have harmonie 10 or newer. <button class="link" data-x="pushtest">Send a test</button>';
+  if (pushErr && pushWait) return 'Setting up notifications for when harmonie is closed. It’s taking a while: harmonie keeps trying.';
   return pushErr ? `Notifications when harmonie is closed couldn’t be set up: ${esc(pushWhy())}.` : 'Setting up notifications for when harmonie is closed…';
 }
 function paintPushNote() {
@@ -2690,7 +2698,8 @@ async function connCheck() {
     await pushCheck();
     const relay = pushOn() && await push.relayReady();
     if (!live()) return;
-    if (!pushOn()) { done.push = `no push address: ${pushErr || 'unknown'}`; put(pl, 'bad', `Notifications when harmonie is closed: not set up, because ${pushErr ? pushWhy() : 'of an unknown problem'}.`); }
+    if (!pushOn() && pushWait) { done.push = `no push address yet, trying again: ${pushErr}`; put(pl, 'bad', 'Notifications when harmonie is closed: not set up yet. It’s taking a while: harmonie keeps trying.'); }
+    else if (!pushOn()) { done.push = `no push address: ${pushErr || 'unknown'}`; put(pl, 'bad', `Notifications when harmonie is closed: not set up, because ${pushErr ? pushWhy() : 'of an unknown problem'}.`); }
     else if (!relay) { done.push = 'push relay not reachable'; put(pl, 'bad', 'Notifications when harmonie is closed: the push relay doesn’t answer, so friends can’t wake this device right now.'); }
     else { done.push = `on (${new URL(S.push.sub.e).host}), relay ready`; put(pl, 'ok', 'Notifications when harmonie is closed: on. Friends with harmonie 10 or newer can wake this device.'); }
   }
