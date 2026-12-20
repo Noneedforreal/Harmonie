@@ -134,7 +134,8 @@ export async function subscribe(k, was) {
     const used = s.options?.applicationServerKey ? new Uint8Array(s.options.applicationServerKey) : null;
     if (used ? !sameBytes(used, key) : s.endpoint !== was?.e) { await s.unsubscribe().catch(() => {}); s = null; }
   }
-  s ||= await timed(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), 30000, 'the browser’s push service didn’t answer');
+  // The first time can take half a minute (Chrome on a new profile).
+  s ||= await timed(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), 60000, 'the browser’s push service didn’t answer');
   const j = s.toJSON();
   if (!SERVICE.test(j.endpoint || '')) throw new Error('this browser’s push service isn’t one harmonie knows');
   await shared.put('kv', b64u(key), 'vapid'); // for the service worker, should the address change
