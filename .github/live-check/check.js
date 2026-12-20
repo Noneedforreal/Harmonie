@@ -636,6 +636,35 @@ async function settingsTab(u, tab) {
   if (await u.page.$('.menu')) await u.page.click('.menu :text("All settings")');
   await u.page.click(`.sheet.settings [data-tab="${tab}"]`);
 }
+// Signing in on a new device (version 11): A's harmonie shows a code, the new
+// device types it, A says yes, and the account travels through the real
+// introduction server. A's laptop signs out, and A's friend reaches the new device.
+async function signInMove(A, B, N) {
+  const { idB } = await befriend(A, B);
+  await say(B, A, `Hello ${A.name}`);
+  await settingsTab(A, 'privacy');
+  await A.page.click('.sheet.settings [data-x="move"]');
+  await A.page.waitForSelector('.sheet.move #mvStep:has-text("Waiting for your new device")', { timeout: 30000 });
+  const code = (await A.page.textContent('.sheet.move #mvCode')).trim();
+  await N.page.goto(LIVE, { waitUntil: 'domcontentloaded' });
+  await N.page.click('#helloSignIn', { timeout: 30000 });
+  await N.page.fill('#siCode', code);
+  await N.page.fill('#siPw', pwOf(N));
+  await N.page.fill('#siPw2', pwOf(N));
+  const t = Date.now();
+  await N.page.click('#siGo');
+  await A.page.click('.sheet.move [data-x="mvyes"]', { timeout: 40000 });
+  log(`${A.name} was asked ${since(t)} after the code was typed`);
+  await N.page.waitForSelector('#shell:not([hidden])', { timeout: 60000 });
+  log(`the account reached the new device ${since(t)} after the code was typed`);
+  await A.page.waitForSelector('#hello .lede:has-text("moved to your other device")', { timeout: 30000 });
+  log(`${A.name}'s laptop signed out`);
+  await friends(N, idB);
+  await N.page.click(`#dock .f[data-open="${idB}"]`);
+  await N.page.waitForFunction(x => (document.querySelector('#feed')?.textContent || '').includes(x), `Hello ${A.name}`, { timeout: 10000 });
+  await say(N, B, `Hello ${B.name}, from my new device`);
+}
+
 // The connection check, as people run it: its lines, and the report it copies.
 async function connCheck(u) {
   await settingsTab(u, 'privacy');
@@ -758,9 +787,20 @@ async function wakeByPush(A, B) {
 }
 
 (async () => {
-  const res = await fetch(LIVE + 'index.html', { cache: 'no-store' });
-  const html = await res.text();
-  log(`live site: HTTP ${res.status}, harmonie version ${(/harmonie-version" content="(\d+)"/.exec(html) || [])[1]}`);
+  // The version this branch was merged with: wait (a few minutes at most) for
+  // GitHub Pages to serve it, so a slow deploy doesn't check the previous one.
+  const verOf = html => (/harmonie-version" content="(\d+)"/.exec(html) || [])[1];
+  const want = process.env.LIVE_URL ? null : verOf(fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8'));
+  let res, html;
+  for (const t = Date.now(); ;) {
+    res = await fetch(LIVE + 'index.html?' + Date.now(), { cache: 'no-store' });
+    html = await res.text();
+    if (!want || verOf(html) === want || Date.now() - t > 180000) break;
+    log(`the live site still has version ${verOf(html)}; waiting for ${want}`);
+    await new Promise(r => setTimeout(r, 15000));
+  }
+  log(`live site: HTTP ${res.status}, harmonie version ${verOf(html)}`);
+  if (want && verOf(html) !== want) throw new Error(`the live site has version ${verOf(html)}, not ${want}`);
 
   const results = [];
   const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
@@ -810,6 +850,8 @@ async function wakeByPush(A, B) {
     async () => [await user(chrome, 'Ana', android), await user(chrome, 'Ben', phone)], crossedRequests);
   await run('call with no direct connection possible (two computers)',
     async () => [await user(chrome, 'Ivy', desk), await user(chrome, 'Jon', desk)], callThroughServer);
+  await run('signing in on a new device with a code (direct connection allowed)',
+    async () => [await user(chrome, 'Rae', desk, { block: false }), await user(chrome, 'Sol', phone, { block: false }), await user(chrome, 'Rae (new phone)', android, { block: false })], signInMove);
   await run('invite link, direct connection allowed',
     async () => [await user(chrome, 'Eve', desk, { block: false }), await user(chrome, 'Finn', phone, { block: false })], (a, b) => inviteLink(a, b, 'direct'));
 
