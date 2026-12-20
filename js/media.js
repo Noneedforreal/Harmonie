@@ -37,7 +37,7 @@ const TEST_PACKET = 'SJwbn3Wc/ElKL8YCmrVKhsJrVYlmRnG9SW5ZWXKiJ/B9CY0KvFi0svFRbXm
 async function tryDecode() {
   let n = 0, d = null;
   try {
-    d = new AudioDecoder({ output: ad => { if (ad.numberOfFrames > 0) n++; ad.close(); }, error: () => {} });
+    d = new AudioDecoder({ output: ad => { try { const f = firstChannel(ad); if (f.length && f.every(Number.isFinite)) n++; } catch {} ad.close(); }, error: () => {} });
     d.configure(OPUS);
     d.decode(new EncodedAudioChunk({ type: 'key', timestamp: 0, data: Uint8Array.from(atob(TEST_PACKET), c => c.charCodeAt(0)) }));
     await d.flush();
@@ -305,6 +305,23 @@ export class Grabber {
 
 /* ---------- their side: sound and picture ---------- */
 
+// Decoded sound as numbers from -1 to 1, first channel only, in whatever form
+// the browser's decoder gives it: 8, 16 or 32-bit, or floats, one channel after
+// the other (planar) or mixed (interleaved), mono or stereo.
+function firstChannel(ad) {
+  const n = ad.numberOfFrames, fm = ad.format || '';
+  const f = new Float32Array(n);
+  if (!n) return f;
+  const T = /^s16/.test(fm) ? Int16Array : /^s32/.test(fm) ? Int32Array : /^u8/.test(fm) ? Uint8Array : /^f32/.test(fm) ? Float32Array : null;
+  if (!T) { ad.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); return f; }
+  const raw = new T(ad.allocationSize({ planeIndex: 0 }) / T.BYTES_PER_ELEMENT);
+  ad.copyTo(raw, { planeIndex: 0 });
+  const step = Math.max(1, Math.round(raw.length / n)); // the number of channels when interleaved
+  const k = T === Int16Array ? 1 / 32768 : T === Int32Array ? 1 / 2147483648 : 1;
+  for (let i = 0; i < n; i++) f[i] = T === Uint8Array ? (raw[i * step] - 128) / 128 : raw[i * step] * k;
+  return f;
+}
+
 async function decodeJpeg(d) {
   const blob = new Blob([d], { type: 'image/jpeg' });
   if (window.createImageBitmap) return createImageBitmap(blob);
@@ -365,17 +382,12 @@ export class Player {
     this.dec = null;
   }
   decoded(ad) {
-    this.opOut++;
     try {
-      const n = ad.numberOfFrames, f = new Float32Array(n);
-      if (ad.format === 's16' || ad.format === 's16-planar') {
-        const s = new Int16Array(n);
-        ad.copyTo(s, { planeIndex: 0 });
-        for (let i = 0; i < n; i++) f[i] = s[i] / 32768;
-      } else if (ad.format === 'f32' || ad.format === 'f32-planar') ad.copyTo(f, { planeIndex: 0 });
-      else ad.copyTo(f, { planeIndex: 0, format: 'f32-planar' });
-      this.play(f, ad.sampleRate);
-    } catch {} finally { ad.close(); }
+      this.stats.out ||= `${ad.format} ${ad.sampleRate} Hz ${ad.numberOfChannels} ch`;
+      const f = firstChannel(ad);
+      // Only sound that plays counts as working (see opus()).
+      if (f.length) { this.opOut++; this.play(f, ad.sampleRate); }
+    } catch (e) { this.stats.err = String(e?.name || e).slice(0, 40); } finally { ad.close(); }
   }
   // Pieces play back to back, starting a quarter of a second behind, which
   // covers packets that come a little late. Far behind: skip to catch up.

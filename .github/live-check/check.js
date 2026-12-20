@@ -21,44 +21,6 @@ const BLOCK = () => {
   window.RTCPeerConnection = Blocked;
 };
 
-// A microphone and camera for a browser that has none here (WebKit on Linux):
-// a tone that comes and goes like speech, and a moving picture, made in the page.
-const FAKE_MEDIA = () => {
-  let md = navigator.mediaDevices;
-  if (!md) { md = new EventTarget(); Object.defineProperty(navigator, 'mediaDevices', { value: md, configurable: true }); }
-  let ac = null;
-  const ctx = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
-  addEventListener('pointerdown', () => { try { ctx().resume(); } catch {} }, true);
-  window.__fakeMedia = { audio: 0, video: 0 };
-  md.getUserMedia = async c => {
-    const tracks = [];
-    if (c && c.audio) {
-      const a = ctx(), o = a.createOscillator(), g = a.createGain(), lfo = a.createOscillator(), lg = a.createGain(), d = a.createMediaStreamDestination();
-      o.frequency.value = 440; g.gain.value = 0.3; lfo.frequency.value = 2; lg.gain.value = 0.3;
-      lfo.connect(lg).connect(g.gain);
-      o.connect(g).connect(d);
-      o.start(); lfo.start();
-      a.resume && a.resume().catch(() => {});
-      tracks.push(...d.stream.getAudioTracks());
-      window.__fakeMedia.audio++;
-    }
-    if (c && c.video) {
-      const cv = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
-      const g = cv.getContext('2d');
-      let t = 0;
-      const draw = () => { t++; g.fillStyle = `hsl(${(t * 5) % 360} 70% 50%)`; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fff'; g.fillRect((t * 7) % 580, 200, 60, 60); };
-      draw(); setInterval(draw, 66);
-      tracks.push(...cv.captureStream(15).getVideoTracks());
-      window.__fakeMedia.video++;
-    }
-    return new MediaStream(tracks);
-  };
-  md.enumerateDevices = async () => [
-    { deviceId: 'fake-mic', kind: 'audioinput', label: 'Fake microphone', groupId: 'f', toJSON() { return this; } },
-    { deviceId: 'fake-cam', kind: 'videoinput', label: 'Fake camera', groupId: 'f', toJSON() { return this; } },
-  ];
-};
-
 // Counts what goes over the connection to the server, by kind.
 const WATCH = () => {
   const W = window.WebSocket;
@@ -96,12 +58,13 @@ const WATCH = () => {
   window.WebSocket = Watched;
 };
 
-async function user(browser, name, opts, { block = true, fake = false } = {}) {
+async function user(browser, name, opts, { block = true, grant = false } = {}) {
   const ctx = await browser.newContext({ ...opts });
   await ctx.addInitScript(WATCH);
   if (block) await ctx.addInitScript(BLOCK);
-  if (fake) {
-    await ctx.addInitScript(FAKE_MEDIA);
+  // WebKit asks for microphone and camera access (Chromium here allows it by
+  // its flags), and then uses its mock devices.
+  if (grant) {
     await ctx.grantPermissions(['microphone', 'camera']).then(() => log(`${name}: microphone and camera allowed`), e => log(`${name}: can't allow the microphone and camera here (${e.message.split('\n')[0]})`));
   }
   const page = await ctx.newPage();
@@ -304,8 +267,7 @@ const closes = u => u.page.evaluate(() => (window.__ws && window.__ws.closed.len
 // What the browser offers for calls through the server, tried for real.
 async function mediaProbe(u) {
   return u.page.evaluate(async () => {
-    const r = { mediaDevices: !!navigator.mediaDevices, fake: window.__fakeMedia || null };
-    try { r.ownGum = Object.prototype.hasOwnProperty.call(navigator.mediaDevices, 'getUserMedia'); } catch (e) { r.ownGum = String(e); }
+    const r = { mediaDevices: !!navigator.mediaDevices };
     try {
       const st = await navigator.mediaDevices.getUserMedia({ audio: true });
       r.mic = 'ok: ' + st.getAudioTracks().map(t => `${t.label || t.kind} ${t.readyState}`).join(', ');
@@ -313,6 +275,26 @@ async function mediaProbe(u) {
     } catch (e) { r.mic = `${e.name}: ${e.message}`; }
     r.webcodecs = `AudioEncoder ${typeof window.AudioEncoder}, AudioDecoder ${typeof window.AudioDecoder}`;
     try { r.opus = await (await import('./js/media.js')).opus(); } catch (e) { r.opus = String(e); }
+    // What this browser's Opus decoder puts out for 20 ms of a tone.
+    r.decoder = await (async () => {
+      const out = [];
+      try {
+        const d = new AudioDecoder({
+          output: ad => {
+            const o = { format: ad.format, rate: ad.sampleRate, channels: ad.numberOfChannels, frames: ad.numberOfFrames };
+            try { o.plane0 = ad.allocationSize({ planeIndex: 0 }); } catch (e) { o.plane0 = e.name; }
+            out.push(o);
+            ad.close();
+          },
+          error: e => out.push(`error ${e.name}: ${e.message}`),
+        });
+        d.configure({ codec: 'opus', sampleRate: 16000, numberOfChannels: 1 });
+        d.decode(new EncodedAudioChunk({ type: 'key', timestamp: 0, data: Uint8Array.from(atob('SJwbn3Wc/ElKL8YCmrVKhsJrVYlmRnG9SW5ZWXKiJ/B9CY0KvFi0svFRbXmkUEo5PEPTHhTHyA=='), c => c.charCodeAt(0)) }));
+        await d.flush();
+        d.close();
+      } catch (e) { out.push(`${e.name}: ${e.message}`); }
+      return out;
+    })();
     r.worklet = !!window.AudioWorkletNode;
     r.jpeg = await new Promise(res => { try { const c = Object.assign(document.createElement('canvas'), { width: 32, height: 24 }); c.getContext('2d').fillRect(0, 0, 8, 8); c.toBlob(b => res(b ? `${b.type} ${b.size} bytes` : 'none'), 'image/jpeg', 0.6); } catch (e) { res(String(e)); } });
     r.bitmap = typeof window.createImageBitmap;
@@ -463,7 +445,7 @@ async function crossedRequests(C, D) {
     await run('invite link, iPhone engine (WebKit) and a computer, no direct connection possible',
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
     await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
-      async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { fake: true })], callThroughServer);
+      async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { grant: true })], callThroughServer);
     await wk.close();
   }
   await chrome.close();

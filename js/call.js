@@ -78,6 +78,7 @@ function useMic(t) {
   for (const p of call.peers.values()) senderOf(p, 'audio')?.replaceTrack(t).catch(() => {});
   call.micTrack = t;
   call.silent = false;
+  session();
   if (old && old !== t) old.stop();
   startMeter();
   H.announce(call.conv, true);
@@ -155,6 +156,7 @@ export async function join(conv, { video = false } = {}) {
   joining = null;
   const local = new MediaStream();
   call.silent = !mic;
+  session();
   mic ||= silentTrack();
   if (mic) local.addTrack(mic);
   const blank = blankTrack();
@@ -184,8 +186,15 @@ export function leave() {
   for (const t of [call.micTrack, call.blank, call.camTrack, call.scrTrack]) t?.stop();
   Object.assign(call, { local: null, micTrack: null, blank: null, camTrack: null, scrTrack: null, cam: false, scr: false, mic: true });
   stopMeter();
+  session();
   H.announce(conv, false);
   H.changed();
+}
+
+// iPhones mute web sound with the silent switch unless the microphone is on.
+// Someone who only listens to a call should still hear it (Safari 16.4+).
+function session() {
+  try { if (navigator.audioSession) navigator.audioSession.type = call.conv && call.silent ? 'playback' : 'auto'; } catch {}
 }
 
 export async function toggleMic() {
