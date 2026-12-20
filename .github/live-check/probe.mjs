@@ -107,73 +107,56 @@ console.log(`${sec()}  server: ${BASE.replace(/key=.*/, '')}`);
 // Round 1 (shapes): the server hangs up on a CANDIDATE unless its payload has
 // type 'data' or 'media', a non-empty connectionId and a candidate object with a
 // candidate string; extra fields pass.
-// Round 2: notes up to 20,000 characters pass, 24,000 don't (1009). About 200
-// messages in a burst pass, then it hangs up (1000).
-// Round 3: how fast the allowance comes back, and whether it is per connection.
+// Round 2: notes up to 20,000 characters pass, 24,000 don't (1009).
+// Round 3: 200 messages in a burst per connection, refilling at 10 a second.
+// Round 4: does the server keep the order of one sender's messages?
 const note = (dst, mk, hmx = {}) => ({ type: 'CANDIDATE', dst, payload: { type: 'data', connectionId: 'hm', candidate: { candidate: '', sdpMid: '0', sdpMLineIndex: 0, hm: { ...hm(mk), ...hmx } } } });
 
-async function steady(name, perSec, secs) {
+async function order(name, n, gap, pad = 0) {
   const b = await receiver();
   const a = await connect();
   const mk = rnd(10), from = Date.now();
-  let sent = 0;
-  while (Date.now() - from < secs * 1000 && !a.closed) {
-    const due = Math.floor((Date.now() - from) * perSec / 1000) + 1;
-    while (sent < due && a.ws.readyState === 1) a.ws.send(JSON.stringify(note(b.id, `${mk}x${sent++}`)));
-    await sleep(5);
+  const filler = 'x'.repeat(pad);
+  for (let i = 0; i < n && a.ws.readyState === 1; i++) {
+    a.ws.send(JSON.stringify(note(b.id, mk, { i, c: pad ? filler : undefined })));
+    if (gap) await sleep(gap);
   }
-  await sleep(800);
-  const got = b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk)).length;
-  const r = { name, perSec, secs, sent, got, cut: a.closed ? `${a.closed.code} at ${((a.closed.at - from) / 1000).toFixed(1)} s` : '' };
-  results.push(r);
-  console.log(`${sec()}  ${r.cut ? 'CUT ' : 'ok  '} ${name.padEnd(30)} sent ${String(sent).padStart(4)}  delivered ${String(got).padStart(4)}  ${r.cut ? 'cut ' + r.cut : 'not cut in ' + secs + ' s'}`);
-  shut(a);
-  await sleep(500);
-}
-
-// Two connections at once from the same address, 100 a second each.
-async function pair() {
-  const b = await receiver();
-  const [x, y] = await Promise.all([connect(), connect()]);
-  const mk = rnd(10), from = Date.now();
-  let n = 0;
-  while (Date.now() - from < 4000) {
-    for (const a of [x, y]) if (a.ws.readyState === 1) a.ws.send(JSON.stringify(note(b.id, `${mk}${a === x ? 'X' : 'Y'}${n}`)));
-    n++;
-    await sleep(10);
-  }
-  await sleep(800);
-  const got = w => b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk + w)).length;
-  const line = `two at once: X delivered ${got('X')} ${x.closed ? 'cut ' + x.closed.code : 'not cut'}, Y delivered ${got('Y')} ${y.closed ? 'cut ' + y.closed.code : 'not cut'} (each sent ${n})`;
-  results.push({ name: 'pair', line });
+  await sleep(2500);
+  const seq = b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk)).map(m => m.payload.candidate.hm.i);
+  let swaps = 0, maxBack = 0;
+  for (let k = 1; k < seq.length; k++) if (seq[k] < seq[k - 1]) { swaps++; maxBack = Math.max(maxBack, seq[k - 1] - seq[k]); }
+  const missing = n - new Set(seq).size;
+  const line = `${name.padEnd(36)} sent ${n}, got ${seq.length}, missing ${missing}, out of order ${swaps}${swaps ? ` (up to ${maxBack} back)` : ''}${a.closed ? ', cut ' + a.closed.code : ''}`;
+  results.push({ name, n, got: seq.length, swaps, maxBack, sample: swaps ? seq.slice(0, 40).join(',') : '' });
   console.log(`${sec()}  ${line}`);
-  shut(x); shut(y);
-  await sleep(500);
+  if (swaps) console.log(`${' '.repeat(10)}first arrivals: ${seq.slice(0, 40).join(',')}`);
+  shut(a);
+  await sleep(1500);
 }
 
-await steady('100 a second', 100, 8);
-await steady('40 a second', 40, 15);
-await steady('20 a second', 20, 25);
-await steady('10 a second', 10, 40);
-await steady('5 a second', 5, 45);
-await pair();
-// After a burst of 150, how soon can it burst again?
+for (let r = 0; r < 3; r++) {
+  await order(`120 small at once (#${r + 1})`, 120, 0);
+  await order(`60 small, 5 ms apart (#${r + 1})`, 60, 5);
+  await order(`40 x 12k at once (#${r + 1})`, 40, 0, 12000);
+  await order(`20 x 12k, 20 ms apart (#${r + 1})`, 20, 20, 12000);
+}
+// The pattern after a key exchange: a short note, then at once three more.
 {
-  const b = await receiver();
-  const a = await connect();
-  const mk = rnd(10);
-  const burst = async (k, n) => { for (let i = 0; i < n && a.ws.readyState === 1; i++) a.ws.send(JSON.stringify(note(b.id, `${mk}b${k}x${i}`))); await sleep(600); return b.got.filter(m => JSON.stringify(m).includes(`${mk}b${k}x`)).length; };
-  const from = Date.now();
-  const out = [];
-  out.push(`150 at 0 s: ${await burst(0, 150)}`);
-  for (const [k, wait] of [[1, 5000], [2, 10000], [3, 20000]]) {
-    await sleep(wait);
-    out.push(`100 more after ${wait / 1000} s: ${await burst(k, 100)}${a.closed ? ' (cut ' + a.closed.code + ' at ' + ((a.closed.at - from) / 1000).toFixed(1) + ' s)' : ''}`);
-    if (a.closed) break;
+  let flips = 0, total = 0;
+  for (let k = 0; k < 20; k++) {
+    const b = await receiver();
+    const a = await connect();
+    const mk = rnd(10), from = Date.now();
+    for (let i = 0; i < 4; i++) a.ws.send(JSON.stringify(note(b.id, mk, { i, c: i ? 'y'.repeat(400) : undefined })));
+    await sleep(900);
+    const seq = b.got.filter(m => m._at >= from && JSON.stringify(m).includes(mk)).map(m => m.payload.candidate.hm.i);
+    total++;
+    if (seq.join() !== '0,1,2,3') { flips++; console.log(`${sec()}  4 in a row arrived as ${seq.join(',')}`); }
+    shut(a);
+    await sleep(200);
   }
-  results.push({ name: 'refill', out });
-  console.log(`${sec()}  refill: ${out.join(' | ')}`);
-  shut(a);
+  results.push({ name: '4 in a row', flips, total });
+  console.log(`${sec()}  4 in a row: ${flips} of ${total} out of order`);
 }
 
 console.log('\nRESULTS ' + JSON.stringify(results));
