@@ -30,7 +30,7 @@ const WATCH = () => {
     if (typeof d !== 'string') return 'binary';
     try {
       const m = JSON.parse(d);
-      const hm = m.payload && m.payload.hm;
+      const hm = m.payload && ((m.payload.candidate && m.payload.candidate.hm) || m.payload.hm);
       const k = (m.type || '?') + (hm ? ':' + (hm.k || '?') : '');
       // A timeline of everything but heartbeats and data frames.
       if (k !== 'HEARTBEAT' && k !== 'CANDIDATE:m' && s.log.length < 120) {
