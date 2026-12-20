@@ -1,10 +1,10 @@
 // Keeps harmonie installable and opening offline. Always asks the network
 // first (checking with the server, never trusting the browser cache), so a new
 // version is picked up on the next load and its files always match.
-const CACHE = 'harmonie-v10';
+const CACHE = 'harmonie-v11';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/store.js', 'js/push.js',
+  'js/app.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/store.js', 'js/push.js', 'js/move.js',
   'vendor/peerjs.min.js', 'vendor/qrcode.mjs',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/badge-96.png',
 ];
@@ -42,7 +42,7 @@ const windows = () => self.clients.matchAll({ type: 'window', includeUncontrolle
 self.addEventListener('notificationclick', e => {
   const tag = e.notification.data?.tag || '', act = e.action || '', since = e.notification.data?.s || 0;
   e.notification.close();
-  e.waitUntil(windows().then(list => {
+  e.waitUntil(windows().then(async list => {
     const c = list.find(w => w.focused) || list.find(w => w.visibilityState === 'visible') || list[0];
     if (c) {
       c.postMessage({ open: tag, act });
@@ -50,7 +50,13 @@ self.addEventListener('notificationclick', e => {
     }
     // Declined while harmonie is closed: the missed call that follows comes quietly.
     if (act === 'decline') return tag.startsWith('call:') ? chatHash(tag.slice(5)).then(h => tx('kv', 'readwrite', o => o.put({ c: h, s: since }, 'declined'))).catch(() => {}) : undefined;
-    return self.clients.openWindow(tag ? `./#open=${encodeURIComponent(tag)}${act ? '&act=' + act : ''}` : './');
+    // Answered: harmonie opens with a one-time ticket, so a link can't answer for you.
+    let t = '';
+    if (act === 'answer') {
+      t = b64u(crypto.getRandomValues(new Uint8Array(16)));
+      await tx('kv', 'readwrite', o => o.put({ t, tag, act, at: Date.now() }, 'act')).catch(() => { t = ''; });
+    }
+    return self.clients.openWindow(tag ? `./#open=${encodeURIComponent(tag)}${act ? '&act=' + act : ''}${t ? '&t=' + t : ''}` : './');
   }));
 });
 

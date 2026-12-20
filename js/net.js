@@ -111,7 +111,7 @@ export async function takeover() {
 let retryT = 0, retryDelay = 1500, takenTries = 0, watchT = 0, stalls = 0, quiet = false;
 
 export function start(o) {
-  cfg = o; // { id, pub, wanted: () => ids, blocked: id => bool, server: () => PeerJS options }
+  cfg = o; // { id, pub, wanted: () => ids, blocked: id => bool, trusted: id => bool (may send files), server: () => PeerJS options }
   // The same for the life of this page, so after a sleep the server lets us have our place back.
   cfg.token = uid(20);
   bc?.addEventListener('message', onTab);
@@ -663,7 +663,7 @@ class Relay {
   constructor(pid, sid, keys, rpub) {
     Object.assign(this, {
       peer: pid, sid, keys, rpub, relay: true, ok: true, okAt: Date.now(), born: Date.now(), dead: false,
-      rx: {}, chain: Promise.resolve(), out: Promise.resolve(), txN: 0, rxN: 0, parts: [], size: 0, pend: 0,
+      rx: new Map(), chain: Promise.resolve(), out: Promise.resolve(), txN: 0, rxN: 0, parts: [], size: 0, pend: 0,
       ahead: new Map(), gapT: 0, late: 0, bad: 0, gaps: 0, mtx: 0, mrx: 0, mDrop: 0,
     });
   }
@@ -863,7 +863,7 @@ function setup(c) {
   c.born = Date.now();
   c.nonce = uid(20);
   c.chain = Promise.resolve();
-  c.rx = {};
+  c.rx = new Map();
   every.add(c);
   c.on('open', () => {
     heard.set(c.peer, Date.now());
@@ -991,6 +991,7 @@ export async function flush(pid, small) {
 }
 
 const CH = 64000;
+const FILE_ID = /^[a-z2-7]{16}$/;
 const sending = new Set(); // `${pid}|${file id}` on its way
 const held = new Set();    // `${pid}|${file id}` too big for the relay, waiting for a direct channel
 export const isHeld = (pid, fid) => held.has(pid + '|' + fid);
@@ -1021,16 +1022,25 @@ async function sendFile(c, e) {
   } finally { sending.delete(key); }
 }
 
+// Pieces of a file are kept until it is whole. Only from people who may send you
+// files, only pieces the size harmonie sends, and a few files at a time: a
+// stranger can't fill your memory with pieces of files that never finish.
+const MAX_PARTS = 420; // 25 MB in 64 kB pieces, and some room
 async function chunk(c, d) {
   const b = d.b instanceof ArrayBuffer || ArrayBuffer.isView(d.b) ? d.b : null;
-  if (typeof d.id !== 'string' || !b || !(d.n > 0) || d.n > 600) return;
-  let r = c.rx[d.id];
-  if (d.i === 0 || !r) r = c.rx[d.id] = { parts: [], n: d.n };
-  if (d.i !== r.parts.length) return;
+  if (!cfg.trusted?.(c.peer) || !FILE_ID.test(d.id) || !b || b.byteLength > CH
+    || !Number.isSafeInteger(d.n) || d.n < 1 || d.n > MAX_PARTS || !Number.isSafeInteger(d.i)) return;
+  let r = c.rx.get(d.id);
+  if (d.i === 0) {
+    c.rx.delete(d.id);
+    if (c.rx.size >= 3) c.rx.delete(c.rx.keys().next().value); // the oldest unfinished one gives way
+    c.rx.set(d.id, r = { parts: [], n: d.n });
+  }
+  if (!r || d.i !== r.parts.length || d.n !== r.n) return;
   r.parts.push(b);
   emit('progress', d.id, r.parts.length / r.n);
   if (r.parts.length < r.n) return;
-  delete c.rx[d.id];
+  c.rx.delete(d.id);
   if (handler) await handler(c.peer, { t: 'file', id: d.id, blob: new Blob(r.parts), ty: d.ty, k: d.k });
 }
 

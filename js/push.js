@@ -196,6 +196,16 @@ export const shared = {
   get: (store, k) => tx(store, 'readonly', o => o.get(k)),
   del: (store, k) => tx(store, 'readwrite', o => o.delete(k)),
 };
+// A call answered on its notification while harmonie was closed: the service
+// worker opens harmonie with a one-time ticket for that call. A link someone
+// made can't carry one, so it can't answer a call for you.
+export async function takeTicket(t, tag, act) {
+  if (typeof t !== 'string' || !t) return false;
+  const r = await shared.get('kv', 'act').catch(() => null);
+  if (!r || r.t !== t) return false;
+  await shared.del('kv', 'act').catch(() => {});
+  return r.tag === tag && r.act === act && Date.now() - r.at < 120000;
+}
 // Everything the service worker kept for the app, taken out in one go.
 export async function takeInbox() {
   const d = await openShared();
