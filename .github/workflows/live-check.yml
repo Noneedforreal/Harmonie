@@ -1,0 +1,23 @@
+# Opens the live site in two browsers and checks that friends connect through the
+# public PeerJS server, including when no direct connection is possible.
+name: Live connection check
+on:
+  push:
+    branches: [live-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install browsers
+        working-directory: .github/live-check
+        run: |
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium webkit
+      - name: Check the live site through the public PeerJS server
+        run: node .github/live-check/check.js
