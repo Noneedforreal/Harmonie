@@ -564,8 +564,8 @@ async function ownBrowser(name, opts, { stay = true } = {}) {
   await cdp.send('ServiceWorker.enable').catch(() => {});
   const u = { name, ctx, page: await ctx.newPage(), notes: [], stay, cdp };
   wire(u, u.page);
-  const ua = await u.page.evaluate(() => navigator.userAgent);
-  log(`${name}: ${kind} ${(/Chrome\/([\d.]+)/.exec(ua) || [])[1] || '?'}, ${o.headless ? 'headless' : 'on a virtual screen'}`);
+  const ver = await cdp.send('Browser.getVersion').then(v => v.product.replace(/^[^/]*\//, ''), () => '?');
+  log(`${name}: ${kind} ${ver}, ${o.headless ? 'headless' : 'on a virtual screen'}`);
   return u;
 }
 
