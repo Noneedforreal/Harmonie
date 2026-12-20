@@ -16,14 +16,49 @@ export const RATE = 16000;
 const OPUS = { codec: 'opus', sampleRate: RATE, numberOfChannels: 1 };
 const FRAME = RATE / 50; // Opus frames of 20 ms
 
-// Whether this browser can encode and decode Opus (asked once).
+// Whether this browser can encode and decode Opus. Some say they can and then
+// put out nothing, so both are tried once for real; and if either fails later
+// in a call, this browser stops using it (the other side then sends ADPCM).
+const broken = { enc: false, dec: false };
 let opusCan = null;
-export function opus() {
-  return opusCan ||= (async () => {
-    const ok = async (C, c) => { try { return !!C && !!(await C.isConfigSupported(c))?.supported; } catch { return false; } };
-    const [enc, dec] = await Promise.all([ok(window.AudioEncoder, { ...OPUS, bitrate: 24000 }), ok(window.AudioDecoder, OPUS)]);
-    return { enc, dec };
-  })();
+export async function opus() {
+  const can = await (opusCan ||= tryOpus());
+  return { enc: can.enc && !broken.enc, dec: can.dec && !broken.dec };
+}
+async function tryOpus() {
+  const said = async (C, c) => { try { return !!C && !!(await C.isConfigSupported(c))?.supported; } catch { return false; } };
+  const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(false), ms))]);
+  const [enc, dec] = await Promise.all([said(window.AudioEncoder, { ...OPUS, bitrate: 24000 }), said(window.AudioDecoder, OPUS)]);
+  const [encodes, decodes] = await Promise.all([enc && within(tryEncode(), 3000), dec && within(tryDecode(), 3000)]);
+  return { enc: !!encodes, dec: !!decodes };
+}
+// 20 ms of a tone, as Chrome's Opus encoder makes it (16 kHz, mono).
+const TEST_PACKET = 'SJwbn3Wc/ElKL8YCmrVKhsJrVYlmRnG9SW5ZWXKiJ/B9CY0KvFi0svFRbXmkUEo5PEPTHhTHyA==';
+async function tryDecode() {
+  let n = 0, d = null;
+  try {
+    d = new AudioDecoder({ output: ad => { if (ad.numberOfFrames > 0) n++; ad.close(); }, error: () => {} });
+    d.configure(OPUS);
+    d.decode(new EncodedAudioChunk({ type: 'key', timestamp: 0, data: Uint8Array.from(atob(TEST_PACKET), c => c.charCodeAt(0)) }));
+    await d.flush();
+    return n > 0;
+  } catch { return false; } finally { try { d?.close(); } catch {} }
+}
+async function tryEncode() {
+  let n = 0, e = null;
+  try {
+    e = new AudioEncoder({ output: ch => { if (ch.byteLength > 0) n++; }, error: () => {} });
+    e.configure({ ...OPUS, bitrate: 24000 });
+    for (let k = 0; k < 3; k++) {
+      const f = new Float32Array(FRAME);
+      for (let i = 0; i < FRAME; i++) f[i] = 0.2 * Math.sin((k * FRAME + i) / 6);
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: k * 20000, data: f });
+      e.encode(ad);
+      ad.close();
+    }
+    await e.flush();
+    return n > 0;
+  } catch { return false; } finally { try { e?.close(); } catch {} }
 }
 
 /* ---------- sound as numbers ---------- */
@@ -177,10 +212,10 @@ export class Capture {
       try {
         this.enc = new AudioEncoder({
           output: ch => { const b = new Uint8Array(ch.byteLength); ch.copyTo(b); this.chunks.push(b); },
-          error: () => this.codec(false),
+          error: () => this.failed(),
         });
         this.enc.configure({ ...OPUS, bitrate: 24000 });
-      } catch { this.codec(false); return; }
+      } catch { this.failed(); return; }
     }
     while (this.enc && this.pcm.n >= FRAME) {
       try {
@@ -188,10 +223,12 @@ export class Capture {
         this.t += 20000;
         this.enc.encode(ad);
         ad.close();
-      } catch { this.codec(false); }
+      } catch { this.failed(); }
     }
   }
+  failed() { broken.enc = true; this.codec(false); }
   codec(opus) {
+    opus = opus && !broken.enc;
     if (opus === this.useOpus) return;
     this.useOpus = opus;
     if (!opus) { try { this.enc?.close(); } catch {} this.enc = null; this.chunks = []; }
@@ -283,7 +320,7 @@ export class Player {
     this.an = ctx.createAnalyser();
     this.an.fftSize = 512;
     this.out.connect(this.an);
-    Object.assign(this, { next: 0, at: 0, picAt: 0, picQ: 0, dec: null, ts: 0, dead: false, shown: false, pic: false });
+    Object.assign(this, { next: 0, at: 0, picAt: 0, picQ: 0, dec: null, ts: 0, dead: false, shown: false, pic: false, opIn: 0, opOut: 0 });
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'rv';
     this.g = this.canvas.getContext('2d');
@@ -304,21 +341,31 @@ export class Player {
     if (pkt.p?.d instanceof ArrayBuffer && Number.isSafeInteger(pkt.q)) this.show(new Uint8Array(pkt.p.d), pkt.q);
   }
   opus(d, lens) {
+    if (broken.dec) return;
+    // Two seconds of Opus in and nothing out: this browser's decoder doesn't work.
+    if (this.opIn >= 100 && !this.opOut) { this.undecodable(); return; }
     if (!this.dec) {
       try {
-        this.dec = new AudioDecoder({ output: ad => this.decoded(ad), error: () => { this.dec = null; } });
+        this.dec = new AudioDecoder({ output: ad => this.decoded(ad), error: () => this.undecodable() });
         this.dec.configure(OPUS);
-      } catch { this.dec = null; return; }
+      } catch { this.undecodable(); return; }
     }
     let o = 0;
     for (const l of lens) {
       if (!Number.isInteger(l) || l <= 0 || o + l > d.length) break;
-      try { this.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data: d.subarray(o, o + l) })); } catch { break; }
+      try { this.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data: d.subarray(o, o + l) })); } catch { this.undecodable(); return; }
       this.ts += 20000;
+      this.opIn++;
       o += l;
     }
   }
+  undecodable() {
+    broken.dec = true;
+    try { this.dec?.close(); } catch {}
+    this.dec = null;
+  }
   decoded(ad) {
+    this.opOut++;
     try {
       const n = ad.numberOfFrames, f = new Float32Array(n);
       if (ad.format === 's16' || ad.format === 's16-planar') {
