@@ -468,7 +468,7 @@ export function viaServerOf(pid) {
   if (!rx || !rx.live() || call.peers.get(pid)?.up) return null;
   return { canvas: rx.canvas, picture: rx.picture(), stats: rx.stats };
 }
-export const sending = () => ({ to: viaServer(), sound: !!cap && !cap.muted, opus: !!cap?.useOpus, picture: !!grab?.track });
+export const sending = () => ({ to: viaServer(), sound: !!cap && !cap.muted, opus: !!cap?.useOpus, picture: !!grab?.track, ...(grab ? { pictures: { ...grab.stats } } : {}) });
 
 /* ---------- verifying media connections ----------
    The data channel to each friend is already authenticated. Over it, both

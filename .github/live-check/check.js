@@ -341,10 +341,14 @@ async function callThroughServer(A, B) {
   for (const [from, to, idFrom] of [[A, B, idA], [B, A, idB]]) {
     const tc = Date.now();
     await from.page.click('#stage [data-call="cam"]');
-    await to.page.waitForSelector(`#stage [data-tile="${idFrom}"].vid canvas.rv`, { timeout: 20000 });
+    const shown = await to.page.waitForSelector(`#stage [data-tile="${idFrom}"].vid canvas.rv`, { timeout: 20000 }).then(() => true, () => false);
+    if (!shown) {
+      log(`${from.name} sends: ${JSON.stringify(await sending(from))}; ${to.name} gets: ${JSON.stringify(await hearing(to, idFrom, 200))}`);
+      throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
+    }
     await to.page.waitForTimeout(3000);
     const h = await hearing(to, idFrom, 200), l = await lit(to, idFrom);
-    log(`${to.name} sees ${from.name}'s camera ${since(tc)} after it went on: ${h.pictures} pictures so far, ${Math.round(l * 100)}% of the picture lit`);
+    log(`${to.name} sees ${from.name}'s camera ${since(tc)} after it went on: ${h.pictures} pictures so far, ${Math.round(l * 100)}% of the picture lit; ${from.name} made them from: ${JSON.stringify((await sending(from)).pictures)}`);
     if (h.pictures < 5 || l < 0.2) throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
   }
 

@@ -274,6 +274,17 @@ export class Grabber {
     this.q = 0.6;
     this.scale = 1;
     this.track = null;
+    this.stats = { made: 0, waited: 0, from: '' };
+  }
+  // Safari won't play a video nobody can see, so the pictures come from the
+  // call's own "You" tile where it shows this camera, and from the hidden
+  // video only when it doesn't.
+  source() {
+    for (const v of document.querySelectorAll('video')) {
+      if (v === this.v || v.paused || v.readyState < 2 || !v.videoWidth) continue;
+      if ((v.srcObject?.getVideoTracks?.() || []).includes(this.track)) return v;
+    }
+    return this.v;
   }
   use(track) {
     if (track === this.track) return;
@@ -282,9 +293,10 @@ export class Grabber {
     if (track) this.v.play().catch(() => {});
   }
   async grab(room, wide) {
-    const v = this.v;
     if (!this.track || this.track.readyState !== 'live') return null;
-    if (v.readyState < 2 || !v.videoWidth) { if (v.paused) v.play().catch(() => {}); return null; }
+    const v = this.source();
+    this.stats.from = v === this.v ? 'hidden' : 'tile';
+    if (v.readyState < 2 || !v.videoWidth) { this.stats.waited++; if (v.paused) v.play().catch(() => {}); return null; }
     const max = (wide ? 480 : 320) * this.scale, s = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
     const w = Math.max(16, Math.round(v.videoWidth * s)), h = Math.max(16, Math.round(v.videoHeight * s));
     if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; }
@@ -298,6 +310,7 @@ export class Grabber {
       return null;
     }
     if (d.length < room * 0.6) { if (this.scale < 1) this.scale = Math.min(1, this.scale + 0.05); else if (this.q < 0.7) this.q += 0.05; }
+    this.stats.made++;
     return { w, h, d };
   }
   stop() { this.use(null); this.v.remove(); }
