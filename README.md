@@ -48,10 +48,11 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - **Profile:** photo, name, status and colour.
   - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound, volume, and notifications (with or without the message text).
   - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message.
-  - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, and connection settings.
+  - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, moving to another device, backups, and connection settings.
 - **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
 - **A connection check** that tells you, step by step, why a friend can't be reached.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
+- **Sign in on another device**, from your other device with a code, or from a backup file.
 - **Installs as an app** from the browser.
 
 ## How it works
@@ -166,9 +167,58 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 - A forgotten password can't be recovered. The only way back in is to erase harmonie on that device and start again with a new identity.
 - If you set up harmonie before passwords existed, it asks you to choose one the next time you open it, and then encrypts what you already have.
 
+## Signing in on another device
+
+harmonie has no account server: your account (your identity key, your friends and your chats) lives on your device. **Sign in**, on the welcome screen, brings it to a new device:
+
+- **From your other device.** There, open **Settings → Privacy → Move to another device**. It shows a code and a QR code. On the new device, choose **Sign in**, type the code (or scan the QR code with the new device's camera) and choose a password for the new device. Your other device asks you before it sends anything. Your account then travels end-to-end encrypted, and harmonie signs out on the old device, keeping nothing.
+- **From a backup file.** **Settings → Privacy → Save a backup** saves your account in a file locked with your password. On the new device, choose **Sign in → Use a backup file instead** and enter that password. A backup also gets you back in if you lose your device.
+- **One device at a time.** Two devices with the same account can't both be online.
+- **Never give anyone your code, or your backup file with its password.** With them, someone can take your account.
+- **"Couldn't find your other device"** means the code is wrong or your other device stopped showing it: check both and try again.
+- **"Your two devices found each other but couldn't connect"** means your networks don't allow a direct connection between them, which moving an account needs. Put both on the same Wi-Fi, or use a backup file.
+
+How it works: the code is 16 letters and digits (80 bits). Both devices turn it into a meeting address on the introduction server and an encryption key (HKDF-SHA-256), so the server only passes on a sealed box (AES-256-GCM), and nobody without the code can even ask for your account. A backup is sealed like harmonie's own storage: PBKDF2 (SHA-256, 600,000 rounds), then AES-256-GCM.
+
+## How harmonie keeps you safe
+
+- **Who you're talking to.** Each device makes its own key pair (ECDSA P-256), and your ID is a fingerprint of the public key. When two devices connect, each proves it holds the private key behind its ID, and ties that proof to the encrypted connection itself. So nobody can pretend to be your friend, or sit in the middle, not even the introduction server.
+- **What you say.** Direct connections are encrypted by the browser (WebRTC). When messages and calls go through the server, harmonie seals them itself first (a fresh ECDH key exchange, then AES-256-GCM), so the server only carries boxes it can't open. A call connection set up through the server carries no sound or picture until both ends have checked its keys over your verified link. If they can't within 15 seconds, it closes.
+- **What's on your device** is encrypted with a key only your password unlocks (see [Your password](#your-password)).
+- **Links can't act for you.** Opening a link never adds a friend, changes your server or answers a call without asking (a link from someone you already asked to be friends just finishes that). Only a call's own notification can answer it, with a one-time ticket. (Setting up harmonie from a friend's link makes you friends: setting it up is the yes.)
+- **Strangers get nothing.** Your name, photo, status and whether you're looking go only to friends, people you asked and your groups. A stranger can send a friend request, and you hear about it at most once every 10 minutes. Only friends and people in your groups can send files.
+- **Groups.** Anyone in a group can rename it or add their friends, and everyone can leave. Nobody can take someone else out.
+- **harmonie only runs in its own tab**, so another site can't show it inside its page and trick your clicks.
+
+### What was tested
+
+Version 11 came from attacking harmonie the way a stranger, a friend who turns on you, a group member, a web page or link, and a connection server that tampers with calls would. Every attack that worked is fixed, and each one is now a test that runs before a release:
+
+| Attack | Version 10 | Version 11 |
+| --- | --- | --- |
+| A link makes you someone's friend without asking (then they can message, call and wake you) | Worked | You're asked first |
+| A link answers your friend's next call by itself, microphone on | Worked | Only the call's own notification can answer |
+| A link quietly moves you to another connection server | Worked | You're asked first |
+| A stranger who knows your ID sees your name, photo and status | Worked | Friends, people you asked and your groups only |
+| A stranger floods you with friend-request alerts | Worked | One alert per person every 10 minutes |
+| A stranger fills your memory with pieces of files that never finish | Worked | Friends and groups only, a few files at a time |
+| A group member removes you and freezes the group, so nobody's changes count | Worked | Nobody can remove someone else, and a group's clock can't be set ahead |
+| Another site shows harmonie inside its page | Worked | harmonie refuses |
+| A server that tampers with call set-up keeps a call unverified, so it could listen | Worked | Nothing is sent or played until verified |
+| Someone you block keeps your push address | Already safe: you get a new one | |
+| Odd names in packets break harmonie | Already safe | |
+
+### What harmonie can't protect against
+
+- **The introduction server sees metadata:** when you're online, your IP address, and who you connect to. Never what you say. Your own server (below) keeps that to you.
+- **Someone who knows your ID can hold it on the public introduction server** while you're offline, so you can't come online there until they stop. They can't read anything or pass for you. If it happens, use your own server.
+- **The code you run comes from GitHub Pages.** Whoever controls this GitHub account controls harmonie, so that account needs two-factor sign-in. Other pages published under the same github.io address share harmonie's storage, so don't publish other projects there; a domain of its own is safer.
+- **Anyone can choose any name and photo.** Make sure you know who sent a link before you add them.
+- **Stay signed in** lets anyone who can use that browser open harmonie.
+
 ## Adding friends
 
-Your link and QR code carry a private invite key. When someone opens your link, or scans your code with their phone camera, their harmonie shows that key to yours, and you become friends right away. Both of you land in your new chat.
+Your link and QR code carry a private invite key. When someone opens your link, or scans your code with their phone camera, their harmonie asks them to confirm (unless they're setting harmonie up from it), then shows that key to yours, and you become friends right away. Both of you land in your new chat.
 
 If your link reaches the wrong person, open **Add friends** and choose **Get a new link**. Old links then only send a friend request that you can accept or decline.
 
@@ -178,7 +228,7 @@ Links from before invite keys existed carry no key, so they still send a request
 
 - **Decline** only hides the request. The other person isn't blocked, and if they send it again, you see it again. Requests you declined are listed in **Settings → Privacy**, where you can still accept them.
 - **A request you sent** shows in your chat with them. There you can **send it again** (for example if they declined it by mistake) or **cancel** it.
-- **Opening a friend's link again** when you are already friends just opens your chat.
+- **Opening someone's link** asks before adding them. If you're already friends, it just opens your chat. If you already sent them a request, it doesn't ask again: their link finishes what you started, and you're friends straight away.
 - **Block** stops someone from messaging or calling you, and they see you as offline. **Unblock** them from **Settings → Privacy**, or from your chat with them. If you were friends before, you are friends again.
 
 ### A request that stays "Pending" while you're both online
@@ -195,7 +245,7 @@ Earlier versions could also get stuck in another way: one of you saw the other a
 
 To fix it, **both of you close harmonie completely and open it again**, so you both have the latest version. Then either open the other person's link, or tap **Send request again** in your chat with them.
 
-If one of you tapped **Decline** in an earlier version, that blocked the other person. Unblock them in **Settings → Privacy**, or just open their link: that unblocks them too.
+If one of you tapped **Decline** in an earlier version, that blocked the other person. Unblock them in **Settings → Privacy**, or open their link and choose **Add friend**: that unblocks them too.
 
 ## Updates
 
@@ -253,9 +303,9 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 ## Good to know
 
 - **No server holds messages for you.** A message waits on the sender's device until you are both online. With notifications on, the newest ones also come inside the notification that wakes the other device (see [When harmonie is closed](#when-harmonie-is-closed)).
-- **Each device is a separate person.** Your phone and your computer each get their own ID, and history doesn't sync between them. To use both, add one as a friend of the other.
+- **An account is on one device at a time.** To change devices, use **Sign in** (see [Signing in on another device](#signing-in-on-another-device)). History doesn't sync between two devices, so to use both at once, give each its own account and add one as a friend of the other.
 - **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you.
-- **There are no usernames or accounts.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key.
+- **There are no usernames, and no server with your account.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key. Signing in on another device moves your account from your other device or from a backup file.
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
 - **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds. With notifications on, messages and calls still reach you as notifications.
 - **Calls** connect everyone to everyone, so they work best with up to about 6 people, or two or three when the call goes through the server.
@@ -277,6 +327,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
 | `js/store.js` | Encrypted storage, your password and identity keys |
 | `js/push.js` | Notifications when harmonie is closed: push addresses, encrypting and signing pushes, and the sealed inbox |
+| `js/move.js` | Signing in on another device: moving your account with a code, and backup files |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |

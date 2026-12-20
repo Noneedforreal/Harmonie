@@ -58,6 +58,7 @@ export const openCam = (id = prefs.cam, facing = '') =>
   open('video', facing ? '' : id, facing ? { ...camSize, facingMode: { ideal: facing } } : { ...camSize, ...(id ? {} : { facingMode: 'user' }) },
     !facing && id && id === prefs.cam ? prefs.camName : '');
 
+const VERIFY_MS = 15000;
 const senderOf = (p, kind) => p.mc.peerConnection?.getTransceivers?.().find(t => t.receiver?.track?.kind === kind)?.sender;
 
 // Switch the microphone in the middle of a call: everyone keeps hearing you.
@@ -75,7 +76,7 @@ function useMic(t) {
   t.enabled = call.mic;
   for (const x of call.local.getAudioTracks()) call.local.removeTrack(x);
   call.local.addTrack(t);
-  for (const p of call.peers.values()) senderOf(p, 'audio')?.replaceTrack(t).catch(() => {});
+  for (const p of call.peers.values()) if (p.verified) senderOf(p, 'audio')?.replaceTrack(t).catch(() => {});
   call.micTrack = t;
   call.silent = false;
   session();
@@ -217,10 +218,7 @@ function setVideo(track) {
   if (!ls) return;
   for (const t of ls.getVideoTracks()) ls.removeTrack(t);
   if (track) ls.addTrack(track);
-  for (const p of call.peers.values()) {
-    const tr = p.mc.peerConnection?.getTransceivers?.().find(t => t.receiver?.track?.kind === 'video');
-    tr?.sender.replaceTrack(track || null).catch(() => {});
-  }
+  for (const p of call.peers.values()) if (p.verified) senderOf(p, 'video')?.replaceTrack(track || null).catch(() => {});
 }
 
 export async function toggleCam(force, quiet) {
@@ -277,7 +275,7 @@ export async function incoming(mc) {
   hook(pid, mc);
   try { mc.answer(call.local); } catch { const p = call.peers.get(pid); call.peers.delete(pid); closePeer(p); return; }
   const p = call.peers.get(pid);
-  if (p?.mc === mc) track(p);
+  if (p?.mc === mc) { silence(p); track(p); }
 }
 
 function dial(pid) {
@@ -287,24 +285,30 @@ function dial(pid) {
   try { mc = peer.call(pid, call.local, { metadata: { conv: call.conv } }); } catch { return; }
   if (!mc) return;
   hook(pid, mc);
+  silence(call.peers.get(pid));
   track(call.peers.get(pid));
 }
 
 function hook(pid, mc) {
   const old = call.peers.get(pid);
   if (old && old.mc !== mc) closePeer(old);
-  const p = { pid, mc, t: Date.now(), stream: null, audio: null, an: null };
+  const p = { pid, mc, t: Date.now(), stream: null, audio: null, an: null, verified: false };
   call.peers.set(pid, p);
+  // The connection was set up through the connection server, which could have put
+  // itself in the middle. Until the two ends have compared its keys over your
+  // verified channel, nothing is sent or played on it; if they can't, it closes.
+  p.ft = setInterval(() => sendFp(p), 2000);
+  p.vt = setTimeout(() => {
+    if (call.peers.get(pid) !== p || p.verified) return;
+    call.peers.delete(pid);
+    closePeer(p);
+    H.warn('A call connection could not be verified, so it was closed');
+    H.changed();
+  }, VERIFY_MS);
   mc.on('stream', s => {
     if (call.peers.get(pid) !== p) return;
     p.stream = s;
-    p.audio ||= new Audio();
-    sink(p.audio);
-    if (p.audio.srcObject !== s) {
-      p.audio.srcObject = s;
-      p.audio.play().catch(() => H.needsTap?.());
-    }
-    if (!p.an && s.getAudioTracks().length) p.an = analyser(s);
+    play(p);
     track(p);
     sendFp(p);
     H.changed();
@@ -318,14 +322,15 @@ function hook(pid, mc) {
   mc.on('error', () => { try { mc.close(); } catch {} });
 }
 
-// Follow the connection's state: up once media can flow.
+// Follow the connection's state: up once media can flow and it is verified.
 const isUp = pc => ['connected', 'completed'].includes(pc?.iceConnectionState) || pc?.connectionState === 'connected';
 function track(p) {
   const pc = p?.mc.peerConnection;
   if (!pc || p.pc === pc) return;
   p.pc = pc;
-  const upd = () => {
-    const up = isUp(pc);
+  const upd = p.upd = () => {
+    sendFp(p);
+    const up = isUp(pc) && p.verified;
     if (up === !!p.up) return;
     p.up = up;
     if (!up) p.downAt = Date.now();
@@ -333,12 +338,35 @@ function track(p) {
   };
   pc.addEventListener('iceconnectionstatechange', upd);
   pc.addEventListener('connectionstatechange', upd);
+  pc.addEventListener('signalingstatechange', upd);
   upd();
+}
+
+// Sends nothing on a connection until it is verified.
+function silence(p) {
+  for (const t of p?.mc.peerConnection?.getTransceivers?.() || []) t.sender.replaceTrack(null).catch(() => {});
+}
+function release(p) {
+  senderOf(p, 'audio')?.replaceTrack(call.local?.getAudioTracks()[0] || null).catch(() => {});
+  senderOf(p, 'video')?.replaceTrack(call.local?.getVideoTracks()[0] || null).catch(() => {});
+}
+function play(p) {
+  const s = p.stream;
+  if (!s || !p.verified) return;
+  p.audio ||= new Audio();
+  sink(p.audio);
+  if (p.audio.srcObject !== s) {
+    p.audio.srcObject = s;
+    p.audio.play().catch(() => H.needsTap?.());
+  }
+  if (!p.an && s.getAudioTracks().length) p.an = analyser(s);
 }
 
 function closePeer(p) {
   if (!p || p.closed) return;
   p.closed = true;
+  clearTimeout(p.vt);
+  clearInterval(p.ft);
   try { p.mc.close(); } catch {}
   if (p.audio) { p.audio.pause(); p.audio.srcObject = null; }
   try { p.an?._src.disconnect(); } catch {}
@@ -475,13 +503,15 @@ export const sending = () => ({ to: viaServer(), sound: !!cap && !cap.muted, opu
    sides compare the DTLS fingerprints of their media connection; a mismatch
    means someone is in the middle, so the connection is dropped. */
 
+// Our view of the connection's keys, for the other end to compare. Sent again
+// until they have checked it: the first can go out before they are ready for it.
 function sendFp(p) {
-  if (p.fpSent) return;
+  if (p.closed) return;
   const [l, r] = net.fps(p.mc.peerConnection);
   if (!l || !r) return;
-  p.fpSent = true;
-  net.send(p.pid, { t: 'mfp', id: p.mc.connectionId, l, r });
   if (p.fpIn) checkFp(p.pid, p.fpIn);
+  if (p.fpSent && Date.now() - p.fpSent < 1500) return;
+  if (net.send(p.pid, { t: 'mfp', id: p.mc.connectionId, l, r })) p.fpSent = Date.now();
 }
 
 export function checkFp(pid, d) {
@@ -496,7 +526,14 @@ export function checkFp(pid, d) {
     H.changed();
     return;
   }
+  if (p.verified) return;
   p.verified = true;
+  clearTimeout(p.vt);
+  setTimeout(() => clearInterval(p.ft), 6000); // a few more, in case ours hadn't arrived
+  release(p);
+  play(p);
+  p.upd?.();
+  H.changed();
 }
 
 /* ---------- who is speaking ---------- */

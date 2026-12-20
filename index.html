@@ -6,7 +6,7 @@
 <title>harmonie</title>
 <meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
 <meta name="theme-color" content="#111214">
-<meta name="harmonie-version" content="10">
+<meta name="harmonie-version" content="11">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -41,6 +41,28 @@
       <p class="err" id="helloErr" role="alert" hidden></p>
       <button class="btn primary wide" id="helloGo">Start</button>
       <p class="fine" id="helloNote">No account and no server keeping your chats. Your password locks harmonie and encrypts everything it keeps on this device. It can’t be recovered, so keep it somewhere safe.</p>
+      <p class="alt">Already use harmonie on another device? <button type="button" class="link" id="helloSignIn">Sign in</button></p>
+    </form>
+    <form id="signin" class="hello" hidden>
+      <div class="logo big">harmonie<i>.</i></div>
+      <h1 class="auth-t">Sign in</h1>
+      <p class="lede" id="siLede">Your account lives on your devices, not on a server, so you bring it here from a device where you use harmonie.</p>
+      <div class="si-code">
+        <label for="siCode">On your other device, open <b>Settings › Privacy › Move to another device</b>. Type the code it shows, or scan its QR code with this device’s camera.</label>
+        <input id="siCode" placeholder="xxxx-xxxx-xxxx-xxxx" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="24">
+      </div>
+      <p class="si-file" hidden><b id="siFileName"></b> <button type="button" class="link" id="siUseCode">Use a code instead</button></p>
+      <input type="text" id="siUser" autocomplete="username" hidden>
+      <label for="siPw" id="siPwLabel">Choose a password for this device</label>
+      <input id="siPw" type="password" placeholder="At least 8 characters" autocomplete="new-password">
+      <input id="siPw2" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go">
+      <label class="check"><input type="checkbox" id="siStay"> Stay signed in on this device</label>
+      <p class="err" id="siErr" role="alert" hidden></p>
+      <p class="lede si-step" id="siStep" hidden></p>
+      <button class="btn primary wide" id="siGo">Sign in</button>
+      <label class="btn wide" id="siFileBtn" for="siFile">Use a backup file instead</label>
+      <input type="file" id="siFile" hidden>
+      <button type="button" class="link" id="siBack">Create a new account instead</button>
     </form>
   </section>
 
