@@ -9,6 +9,14 @@ No accounts, no phone numbers, and no server that keeps your messages.
 | --- | --- |
 | ![Chat on a phone](screenshots/phone-chat.png) | ![A group call that others can join](screenshots/desktop-group-call.png) |
 
+| Hold a friend | Sound & video |
+| --- | --- |
+| ![Holding a friend opens a menu to message, call, rename, mute, remove or block them](screenshots/phone-hold-menu.png) | ![Settings for microphone, speaker, camera and sounds](screenshots/desktop-settings-sound.png) |
+
+| Dark theme | Your photo |
+| --- | --- |
+| ![harmonie in the dark theme with large text](screenshots/desktop-dark.png) | ![Moving and zooming a profile photo to fit the circle](screenshots/desktop-photo.png) |
+
 ## What it does
 
 - **Friends bar** at the bottom of the screen. The glow around each friend shows where they are:
@@ -23,6 +31,19 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call.
 - **Joining a call that is already going:** a banner shows who is in the call, and anyone in the chat can join.
 - **Invites** by link or QR code. Whoever opens your link or scans your code becomes your friend straight away, with no request to accept.
+- **Hold a friend** in the bar or in your chat list (or right-click on a computer) for a quick menu:
+  - message, voice call or video call;
+  - **edit name**: give them a nickname that only you see;
+  - mute notifications, view their profile, remove them as a friend, or block them.
+
+  Hold your own photo to change it, or to go to your settings or lock harmonie.
+- **Profile photos.** Upload a photo, then drag and zoom it to fit the circle. Friends who are online see it straight away, and the others the next time you connect.
+- **Settings**, in four tabs:
+  - **Profile:** photo, name, status and colour.
+  - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound and volume.
+  - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message.
+  - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, and connection settings.
+- **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
 - **Installs as an app** from the browser, with notifications while it runs in the background.
 
@@ -42,8 +63,8 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 
 - Each record is encrypted with AES-256-GCM, using a random data key. Your password unlocks that key through PBKDF2 (SHA-256, 600,000 rounds). The password itself is never stored.
 - The sign-in screen shows your name and colour, so those two stay readable without the password.
-- **Stay signed in on this device** keeps the unlocked key in the browser, so harmonie opens without asking. Anyone who can use that browser can then open harmonie too. You can switch it off, or press **Lock now**, in **Settings → Security**.
-- **Change password** is also in **Settings → Security**. It's instant, because only the key that unlocks your data changes.
+- **Stay signed in on this device** keeps the unlocked key in the browser, so harmonie opens without asking. Anyone who can use that browser can then open harmonie too. You can switch it off, or press **Lock now**, in **Settings → Privacy**.
+- **Change password** is also in **Settings → Privacy**. It's instant, because only the key that unlocks your data changes.
 - A forgotten password can't be recovered. The only way back in is to erase harmonie on that device and start again with a new identity.
 - If you set up harmonie before passwords existed, it asks you to choose one the next time you open it, and then encrypts what you already have.
 
@@ -51,9 +72,28 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 
 Your link and QR code carry a private invite key. When someone opens your link, or scans your code with their phone camera, their harmonie shows that key to yours, and you become friends right away. Both of you land in your new chat.
 
-If your link reaches the wrong person, open **Add friends** and choose **Get a new link**. Old links then only send a friend request that you can accept or ignore, and you can block anyone from their chat.
+If your link reaches the wrong person, open **Add friends** and choose **Get a new link**. Old links then only send a friend request that you can accept or decline.
 
-Links from before this change carry no invite key, so they still send a request.
+Links from before invite keys existed carry no key, so they still send a request.
+
+### Friend requests
+
+- **Decline** only hides the request. The other person isn't blocked, and if they send it again, you see it again. Requests you declined are listed in **Settings → Privacy**, where you can still accept them.
+- **A request you sent** shows in your chat with them. There you can **send it again** (for example if they declined it by mistake) or **cancel** it.
+- **Opening a friend's link again** when you are already friends just opens your chat.
+- **Block** stops someone from messaging or calling you, and they see you as offline. **Unblock** them from **Settings → Privacy**, or from your chat with them. If you were friends before, you are friends again.
+
+### A request that seemed stuck
+
+Earlier versions could get stuck: one of you saw the other as a friend, the other only had a request, and adding the person again said "already in your friends".
+
+To fix it, **both of you close harmonie completely and open it again**, so you both have the latest version. Then either open the other person's link, or tap **Send request again** in your chat with them.
+
+If one of you tapped **Decline** in an earlier version, that blocked the other person. Unblock them in **Settings → Privacy**, or just open their link: that unblocks them too.
+
+## Updates
+
+harmonie checks for a new version when you open it, every 30 minutes, when you come back to it, and when a friend's harmonie is newer than yours. When there is one, a notice says **A new version of harmonie is ready**: tap **Update**. If a friend request seems stuck because your friend is still on an older version, your chat with them says so.
 
 ## Try it on one computer
 
@@ -89,11 +129,11 @@ npx peer --port 9000
 
 For phones and other computers to reach it, put it behind `https://`.
 
-Then in harmonie, open **Settings → Connection → Introduction server** and enter its address (for example `https://peer.example.com/`). Everyone has to use the same server. Invite links carry it automatically, so friends who open your link switch to it.
+Then in harmonie, open **Settings → Privacy → Connection → Introduction server** and enter its address (for example `https://peer.example.com/`). Everyone has to use the same server. Invite links carry it automatically, so friends who open your link switch to it.
 
 ## Optional: your own relay
 
-Some networks block direct connections. In that case, harmonie falls back to the PeerJS relay. You can use your own relay instead, such as [coturn](https://github.com/coturn/coturn): enter it in **Settings → Connection → Relay (TURN) server**.
+Some networks block direct connections. In that case, harmonie falls back to the PeerJS relay. You can use your own relay instead, such as [coturn](https://github.com/coturn/coturn): enter it in **Settings → Privacy → Connection → Relay (TURN) server**.
 
 ## Good to know
 
@@ -104,6 +144,11 @@ Some networks block direct connections. In that case, harmonie falls back to the
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
 - **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again.
 - **Calls** connect everyone to everyone, so they work best with up to about 6 people.
+- **Choosing a speaker** works in Chrome, Edge and other Chromium browsers on computers.
+  - **iPhone and iPad** don't let websites choose the speaker: choose it in Control Centre instead.
+  - **Firefox** may ask first: in **Settings → Sound & video**, press **Choose a speaker** and pick one in Firefox's own window.
+  - **Other browsers that can't choose** (such as Safari on a Mac) play through the speaker chosen in your system settings, and **Settings → Sound & video** says so.
+- **Microphone and camera names** show up once you allow harmonie to use them. Your choices are remembered by name too, so they still work in browsers that give devices new IDs on each visit.
 
 ## Files
 

@@ -9,6 +9,7 @@ import * as rtc from './call.js';
 import {
   $, $$, esc, icon, avatar, COLORS, safeColor, safeImg, initials, fmtTime, fmtDay, ago, fmtDur, fmtClock,
   fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx, notify,
+  audioCtx, setSounds, setSoundSink, RINGS, PINGS, preview, testSpeaker,
 } from './ui.js';
 import qrcode from '../vendor/qrcode.mjs';
 
@@ -28,6 +29,9 @@ const S = {
   progress: {}, ring: null, clock: 0, drafts: {},
 };
 
+// Bump with every release, together with --harmonie in app.css, the meta tag in
+// index.html and CACHE in sw.js: a page that mixes versions reloads itself.
+const VERSION = 3;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -42,11 +46,14 @@ const str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
 const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 const firstName = n => String(n || '').trim().split(/\s+/)[0] || 'them';
-const known = pid => (S.contacts[pid]?.name ? firstName(S.contacts[pid].name) : ''); // '' until we know their name
+// The name you see: the one you gave them, else the one they chose.
+const dn = c => c?.nick || c?.name || '';
+const known = pid => (dn(S.contacts[pid]) ? firstName(dn(S.contacts[pid])) : ''); // '' until we know their name
 const hash = s => { let h = 7; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
 const dmId = pid => 'd:' + [me(), pid].sort().join('~');
 const contact = pid => (pid === me() ? S.me : S.contacts[pid]);
-const nameOf = pid => (pid === me() ? 'You' : S.contacts[pid]?.name || 'New friend');
+const newContact = id => ({ id, name: '', color: '#8a8f98', avatar: '', status: '', v: 0, friend: false, they: false, added: now() });
+const nameOf = pid => (pid === me() ? 'You' : dn(S.contacts[pid]) || 'New friend');
 const mutual = pid => !!(S.contacts[pid]?.friend && S.contacts[pid]?.they);
 const others = cv => cv.members.filter(p => p !== me());
 const convName = cv => (cv.kind === 'dm' ? nameOf(others(cv)[0]) : cv.name || others(cv).map(p => firstName(nameOf(p))).join(', ') || 'Group');
@@ -144,7 +151,10 @@ async function main() {
   let me0 = await db.get('kv', 'me'), keys = await db.get('kv', 'keys');
   if (!me0 || !keys) ({ me: me0, keys } = await welcome());
   staySignedIn = await isRemembered();
-  Object.assign(S.settings, (await db.get('kv', 'settings')) || {});
+  const saved = (await db.get('kv', 'settings')) || {};
+  S.settings = { ...DEFAULTS, ...saved, dev: { ...DEFAULTS.dev, ...saved.dev } };
+  applySettings();
+  deviceLists();
   takeServerFromLink(true);
   S.me = me0;
   S.keys = keys;
@@ -181,10 +191,15 @@ async function main() {
 
 // Right after an update a browser can, for a few minutes, pair a cached page from
 // the old version with this script. Fetch every file fresh and start again, once.
+// After an update the browser can still hold an older copy of some files. If the
+// page, its styles and this script are not all the same version, fetch them
+// fresh and reload once.
 async function stalePage() {
-  if ($('#auth')) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
-  if (sessionStorage.getItem('harmonie.refreshed')) return false;
-  sessionStorage.setItem('harmonie.refreshed', '1');
+  const html = +($('meta[name="harmonie-version"]')?.content || 0);
+  const css = +getComputedStyle(document.documentElement).getPropertyValue('--harmonie').trim() || 0;
+  if (html === VERSION && css === VERSION) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
+  if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
+  sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/call.js', 'js/ui.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
@@ -224,9 +239,13 @@ function welcome() {
     w.hidden = false;
     nextOnEnter(nameIn, () => needPw && pwIn);
     nextOnEnter(pwIn, () => pw2In);
-    let color = COLORS[Math.floor(Math.random() * 9)];
+    let color = COLORS[Math.floor(Math.random() * 9)], photo = '';
+    const face = () => {
+      $('#helloAv').innerHTML = `<button type="button" class="avpick" aria-label="${photo ? 'Change your photo' : 'Add a photo'}" title="${photo ? 'Change your photo' : 'Add a photo'}">${avatar({ name: nameIn.value.trim() || '?', color, avatar: photo }, 92)}<span class="cam">${icon('camera')}</span></button>`;
+    };
+    $('#helloAv').addEventListener('click', () => pickPhoto(url => { photo = url; face(); }));
     const draw = () => {
-      $('#helloAv').innerHTML = avatar({ name: nameIn.value.trim() || '?', color }, 92);
+      face();
       $('#helloColors').innerHTML = COLORS.slice(0, 9).map(c =>
         `<button type="button" role="radio" aria-checked="${c === color}" aria-label="Colour" style="--c:${c}" data-c="${c}"></button>`).join('');
     };
@@ -239,7 +258,7 @@ function welcome() {
     }
     if (!needPw) $('#helloNote').textContent = 'No account, and no server keeping your chats: everything stays on this device.';
     nameIn.addEventListener('input', () => {
-      $('#helloAv').innerHTML = avatar({ name: nameIn.value.trim() || '?', color }, 92);
+      face();
       $('#helloUser').value = nameIn.value.trim();
     });
     $('#helloColors').addEventListener('click', e => {
@@ -264,7 +283,7 @@ function welcome() {
       }
       pwIn.value = pw2In.value = '';
       const keys = await makeKeys();
-      const me0 = { id: await idFromPub(keys.pub), name, color, status: '', avatar: '', v: now(), inv: uid(16) };
+      const me0 = { id: await idFromPub(keys.pub), name, color, status: '', avatar: photo, v: now(), inv: uid(16) };
       await db.put('kv', keys, 'keys');
       await db.put('kv', me0, 'me');
       w.hidden = true;
@@ -358,7 +377,7 @@ function pruneStrangers() {
   const inGroups = new Set();
   for (const cv of Object.values(S.convs)) if (cv.kind === 'group') cv.members.forEach(p => inGroups.add(p));
   for (const [id, c] of Object.entries(S.contacts)) {
-    if (!c.friend && !c.they && !inGroups.has(id) && !S.convs[dmId(id)]) delete S.contacts[id];
+    if (!c.friend && !c.they && !c.nick && !inGroups.has(id) && !S.convs[dmId(id)] && !S.blocked.includes(id)) delete S.contacts[id];
   }
 }
 
@@ -436,15 +455,16 @@ function serverOpts() {
   return o;
 }
 
-const profile = () => ({ name: S.me.name, color: S.me.color, avatar: S.me.avatar, status: S.me.status, v: S.me.v });
+const profile = () => ({ name: S.me.name, color: S.me.color, avatar: S.me.avatar, status: S.me.status, v: S.me.v, app: VERSION });
 
 function onReady(pid, pub) {
   if (S.blocked.includes(pid)) { net.hangUp(pid); return; }
-  const c = S.contacts[pid] ||= { id: pid, name: '', color: '#8a8f98', avatar: '', status: '', v: 0, friend: false, they: false, added: now() };
+  const c = S.contacts[pid] ||= newContact(pid);
   c.pub = pub;
   save('contacts');
   net.send(pid, { t: 'prof', p: profile() });
   net.send(pid, relPkt(c));
+  if (c.ask) { delete c.ask; save('contacts'); }
   net.send(pid, { t: 'pres', s: myState });
   for (const cv of Object.values(S.convs)) {
     if (cv.left || !cv.members.includes(pid)) continue;
@@ -485,7 +505,7 @@ async function onPacket(pid, d) {
   if (S.blocked.includes(pid) || !S.contacts[pid]) return;
   switch (d.t) {
     case 'prof': return gotProfile(pid, d.p);
-    case 'rel': return gotRel(pid, !!d.f, d.k);
+    case 'rel': return gotRel(pid, d);
     case 'kx': return gotOldKey(pid);
     case 'pres':
       S.pres[pid] = d.s === 'away' ? 'away' : 'active';
@@ -510,6 +530,10 @@ async function onPacket(pid, d) {
 function gotProfile(pid, p) {
   if (!p || typeof p !== 'object') return;
   const c = S.contacts[pid];
+  // Which harmonie they run: a newer one means there is an update for us too.
+  const app = num(p.app);
+  if (app !== (c.app || 0)) { c.app = app; save('contacts'); }
+  if (app > VERSION) checkUpdate();
   if (c.name && num(p.v) <= (c.v || 0)) return;
   Object.assign(c, {
     name: str(p.name, 40).trim() || 'Someone', color: safeColor(p.color), avatar: safeImg(p.avatar),
@@ -519,18 +543,24 @@ function gotProfile(pid, p) {
   paint('dock', 'top', 'feed', 'home', 'stage');
 }
 
-function gotRel(pid, f, k) {
-  const c = S.contacts[pid], was = c.they;
+// A rel packet says where the sender stands with you:
+//   f  they want to be friends with you
+//   k  the key from your link, if they opened it (you become friends at once)
+//   y  what they believe you want, so you can put them right if they are wrong
+//   r  they asked again on purpose, so the request shows again
+function gotRel(pid, d) {
+  const c = S.contacts[pid], was = c.they, f = !!d.f, k = typeof d.k === 'string' ? d.k : '';
   c.they = f;
   if (f) delete c.key;
-  if (f && !c.friend && typeof k === 'string' && k === S.me.inv) {
+  if (f && !c.friend && k && k === S.me.inv) {
     // They opened your link or scanned your code: no request, you are friends.
     c.friend = true;
+    delete c.declined;
     ensureDm(pid);
     save('contacts');
-    net.send(pid, { t: 'rel', f: true });
+    net.send(pid, relPkt(c));
     net.flush(pid);
-    const who = c.name || 'Someone';
+    const who = dn(c) || 'Someone';
     const showingCode = addSheetEl?.isConnected && sheetOpen();
     if (showingCode) closeSheet();
     if (showingCode || !S.conv) openConv(ensureDm(pid).id);
@@ -542,16 +572,21 @@ function gotRel(pid, f, k) {
     return;
   }
   // A key from a link you have since replaced: it becomes an ordinary request.
-  if (f && !c.friend && typeof k === 'string') net.send(pid, { t: 'kx' });
+  if (f && !c.friend && k) net.send(pid, { t: 'kx' });
+  // Opening your link or sending the request again brings it back, even if you declined it.
+  const again = f && was && !c.friend && !!(k || d.r);
+  if (again) delete c.declined;
+  // Their picture of you is out of date, or they wait to hear that their key arrived.
+  if ((typeof d.y === 'boolean' && d.y !== !!c.friend) || (k && c.friend)) net.send(pid, relPkt(c));
   save('contacts');
-  if (f && !was) {
+  if (f && (!was || again)) {
     net.flush(pid); // anything they could not accept before goes out now
     if (c.friend) {
-      toast(`You and ${c.name || 'your friend'} are now friends`, { key: 'fr:' + pid });
-    } else {
-      toast(`${c.name || 'Someone'} wants to be friends`, { key: 'fr:' + pid, action: 'View', ms: 8000, onAction: () => requestSheet(pid) });
+      toast(`You and ${dn(c) || 'your friend'} are now friends`, { key: 'fr:' + pid });
+    } else if (!c.declined) {
+      toast(`${dn(c) || 'Someone'} wants to be friends`, { key: 'fr:' + pid, action: 'View', ms: 8000, onAction: () => requestSheet(pid) });
       if (S.settings.sounds) sfx.msg();
-      notify(`${c.name || 'Someone'} wants to be friends`, 'Open harmonie to accept', 'req:' + pid);
+      notify(`${dn(c) || 'Someone'} wants to be friends`, 'Open harmonie to accept', 'req:' + pid);
     }
   }
   paint('dock', 'top', 'composer', 'feed', 'home');
@@ -563,7 +598,7 @@ function gotOldKey(pid) {
   if (!c.key || c.they) return;
   delete c.key;
   save('contacts');
-  toast(`${cap(c.name || 'your friend')} has a new link since then, so they need to accept your request.`, { key: 'fr:' + pid, ms: 7000 });
+  toast(`${cap(dn(c) || 'your friend')} has a new link since then, so they need to accept your request.`, { key: 'fr:' + pid, ms: 7000 });
   paint('dock', 'top', 'feed', 'home');
 }
 
@@ -873,7 +908,7 @@ function markRead() {
 let typingSent = 0;
 function typed() {
   const cv = cur();
-  if (!cv || now() - typingSent < 2500 || !$('#text').value.trim() || S.edit) return;
+  if (!cv || !S.settings.typing || now() - typingSent < 2500 || !$('#text').value.trim() || S.edit) return;
   typingSent = now();
   for (const pid of others(cv)) net.send(pid, { t: 'typing', conv: cv.id });
 }
@@ -884,40 +919,84 @@ function addFriend(id, hint, key) {
   if (!ID_RE.test(id || '')) { toast('That does not look like a harmonie link'); return; }
   if (id === me()) { toast('That is your own link. Send it to a friend.'); return; }
   untoast('fr:' + id);
-  S.blocked = S.blocked.filter(x => x !== id);
-  save('blocked');
-  const c = S.contacts[id] ||= { id, name: '', color: '#8a8f98', avatar: '', status: '', v: 0, friend: false, they: false, added: now() };
+  if (S.blocked.includes(id)) { S.blocked = S.blocked.filter(x => x !== id); save('blocked'); }
+  const c = S.contacts[id] ||= newContact(id);
   // The name from their link shows until their own profile replaces it (v -1 loses to any real one).
   if (hint && !c.name) Object.assign(c, { name: hint, v: -1 });
-  if (key && !c.they) c.key = key;
-  const name = c.name || 'your friend';
-  if (c.friend && c.they) { toast(`${cap(name)} is already in your friends`); openConv(ensureDm(id).id); return; }
+  // Kept until they confirm, so it also reaches them if what we know about them is out of date.
+  if (key) c.key = key;
+  delete c.declined;
+  const name = dn(c) || 'your friend', already = c.friend && c.they;
   c.friend = true;
+  c.ask = true; // a request sent on purpose shows on their side again
   save('contacts');
-  if (net.isOnline(id)) net.send(id, relPkt(c));
+  if (net.isOnline(id)) { net.send(id, relPkt(c)); delete c.ask; }
   else net.poke(id);
-  toast(c.they ? `You and ${name} are now friends` : c.key ? `Connecting you with ${name}…` : `Friend request sent to ${name}`, { key: 'fr:' + id });
+  toast(already ? `You and ${name} are already friends` : c.they ? `You and ${name} are now friends` : c.key ? `Connecting you with ${name}…` : `Friend request sent to ${name}`, { key: 'fr:' + id });
   openConv(ensureDm(id).id);
 }
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
-// Until they have us as a friend too, we show them the key from their link.
-const relPkt = c => (c.friend && !c.they && c.key ? { t: 'rel', f: true, k: c.key } : { t: 'rel', f: !!c.friend });
+const relPkt = c => {
+  const p = { t: 'rel', f: !!c.friend, y: !!c.they };
+  if (c.friend && c.key) p.k = c.key;
+  if (c.friend && c.ask) p.r = 1;
+  return p;
+};
 
 function acceptFriend(pid) {
   untoast('fr:' + pid);
   const c = S.contacts[pid];
   if (!c) return;
   c.friend = true;
+  delete c.declined;
   save('contacts');
-  net.send(pid, { t: 'rel', f: true });
+  net.send(pid, relPkt(c));
   closeSheet();
   openConv(ensureDm(pid).id);
   updateTitle();
 }
 
+// Declining hides the request without telling them. Blocking is a separate choice.
+function declineFriend(pid) {
+  untoast('fr:' + pid);
+  const c = S.contacts[pid];
+  if (!c) return;
+  c.declined = true;
+  save('contacts');
+  closeSheet();
+  if (S.conv === dmId(pid)) goHome(); else paint('all');
+  updateTitle();
+  toast(`Request from ${dn(c) || 'them'} declined`, { key: 'fr:' + pid, action: 'Undo', onAction: () => { delete c.declined; save('contacts'); paint('all'); updateTitle(); } });
+}
+
+function resendRequest(pid) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  c.friend = true;
+  c.ask = true;
+  save('contacts');
+  if (net.isOnline(pid)) { net.send(pid, relPkt(c)); delete c.ask; }
+  else net.poke(pid);
+  toast(net.isOnline(pid) ? `Request sent again to ${dn(c) || 'your friend'}` : `${cap(dn(c) || 'your friend')} gets your request when they are next online`, { key: 'fr:' + pid });
+  paint('dock', 'top', 'feed', 'home');
+}
+
+function cancelRequest(pid) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  c.friend = false;
+  delete c.key;
+  delete c.ask;
+  save('contacts');
+  net.send(pid, relPkt(c));
+  closeSheet();
+  if (S.conv === dmId(pid)) goHome(); else paint('all');
+  toast('Friend request cancelled', { key: 'fr:' + pid });
+}
+
 function blockPerson(pid) {
   const c = S.contacts[pid];
-  if (c) c.friend = false;
+  if (c) { c.wasFriend = !!c.friend; c.friend = false; delete c.key; delete c.ask; }
   net.send(pid, { t: 'rel', f: false });
   if (!S.blocked.includes(pid)) S.blocked.push(pid);
   save('contacts', 'blocked');
@@ -927,12 +1006,26 @@ function blockPerson(pid) {
   updateTitle();
 }
 
+// Unblocking undoes the block: someone who was your friend is your friend again.
+function unblockPerson(pid) {
+  S.blocked = S.blocked.filter(x => x !== pid);
+  const c = S.contacts[pid];
+  if (c?.wasFriend) { c.friend = true; delete c.declined; }
+  if (c) delete c.wasFriend;
+  save('blocked', 'contacts');
+  if (net.isOnline(pid) && c) net.send(pid, relPkt(c)); else net.dial(pid);
+  paint('all');
+  updateTitle();
+}
+
 function removeFriend(pid) {
   const c = S.contacts[pid];
   if (!c) return;
   c.friend = false;
+  delete c.key;
+  delete c.ask;
   save('contacts');
-  net.send(pid, { t: 'rel', f: false });
+  net.send(pid, relPkt(c));
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
 }
@@ -1137,6 +1230,7 @@ async function startCall(video) {
     if (!net.isOnline(pid)) { toast(`${known(pid) || 'Your friend'} is offline right now`); return; }
   } else if (cv.left) return;
   await rtc.join(cv.id, { video });
+  deviceLists();
   if (cv.kind === 'dm') {
     clearTimeout(noAnswerT);
     noAnswerT = setTimeout(() => {
@@ -1149,6 +1243,7 @@ async function joinCall(cid, video) {
   if (S.ring?.conv === cid) stopRing(false, false);
   if (S.conv !== cid) openConv(cid);
   await rtc.join(cid, { video });
+  deviceLists();
 }
 
 function sendCallReact(e) {
@@ -1224,7 +1319,7 @@ function doPaint() {
 }
 
 function updateTitle() {
-  const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !S.blocked.includes(c.id)).length;
+  const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !c.declined && !S.blocked.includes(c.id)).length;
   const n = Object.values(S.convs).reduce((a, c) => a + (c.unread || 0), 0) + reqs;
   document.title = (n ? `(${n}) ` : '') + 'harmonie';
   try { (n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.())?.catch?.(() => {}); } catch {}
@@ -1232,7 +1327,7 @@ function updateTitle() {
 
 const byPresence = (a, b) => {
   const o = { on: 0, idle: 1, off: 2 };
-  return o[presence(a.id)] - o[presence(b.id)] || (S.convs[dmId(b.id)]?.last || 0) - (S.convs[dmId(a.id)]?.last || 0) || (a.name || '').localeCompare(b.name || '');
+  return o[presence(a.id)] - o[presence(b.id)] || (S.convs[dmId(b.id)]?.last || 0) - (S.convs[dmId(a.id)]?.last || 0) || dn(a).localeCompare(dn(b));
 };
 const isTyping = (cid, pid) => (S.typing[cid]?.get(pid) || 0) > now();
 
@@ -1241,10 +1336,10 @@ function renderDock() {
   const scroll = $('#people')?.scrollLeft || 0;
   const st = net.status;
   const meGlow = st === 'online' ? 'on' : st === 'connecting' ? 'idle' : 'off';
-  const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !S.blocked.includes(c.id));
+  const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !c.declined && !S.blocked.includes(c.id));
   const groups = Object.values(S.convs).filter(c => c.kind === 'group' && !c.left).sort((a, b) => (b.last || 0) - (a.last || 0));
   const friends = Object.values(S.contacts).filter(c => c.friend && !S.blocked.includes(c.id)).sort(byPresence);
-  const label = (c, pres) => `${c.name || 'New friend'}: ${c.they ? (inCallAnywhere(c.id) ? 'in a call' : PRES_LABEL[pres].toLowerCase()) : 'request sent'}${c.status ? ' · ' + c.status : ''}`;
+  const label = (c, pres) => `${dn(c) || 'New friend'}: ${c.they ? (inCallAnywhere(c.id) ? 'in a call' : PRES_LABEL[pres].toLowerCase()) : 'request sent'}${c.status ? ' · ' + c.status : ''}`;
 
   const friend = c => {
     const pres = presence(c.id), cid = dmId(c.id), cv = S.convs[cid];
@@ -1254,7 +1349,7 @@ function renderDock() {
       ${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}
       ${inCallAnywhere(c.id) ? `<span class="incall">${icon('headset')}</span>` : ''}
       ${isTyping(cid, c.id) ? '<span class="tdots"><i></i><i></i><i></i></span>' : ''}
-      <span class="dl">${esc(c.name ? firstName(c.name) : 'New friend')}</span>
+      <span class="dl">${esc(dn(c) ? firstName(dn(c)) : 'New friend')}</span>
     </button>`;
   };
   const group = cv => `<button class="f grp ${S.conv === cv.id ? 'sel' : ''}" data-conv="${cv.id}" title="${esc(convName(cv))}" aria-label="${esc(convName(cv))}, group">
@@ -1263,9 +1358,9 @@ function renderDock() {
       ${S.calls[cv.id]?.size || rtc.call.conv === cv.id ? `<span class="incall">${icon('headset')}</span>` : ''}
       <span class="dl">${esc(convName(cv))}</span>
     </button>`;
-  const req = c => `<button class="f req" data-req="${c.id}" title="${esc(c.name || 'Someone')} wants to be friends" aria-label="Friend request from ${esc(c.name || 'someone')}">
+  const req = c => `<button class="f req" data-req="${c.id}" title="${esc(dn(c) || 'Someone')} wants to be friends" aria-label="Friend request from ${esc(dn(c) || 'someone')}">
       <span class="ring">${avatar(c, 48)}</span><span class="badge new">${icon('plus')}</span>
-      <span class="dl">${esc(firstName(c.name || 'Someone'))}</span>
+      <span class="dl">${esc(firstName(dn(c) || 'Someone'))}</span>
     </button>`;
 
   const empty = !friends.length && !groups.length && !reqs.length;
@@ -1408,10 +1503,10 @@ function renderStage() {
     if (vid && v.paused) v.play().catch(() => {});
     t.classList.toggle('vid', vid);
     t.classList.toggle('scr', !!m.scr);
-    t.classList.toggle('mirror', mine && !!m.cam && !m.scr);
+    t.classList.toggle('mirror', mine && !!m.cam && !m.scr && rtc.call.facing !== 'environment');
     t.classList.toggle('wait', !mine && !stream);
     if (m.scr && !sharer) sharer = pid;
-    const c = contact(pid), key = `${c?.name}|${c?.color}|${c?.avatar?.length}`;
+    const c = contact(pid), key = `${dn(c)}|${c?.color}|${c?.avatar?.length}`;
     const who = t.querySelector('.who');
     if (who.dataset.k !== key) { who.innerHTML = avatar(c, 96); who.dataset.k = key; }
     t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : ' · connecting…');
@@ -1431,6 +1526,7 @@ function renderStage() {
     <button class="cb ${md.cam ? 'on' : ''}" data-call="cam" aria-label="${md.cam ? 'Turn camera off' : 'Turn camera on'}">${icon(md.cam ? 'video' : 'videoOff')}</button>
     ${rtc.canShare() ? `<button class="cb ${md.scr ? 'on' : ''}" data-call="screen" aria-label="${md.scr ? 'Stop sharing' : 'Share your screen'}">${icon('screen')}</button>` : ''}
     <button class="cb" data-call="react" aria-label="Send a reaction">${icon('smile')}</button>
+    <button class="cb" data-call="dev" aria-label="Microphone, speaker and camera" title="Microphone, speaker and camera">${icon('sliders')}</button>
     <button class="cb" data-call="full" aria-label="${S.stageFull ? 'Show messages' : 'Make the call bigger'}">${icon(S.stageFull ? 'shrink' : 'expand')}</button>
     <button class="cb end" data-call="leave" aria-label="Leave call">${icon('hangup')}</button>`;
   tickClocks();
@@ -1572,10 +1668,18 @@ function intro(cv) {
   }
   const pid = others(cv)[0], c = S.contacts[pid] || {};
   const n = known(pid) || 'your friend';
-  const note = !c.friend ? 'You are not friends.' :
-    !c.they ? (c.key ? `You opened ${n}’s link, so you are friends as soon as you are both online. You can write already.` : c.name ? `Waiting for ${n} to accept your request. You can write already: messages are delivered once they accept.` : 'Waiting for your friend to open harmonie for the first time.') :
-      `This chat is just you and ${n}. Messages and calls go directly between your devices.`;
-  return `<div class="intro"><span class="ring ${presence(pid)}">${avatar(c, 76)}</span><h2>${esc(c.name || 'New friend')}</h2><p>${esc(note)}</p></div>`;
+  const btn = (a, label, cls = '') => `<button class="btn sm ${cls}" data-act="${a}">${label}</button>`;
+  let note, acts = '';
+  if (S.blocked.includes(pid)) { note = `You blocked ${n}.`; acts = btn('unblock', 'Unblock'); }
+  else if (!c.friend && c.they) { note = `${cap(n)} wants to be friends.`; acts = btn('declinereq', 'Decline') + btn('acceptreq', 'Accept', 'primary'); }
+  else if (!c.friend) { note = 'You are not friends.'; acts = btn('addback', 'Add friend', 'primary'); }
+  else if (!c.they && c.key) note = `You opened ${n}’s link, so you become friends as soon as you are both online. You can start writing now.`;
+  else if (!c.they && c.name) { note = `Waiting for ${n} to accept your request. You can start writing now: messages are delivered once they accept.`; acts = btn('resend', 'Send request again') + btn('cancelreq', 'Cancel request'); }
+  else if (!c.they) note = 'Waiting for your friend to open harmonie for the first time.';
+  else note = `This chat is just you and ${n}. Messages and calls go directly between your devices.`;
+  // A version from before invite keys cannot take your link, so say so.
+  if (c.friend && !c.they && c.v > 0 && (c.app || 0) < VERSION) note += ` ${cap(n)} is on an older version of harmonie: ask them to close it and open it again.`;
+  return `<div class="intro"><span class="ring ${presence(pid)}">${avatar(c, 76)}</span><h2>${esc(dn(c) || 'New friend')}</h2><p>${esc(note)}</p>${acts ? `<div class="intro-acts">${acts}</div>` : ''}</div>`;
 }
 
 function bubble(cv, m, first, last) {
@@ -1945,10 +2049,11 @@ function convMenu(anchor) {
   const cv = cur();
   if (!cv) return;
   const items = [
-    { label: cv.kind === 'group' ? 'Group details' : 'Profile', icon: cv.kind === 'group' ? 'users' : 'userPlus', on: infoSheet },
+    { label: cv.kind === 'group' ? 'Group details' : 'Profile', icon: cv.kind === 'group' ? 'users' : 'user', on: infoSheet },
     { label: 'Search messages', icon: 'search', on: searchSheet },
-    { label: cv.muted ? 'Unmute notifications' : 'Mute notifications', icon: cv.muted ? 'bell' : 'bellOff', on: () => { cv.muted = !cv.muted; save('convs'); toast(cv.muted ? 'Notifications muted' : 'Notifications on'); } },
-    cv.kind === 'group' && !cv.left && { label: 'Leave group', icon: 'leave', danger: true, on: () => leaveGroup(cv) },
+    { label: cv.muted ? 'Unmute notifications' : 'Mute notifications', icon: cv.muted ? 'bell' : 'bellOff', on: () => toggleMute(cv) },
+    cv.kind === 'dm' && { label: 'Edit name', icon: 'edit', on: () => nickSheet(others(cv)[0]) },
+    cv.kind === 'group' && !cv.left && { label: 'Leave group', icon: 'leave', danger: true, on: () => confirmLeave(cv) },
   ];
   menu(anchor, items, { align: 'right' });
 }
@@ -1956,27 +2061,201 @@ function convMenu(anchor) {
 function infoSheet() {
   const cv = cur();
   if (!cv) return;
-  if (cv.kind === 'group') { groupSheet(cv); return; }
-  const pid = others(cv)[0], c = S.contacts[pid] || {};
+  if (cv.kind === 'group') groupSheet(cv); else contactSheet(others(cv)[0]);
+}
+
+/* ---------- people: the contact card, the hold menu, names, blocking ---------- */
+
+function contactSheet(pid) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  const cv = S.convs[dmId(pid)], blocked = S.blocked.includes(pid);
+  const friends = mutual(pid), sent = c.friend && !c.they, asked = !c.friend && c.they;
+  const renamed = c.nick && c.name && c.nick !== c.name;
   const el = sheet(`<div class="profile">
-      <span class="ring ${presence(pid)}">${avatar(c, 92)}</span>
-      <h2>${esc(c.name || 'New friend')}</h2>
-      <p class="sub">${esc(statusText(pid))}</p>
-      ${c.status ? `<p class="status-q">${esc(c.status)}</p>` : ''}
+      <span class="ring ${blocked ? 'off' : presence(pid)}">${avatar(c, 92)}</span>
+      <h2 class="nm"><span>${esc(dn(c) || 'New friend')}</span><button class="ib" data-x="nick" aria-label="Edit the name you see" title="Edit name">${icon('edit')}</button></h2>
+      ${renamed ? `<p class="sub">Their own name: ${esc(c.name)}</p>` : ''}
+      <p class="sub">${esc(blocked ? 'Blocked' : statusText(pid))}</p>
+      ${c.status && !blocked ? `<p class="status-q">${esc(c.status)}</p>` : ''}
     </div>
-    ${mutual(pid) ? `<div class="actions"><button class="btn" data-x="call">${icon('phone')}Call</button><button class="btn" data-x="video">${icon('video')}Video</button></div>` : ''}
+    <div class="actions">${
+      blocked ? `<button class="btn primary" data-x="unblock">Unblock</button>` :
+      friends ? `${S.conv !== dmId(pid) ? `<button class="btn" data-x="msg">${icon('send')}Message</button>` : ''}<button class="btn" data-x="call">${icon('phone')}Call</button><button class="btn" data-x="video">${icon('video')}Video</button>` :
+      asked ? `<button class="btn" data-x="decline">Decline</button><button class="btn primary" data-x="accept">Accept</button>` :
+      sent ? `<button class="btn" data-x="resend">${icon('userPlus')}Send request again</button>` :
+      `<button class="btn primary" data-x="add">${icon('userPlus')}Add friend</button>`}</div>
     <div class="list">
-      <button data-x="mute">${icon(cv.muted ? 'bell' : 'bellOff')}<span>${cv.muted ? 'Unmute notifications' : 'Mute notifications'}</span></button>
-      ${c.friend ? `<button data-x="remove">${icon('x')}<span>Remove friend</span></button>` : ''}
-      <button data-x="block" class="danger">${icon('block')}<span>Block</span></button>
+      <button data-x="nick">${icon('edit')}<span>Edit name</span></button>
+      ${cv ? `<button data-x="mute">${icon(cv.muted ? 'bell' : 'bellOff')}<span>${cv.muted ? 'Unmute notifications' : 'Mute notifications'}</span></button>` : ''}
+      ${sent && !blocked ? `<button data-x="cancel">${icon('x')}<span>Cancel friend request</span></button>` : ''}
+      ${friends && !blocked ? `<button data-x="remove" class="danger">${icon('userMinus')}<span>Remove friend</span></button>` : ''}
+      ${blocked ? '' : `<button data-x="block" class="danger">${icon('block')}<span>Block</span></button>`}
     </div>
-    <p class="fine mono">ID ${esc(pid)}</p>`);
+    <p class="fine mono">ID ${esc(pid)}</p>`, { cls: 'contact' });
   el.addEventListener('click', e => {
     const x = e.target.closest('[data-x]')?.dataset.x;
-    if (x === 'call' || x === 'video') { closeSheet(); startCall(x === 'video'); }
-    else if (x === 'mute') { cv.muted = !cv.muted; save('convs'); closeSheet(); toast(cv.muted ? 'Notifications muted' : 'Notifications on'); }
-    else if (x === 'remove') removeFriend(pid);
-    else if (x === 'block') blockPerson(pid);
+    if (!x) return;
+    if (x === 'nick') nickSheet(pid);
+    else if (x === 'msg') { closeSheet(); openFriend(pid); }
+    else if (x === 'call' || x === 'video') { closeSheet(); callFriend(pid, x === 'video'); }
+    else if (x === 'accept') acceptFriend(pid);
+    else if (x === 'decline') declineFriend(pid);
+    else if (x === 'resend') { resendRequest(pid); closeSheet(); }
+    else if (x === 'add') { closeSheet(); addFriend(pid); }
+    else if (x === 'unblock') { unblockPerson(pid); contactSheet(pid); toast(`${cap(dn(c) || 'They')} can reach you again`); }
+    else if (x === 'mute') { toggleMute(cv); contactSheet(pid); }
+    else if (x === 'cancel') cancelRequest(pid);
+    else if (x === 'remove') confirmRemove(pid);
+    else if (x === 'block') confirmBlock(pid);
+  });
+}
+
+function callFriend(pid, video) {
+  if (!mutual(pid)) { toast('You can call once you are both friends'); return; }
+  openFriend(pid);
+  startCall(video);
+}
+
+function toggleMute(cv) {
+  cv.muted = !cv.muted;
+  save('convs');
+  toast(cv.muted ? `${convName(cv)} is muted` : `Notifications on for ${convName(cv)}`, { key: 'mute' });
+  paint('dock', 'home', 'top');
+}
+
+// Only you see the name you give someone. Group members still get their own name.
+function nickSheet(pid) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  const el = sheet(`<h2>Edit name</h2>
+    <p class="sub">Only you see the name you choose${c.name ? `. They call themselves ${esc(c.name)}` : ''}.</p>
+    <form class="field" id="nickF"><label for="nick">Name</label><input class="input" id="nick" maxlength="40" value="${esc(dn(c))}" placeholder="${esc(c.name || 'Their name')}" autocomplete="off" enterkeyhint="done" autofocus></form>
+    <div class="actions">${c.nick ? '<button class="btn" data-x="reset">Use their name</button>' : '<button class="btn" data-close>Cancel</button>'}<button class="btn primary" data-x="save">Save</button></div>`);
+  const input = el.querySelector('#nick');
+  if (!coarse()) requestAnimationFrame(() => input.select());
+  const done = v => {
+    const nick = v.trim().slice(0, 40);
+    if (!nick || nick === c.name) delete c.nick; else c.nick = nick;
+    save('contacts');
+    closeSheet();
+    paint('all');
+    toast(c.nick ? `You now see them as ${c.nick}` : `Showing the name they chose${c.name ? ': ' + c.name : ''}`, { key: 'nick' });
+  };
+  el.querySelector('#nickF').addEventListener('submit', e => { e.preventDefault(); done(input.value); });
+  el.addEventListener('click', e => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (x === 'save') done(input.value);
+    else if (x === 'reset') done('');
+  });
+}
+
+function confirmSheet(title, body, ok, onOk) {
+  const el = sheet(`<h2>${esc(title)}</h2><p class="sub">${esc(body)}</p>
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn danger-fill" data-x="ok">${esc(ok)}</button></div>`, { cls: 'confirm' });
+  el.querySelector('[data-x="ok"]').addEventListener('click', () => { closeSheet(); onOk(); });
+}
+const confirmRemove = pid => confirmSheet(`Remove ${dn(S.contacts[pid]) || 'this friend'}?`,
+  'You stop seeing each other online and can’t message or call until you are friends again. Your chat stays on this device.',
+  'Remove friend', () => { removeFriend(pid); toast(`${cap(dn(S.contacts[pid]) || 'They')} is no longer your friend`); });
+const confirmBlock = pid => confirmSheet(`Block ${dn(S.contacts[pid]) || 'them'}?`,
+  'They can’t message or call you or see when you are online, and they are not told. You can unblock them in Settings.',
+  'Block', () => { blockPerson(pid); toast(`${cap(dn(S.contacts[pid]) || 'They')} is blocked`, { action: 'Undo', onAction: () => unblockPerson(pid) }); });
+const confirmLeave = cv => confirmSheet(`Leave ${convName(cv)}?`,
+  'You stop getting its messages and calls. Someone in the group can add you back.',
+  'Leave group', () => leaveGroup(cv));
+
+// What holding (or right-clicking) a friend, a group or yourself offers.
+function personMenu(pid, anchor) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  const cv = S.convs[dmId(pid)], friends = mutual(pid), sent = c.friend && !c.they, asked = !c.friend && c.they;
+  navigator.vibrate?.(8);
+  menu(anchor, [
+    friends && { label: 'Message', icon: 'send', on: () => openFriend(pid) },
+    friends && { label: 'Voice call', icon: 'phone', on: () => callFriend(pid, false) },
+    friends && { label: 'Video call', icon: 'video', on: () => callFriend(pid, true) },
+    asked && { label: 'Accept request', icon: 'check', on: () => acceptFriend(pid) },
+    asked && { label: 'Decline request', icon: 'x', on: () => declineFriend(pid) },
+    sent && { label: 'Send request again', icon: 'userPlus', on: () => resendRequest(pid) },
+    { label: 'Edit name', icon: 'edit', on: () => nickSheet(pid) },
+    cv && { label: cv.muted ? 'Unmute notifications' : 'Mute notifications', icon: cv.muted ? 'bell' : 'bellOff', on: () => toggleMute(cv) },
+    { label: 'View profile', icon: 'user', on: () => contactSheet(pid) },
+    sent && { label: 'Cancel friend request', icon: 'x', danger: true, on: () => cancelRequest(pid) },
+    friends && { label: 'Remove friend', icon: 'userMinus', danger: true, on: () => confirmRemove(pid) },
+    { label: 'Block', icon: 'block', danger: true, on: () => confirmBlock(pid) },
+  ], { cls: 'pmenu', head: `<div class="mhead">${ringAv(pid, 40)}<span class="tx"><b>${esc(dn(c) || 'New friend')}</b><small>${esc(statusText(pid))}</small></span></div>` });
+}
+
+function groupMenu(cid, anchor) {
+  const cv = S.convs[cid];
+  if (!cv) return;
+  navigator.vibrate?.(8);
+  menu(anchor, [
+    { label: 'Open chat', icon: 'send', on: () => openConv(cid) },
+    !cv.left && { label: callActive(cid) ? 'Join the call' : 'Start a call', icon: 'phone', on: () => { openConv(cid); startCall(false); } },
+    { label: 'Group details', icon: 'users', on: () => groupSheet(cv) },
+    { label: cv.muted ? 'Unmute notifications' : 'Mute notifications', icon: cv.muted ? 'bell' : 'bellOff', on: () => toggleMute(cv) },
+    !cv.left && { label: 'Leave group', icon: 'leave', danger: true, on: () => confirmLeave(cv) },
+  ], { cls: 'pmenu', head: `<div class="mhead">${groupAv(cv, 40)}<span class="tx"><b>${esc(convName(cv))}</b><small>${cv.members.length} ${cv.members.length === 1 ? 'member' : 'members'}</small></span></div>` });
+}
+
+function selfMenu(anchor) {
+  navigator.vibrate?.(8);
+  menu(anchor, [
+    { label: S.me.avatar ? 'Change photo' : 'Add a photo', icon: 'camera', on: () => pickPhoto() },
+    S.me.avatar && { label: 'Remove photo', icon: 'trash', on: () => { S.me.avatar = ''; broadcastProfile(); toast('Photo removed'); } },
+    { label: 'Edit profile', icon: 'edit', on: () => settingsSheet('profile') },
+    { label: 'Sound & video', icon: 'speaker', on: () => settingsSheet('av') },
+    { label: 'All settings', icon: 'settings', on: () => settingsSheet() },
+    { label: 'Lock harmonie', icon: 'lock', on: lockNow },
+  ], { cls: 'pmenu', head: `<div class="mhead">${avatar(S.me, 40)}<span class="tx"><b>${esc(S.me.name)}</b><small>${esc(cap(connText()))}</small></span></div>` });
+}
+
+function holdMenu(el, anchor) {
+  const d = el.dataset;
+  if (d.open || d.req) return personMenu(d.open || d.req, anchor);
+  if (d.act === 'me') return selfMenu(anchor);
+  const cv = S.convs[d.conv];
+  if (!cv) return;
+  if (cv.kind === 'dm') personMenu(others(cv)[0], anchor); else groupMenu(cv.id, anchor);
+}
+
+// Press and hold on touch screens, right-click or the menu key elsewhere.
+function holdable(root, selector, open) {
+  let lp = null, swallow = false, opened = 0;
+  const cancel = () => { if (lp) { clearTimeout(lp.t); lp.el.classList.remove('held'); lp = null; } };
+  root.addEventListener('pointerdown', e => {
+    swallow = false;
+    cancel();
+    if (e.pointerType === 'mouse') return;
+    const el = e.target.closest(selector);
+    if (!el) return;
+    const r = el.getBoundingClientRect(); // the tile may be redrawn before the menu opens
+    lp = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => {
+      lp = null;
+      el.classList.remove('held');
+      swallow = true;
+      opened = Date.now();
+      open(el, { getBoundingClientRect: () => r });
+    }, 450) };
+    el.classList.add('held');
+  });
+  root.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) cancel(); });
+  for (const ev of ['pointerup', 'pointercancel']) root.addEventListener(ev, cancel);
+  root.addEventListener('scroll', cancel, { capture: true, passive: true });
+  // The press that opened the menu must not also open the chat underneath.
+  root.addEventListener('click', e => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  root.addEventListener('contextmenu', e => {
+    const el = e.target.closest(selector);
+    if (!el) return;
+    e.preventDefault();
+    if (Date.now() - opened < 1500) return; // the long press already opened it
+    cancel();
+    const r = el.getBoundingClientRect();
+    const onIt = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    opened = Date.now();
+    open(el, onIt ? pointAt(e.clientX, e.clientY) : el);
   });
 }
 
@@ -1985,8 +2264,10 @@ function groupSheet(cv) {
   const el = sheet(`<h2>${esc(convName(cv))}</h2><p class="sub">${cv.members.length} members</p>
     ${cv.left ? '' : `<div class="field"><label for="gname">Group name</label><div class="rowx"><input class="input" id="gname" maxlength="60" value="${esc(cv.name || '')}" placeholder="Name this group"><button class="btn" data-x="rename">Save</button></div></div>`}
     <h3>Members</h3>
-    <div class="plist">${cv.members.map(p => `<div class="pick">${p === me() ? avatar(S.me, 38) : ringAv(p, 38)}<span class="tx"><b>${esc(p === me() ? S.me.name + ' (you)' : nameOf(p))}</b><small>${esc(p === me() ? 'That is you' : statusText(p))}</small></span></div>`).join('')}</div>
-    ${!cv.left && addable.length ? `<h3>Add friends</h3><div class="plist">${addable.map(c => `<label class="pick">${ringAv(c.id, 38)}<span class="tx"><b>${esc(c.name)}</b><small>${esc(statusText(c.id))}</small></span><input type="checkbox" value="${c.id}"></label>`).join('')}</div>
+    <div class="plist">${cv.members.map(p => p === me()
+      ? `<div class="pick">${avatar(S.me, 38)}<span class="tx"><b>${esc(S.me.name + ' (you)')}</b><small>That is you</small></span></div>`
+      : `<button class="pick" data-x="who" data-pid="${p}">${ringAv(p, 38)}<span class="tx"><b>${esc(nameOf(p))}</b><small>${esc(statusText(p))}</small></span></button>`).join('')}</div>
+    ${!cv.left && addable.length ? `<h3>Add friends</h3><div class="plist">${addable.map(c => `<label class="pick">${ringAv(c.id, 38)}<span class="tx"><b>${esc(dn(c))}</b><small>${esc(statusText(c.id))}</small></span><input type="checkbox" value="${c.id}"></label>`).join('')}</div>
       <button class="btn" data-x="addm" disabled>Add to group</button>` : ''}
     <div class="list">
       <button data-x="mute">${icon(cv.muted ? 'bell' : 'bellOff')}<span>${cv.muted ? 'Unmute notifications' : 'Mute notifications'}</span></button>
@@ -2008,8 +2289,9 @@ function groupSheet(cv) {
       await updateGroup(cv, c => { c.members = [...new Set([...c.members, ...ids])]; });
       for (const p of ids) { await sysMsg(cv.id, `You added ${nameOf(p)}`); net.dial(p); }
       closeSheet();
-    } else if (x === 'mute') { cv.muted = !cv.muted; save('convs'); closeSheet(); toast(cv.muted ? 'Notifications muted' : 'Notifications on'); }
-    else if (x === 'leave') leaveGroup(cv);
+    } else if (x === 'mute') { toggleMute(cv); closeSheet(); }
+    else if (x === 'leave') confirmLeave(cv);
+    else if (x === 'who') contactSheet(e.target.closest('[data-pid]').dataset.pid);
   });
 }
 
@@ -2066,7 +2348,7 @@ function newGroupSheet() {
   if (!fr.length) { toast('Add a friend first, then you can start a group'); return; }
   const el = sheet(`<h2>Start a group</h2>
     <div class="field"><label for="gn">Name</label><input class="input" id="gn" maxlength="60" placeholder="Weekend plans"></div>
-    <div class="plist">${fr.map(c => `<label class="pick">${ringAv(c.id, 38)}<span class="tx"><b>${esc(c.name)}</b><small>${esc(statusText(c.id))}</small></span><input type="checkbox" value="${c.id}"></label>`).join('')}</div>
+    <div class="plist">${fr.map(c => `<label class="pick">${ringAv(c.id, 38)}<span class="tx"><b>${esc(dn(c))}</b><small>${esc(statusText(c.id))}</small></span><input type="checkbox" value="${c.id}"></label>`).join('')}</div>
     <button class="btn primary wide" data-x="create" disabled>Create group</button>`);
   const picked = () => [...el.querySelectorAll('input[type=checkbox]:checked')].map(i => i.value);
   el.addEventListener('change', () => { el.querySelector('[data-x="create"]').disabled = !picked().length; });
@@ -2083,14 +2365,16 @@ function requestSheet(pid) {
   untoast('fr:' + pid);
   const c = S.contacts[pid];
   if (!c || c.friend) { if (c) openFriend(pid); return; }
-  const el = sheet(`<div class="profile">${avatar(c, 92)}<h2>${esc(c.name || 'Someone')}</h2>
+  const el = sheet(`<div class="profile">${avatar(c, 92)}<h2>${esc(dn(c) || 'Someone')}</h2>
       <p class="sub">wants to be friends on harmonie</p>${c.status ? `<p class="status-q">${esc(c.status)}</p>` : ''}</div>
     <div class="actions"><button class="btn" data-x="no">Decline</button><button class="btn primary" data-x="yes">Accept</button></div>
+    <div class="list"><button data-x="block" class="danger">${icon('block')}<span>Block ${esc(firstName(dn(c) || 'them'))}</span></button></div>
     <p class="fine mono">ID ${esc(pid)}</p>`);
   el.addEventListener('click', e => {
     const x = e.target.closest('[data-x]')?.dataset.x;
     if (x === 'yes') acceptFriend(pid);
-    else if (x === 'no') blockPerson(pid);
+    else if (x === 'no') declineFriend(pid);
+    else if (x === 'block') confirmBlock(pid);
   });
 }
 
@@ -2136,13 +2420,146 @@ function viewImage(id) {
 let installPrompt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
 
-async function resizeAvatar(file) {
-  const bmp = await createImageBitmap(file), s = 160;
-  const c = Object.assign(document.createElement('canvas'), { width: s, height: s });
-  const k = Math.max(s / bmp.width, s / bmp.height), w = bmp.width * k, h = bmp.height * k;
-  c.getContext('2d').drawImage(bmp, (s - w) / 2, (s - h) / 2, w, h);
-  bmp.close?.();
-  return c.toDataURL('image/jpeg', 0.82);
+/* ---------- profile photo ---------- */
+
+// The file picker, then the editor. onDone gets the finished photo as a data URL;
+// after() runs once the editor has closed, used or not.
+function pickPhoto(onDone = setMyPhoto, after = null) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
+  document.body.append(input);
+  input.addEventListener('change', async () => {
+    const f = input.files[0];
+    input.remove();
+    if (!f) return;
+    const url = await photoEditor(f);
+    if (url) onDone(url);
+    after?.();
+  }, { once: true });
+  input.addEventListener('cancel', () => input.remove(), { once: true });
+  input.click();
+}
+
+function setMyPhoto(url) {
+  S.me.avatar = url;
+  broadcastProfile();
+  toast(url ? 'Photo updated' : 'Photo removed', { key: 'photo' });
+}
+
+// Drag to move, pinch, scroll or slide to zoom. Exports a 256 px square that
+// stays small enough to travel with your profile.
+function photoEditor(file) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); toast('Could not open that picture. Try a JPEG or PNG.'); resolve(''); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      // Big camera photos are scaled down once, so moving and zooming stay smooth.
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const src = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(img.naturalWidth * k)), height: Math.max(1, Math.round(img.naturalHeight * k)) });
+      src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
+      edit(src);
+    };
+    img.src = url;
+
+    function edit(src) {
+      let finished = false;
+      const el = sheet(`<h2>Your photo</h2>
+        <p class="sub">Drag to move it. Pinch, scroll or use the slider to zoom.</p>
+        <div class="crop" tabindex="0" role="img" aria-label="Photo preview. Arrow keys move it, plus and minus zoom."><canvas></canvas></div>
+        <div class="range"><button type="button" class="ib sm" data-z="-1" aria-label="Zoom out">${icon('minus')}</button><input type="range" min="1" max="5" step="0.01" value="1" aria-label="Zoom"><button type="button" class="ib sm" data-z="1" aria-label="Zoom in">${icon('plus')}</button></div>
+        <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-x="use">Use photo</button></div>`,
+      { cls: 'photo', onClose: () => { if (!finished) resolve(''); } });
+      const box = el.querySelector('.crop'), cv = el.querySelector('canvas'), slider = el.querySelector('input[type=range]');
+      const W = src.width, H = src.height;
+      let z = 1, cx = W / 2, cy = H / 2;
+      const side = () => Math.min(W, H) / z; // the square you keep, in picture pixels
+      const clamp = () => {
+        const h = side() / 2;
+        cx = Math.min(W - h, Math.max(h, cx));
+        cy = Math.min(H - h, Math.max(h, cy));
+      };
+      const paintTo = (canvas, n) => {
+        const g = canvas.getContext('2d'), sd = side();
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, n, n);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(src, cx - sd / 2, cy - sd / 2, sd, sd, 0, 0, n, n);
+      };
+      const draw = () => paintTo(cv, cv.width);
+      const zoomAt = (z1, fx = 0.5, fy = 0.5) => {
+        const s0 = side(), px = cx - s0 / 2 + fx * s0, py = cy - s0 / 2 + fy * s0;
+        z = Math.min(5, Math.max(1, z1));
+        const s1 = side();
+        cx = px - fx * s1 + s1 / 2;
+        cy = py - fy * s1 + s1 / 2;
+        clamp();
+        slider.value = z;
+        draw();
+      };
+      cv.width = cv.height = Math.round((box.clientWidth || 300) * Math.min(2, devicePixelRatio || 1));
+      draw();
+
+      const pts = new Map();
+      let last = null;
+      const gesture = () => {
+        const a = [...pts.values()];
+        if (!a.length) return null;
+        return { n: a.length, x: a.reduce((t, q) => t + q.x, 0) / a.length, y: a.reduce((t, q) => t + q.y, 0) / a.length, d: a.length > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0 };
+      };
+      box.addEventListener('pointerdown', e => {
+        box.setPointerCapture?.(e.pointerId);
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        last = gesture();
+      });
+      box.addEventListener('pointermove', e => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const g = gesture(), r = box.getBoundingClientRect();
+        if (last && g && g.n === last.n) {
+          if (g.n > 1 && last.d) zoomAt(z * g.d / last.d, (g.x - r.left) / r.width, (g.y - r.top) / r.height);
+          cx -= (g.x - last.x) * side() / r.width;
+          cy -= (g.y - last.y) * side() / r.height;
+          clamp();
+          draw();
+        }
+        last = g;
+      });
+      const up = e => { pts.delete(e.pointerId); last = gesture(); };
+      box.addEventListener('pointerup', up);
+      box.addEventListener('pointercancel', up);
+      box.addEventListener('wheel', e => {
+        e.preventDefault();
+        const r = box.getBoundingClientRect();
+        zoomAt(z * Math.exp(-e.deltaY * 0.0015), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      }, { passive: false });
+      box.addEventListener('keydown', e => {
+        const step = side() * 0.05, mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (mv) { cx += mv[0] * step; cy += mv[1] * step; clamp(); draw(); }
+        else if (e.key === '+' || e.key === '=') zoomAt(z * 1.1);
+        else if (e.key === '-') zoomAt(z / 1.1);
+        else return;
+        e.preventDefault();
+      });
+      slider.addEventListener('input', () => zoomAt(+slider.value));
+      el.addEventListener('click', e => {
+        const zb = e.target.closest('[data-z]');
+        if (zb) { zoomAt(z * (+zb.dataset.z > 0 ? 1.25 : 0.8)); return; }
+        if (!e.target.closest('[data-x="use"]')) return;
+        const out = document.createElement('canvas');
+        let data = '';
+        for (const [n, q] of [[256, 0.86], [256, 0.74], [256, 0.6], [200, 0.6], [160, 0.55]]) {
+          out.width = out.height = n;
+          paintTo(out, n);
+          data = out.toDataURL('image/jpeg', q);
+          if (data.length < 60000) break;
+        }
+        if (!safeImg(data)) { toast('Could not use that picture'); return; }
+        finished = true;
+        closeSheet();
+        resolve(data);
+      });
+    }
+  });
 }
 
 function broadcastProfile() {
@@ -2199,61 +2616,263 @@ async function lockNow() {
   location.reload();
 }
 
-function settingsSheet() {
+/* ---------- settings ---------- */
+
+const DEFAULTS = {
+  sounds: true, notify: false, receipts: true, typing: true, server: null, turn: null,
+  dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
+  ring: 'harmonie', ping: 'chime', vol: 0.8,
+  theme: 'system', text: 'm', enter: true,
+};
+
+// Puts the saved choices to work: look, sounds and devices.
+function applySettings() {
+  const s = S.settings, root = document.documentElement;
+  if (s.theme === 'system') delete root.dataset.theme; else root.dataset.theme = s.theme;
+  if (s.text === 'm') delete root.dataset.text; else root.dataset.text = s.text;
+  try { localStorage.setItem('harmonie.look', JSON.stringify({ t: s.theme === 'system' ? '' : s.theme, x: s.text === 'm' ? '' : s.text })); } catch {}
+  setSounds({ vol: s.vol, ring: s.ring, ping: s.ping });
+  rtc.setPrefs({ mic: s.dev.mic, cam: s.dev.cam, spk: s.dev.spk, micName: s.dev.micName, camName: s.dev.camName, noise: s.noise, agc: s.agc });
+  rtc.sink(player, s.dev.spk);
+  setSoundSink(s.dev.spk);
+}
+
+async function deviceLists() {
+  const all = (await navigator.mediaDevices?.enumerateDevices?.().catch(() => [])) || [];
+  const of = kind => all.filter(d => d.kind === kind && d.deviceId && d.deviceId !== 'default');
+  const def = kind => (all.find(d => d.kind === kind && d.deviceId === 'default')?.label || '').replace(/^default\s*-\s*/i, '');
+  return refind({
+    mic: of('audioinput'), spk: of('audiooutput'), cam: of('videoinput'),
+    named: all.some(d => d.label), defMic: def('audioinput'), defSpk: def('audiooutput'),
+  });
+}
+
+// Some browsers give a device a new id on a later visit (Safari, private
+// windows, or after clearing site data), so a choice is kept with its name and
+// found again by that name.
+function refind(d) {
+  const v = S.settings?.dev;
+  if (!v || !d.named) return d;
+  let moved = false;
+  for (const k of ['mic', 'spk', 'cam']) {
+    if (!v[k] || !v[k + 'Name'] || d[k].some(x => x.deviceId === v[k])) continue;
+    const x = d[k].find(x => x.label === v[k + 'Name']);
+    if (x) { v[k] = x.deviceId; moved = true; }
+  }
+  if (moved) { save('settings'); applySettings(); }
+  return d;
+}
+
+function devOptions(list, cur, def, noun) {
+  const there = !cur || list.some(d => d.deviceId === cur);
+  return `<option value="">${esc(def ? `System default · ${def}` : 'System default')}</option>` +
+    list.map((d, i) => `<option value="${esc(d.deviceId)}" data-name="${esc(d.label)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || `${noun} ${i + 1}`)}</option>`).join('') +
+    (there ? '' : `<option value="${esc(cur)}" selected>Your ${noun.toLowerCase()} (not connected now)</option>`);
+}
+
+// Choosing a device: saved, and switched straight away if you are in a call.
+function useDevice(kind, id, name = '') {
+  const v = S.settings.dev;
+  if (id !== v[kind]) v[kind + 'Name'] = id ? name : '';
+  v[kind] = id;
+  save('settings');
+  applySettings();
+  if (kind === 'mic') rtc.switchMic(id);
+  else if (kind === 'cam') rtc.switchCam(id);
+}
+const pickDevice = (kind, sel) => useDevice(kind, sel.value, sel.selectedOptions[0]?.dataset.name || '');
+
+const segHtml = (name, cur, opts) => `<div class="seg" role="radiogroup" data-seg="${name}">${opts.map(([v, label, ic]) =>
+  `<button type="button" role="radio" aria-checked="${v === cur}" data-v="${v}">${ic ? icon(ic) : ''}${esc(label)}</button>`).join('')}</div>`;
+const swHtml = (id, label, on, note = '') => `<label class="sw"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+
+function settingsSheet(tab = 'profile') {
   const s = S.settings;
   const notifOk = 'Notification' in window;
+  // A shorter name for when the tabs are narrow (phones).
+  const TABS = [['profile', 'Profile'], ['av', 'Sound & video', 'Sound'], ['look', 'Chats & look', 'Look'], ['privacy', 'Privacy']];
+  const declined = Object.values(S.contacts).filter(c => c.declined && c.they && !c.friend && !S.blocked.includes(c.id));
+  const person = (c, btn) => `<div class="pick">${avatar(c, 38)}<span class="tx"><b>${esc(dn(c) || 'Someone')}</b><small class="mono">${esc(c.id.slice(0, 12))}…</small></span>${btn}</div>`;
+  const test = { mic: null, an: null, raf: 0, cam: null };
   const el = sheet(`
-    <div class="profile">
-      <button class="avpick" data-x="photo" aria-label="Change your photo">${avatar(S.me, 92)}<span class="cam">${icon('image')}</span></button>
-      <input type="file" accept="image/*" id="photoIn" hidden>
-      ${S.me.avatar ? '<button class="link" data-x="nophoto">Remove photo</button>' : ''}
-    </div>
-    <div class="field"><label for="sName">Name</label><input class="input" id="sName" maxlength="40" value="${esc(S.me.name)}"></div>
-    <div class="field"><label for="sStatus">Status</label><input class="input" id="sStatus" maxlength="80" value="${esc(S.me.status || '')}" placeholder="What are you up to?"></div>
-    <div class="field"><span class="lbl">Colour</span><div class="swatches" role="radiogroup" aria-label="Colour">${COLORS.map(c => `<button type="button" role="radio" aria-checked="${c === S.me.color}" aria-label="Colour" style="--c:${c}" data-col="${c}"></button>`).join('')}</div></div>
-    <h3>Your link</h3>
-    <div class="linkbox"><input class="input" readonly value="${esc(myLink())}" aria-label="Your link"><button class="btn" data-x="copy">${icon('copy')}Copy</button></div>
-    <h3>Preferences</h3>
-    <label class="sw"><span>Sounds</span><input type="checkbox" id="sSounds" ${s.sounds ? 'checked' : ''}><i></i></label>
-    ${notifOk ? `<label class="sw"><span>Notifications while harmonie is in the background</span><input type="checkbox" id="sNotify" ${s.notify && Notification.permission === 'granted' ? 'checked' : ''}><i></i></label>` : ''}
-    <label class="sw"><span>Read receipts</span><input type="checkbox" id="sReceipts" ${s.receipts ? 'checked' : ''}><i></i></label>
-    <h3>Security</h3>
-    <p class="sub">Your password encrypts everything harmonie keeps on this device.</p>
-    <label class="sw"><span>Stay signed in on this device</span><input type="checkbox" id="sStay" ${staySignedIn ? 'checked' : ''}><i></i></label>
-    <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
-    <details class="adv"><summary>Connection</summary>
-      <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly.</p>
-      <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
-      <div class="field"><label for="sTurn">Relay (TURN) server, for strict networks</label><input class="input" id="sTurn" placeholder="turn:turn.example.com:3478" value="${esc(s.turn?.urls || '')}"></div>
-      <div class="rowx"><input class="input" id="sTurnU" placeholder="Username" aria-label="Relay username" value="${esc(s.turn?.username || '')}"><input class="input" id="sTurnP" placeholder="Password" aria-label="Relay password" type="password" value="${esc(s.turn?.credential || '')}"></div>
-      <button class="btn" data-x="reconnect">Save and reconnect</button>
-    </details>
-    ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
-    <div class="danger-zone"><button class="btn danger" data-x="erase">Erase harmonie from this device</button></div>
-    <p class="fine mono">Your ID ${esc(me())}</p>`, { cls: 'settings' });
+    <div class="tabbar"><div class="tabs" role="tablist" aria-label="Settings">${TABS.map(([k, l, sh]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" data-tab="${k}" aria-selected="${k === tab}">${sh ? `<span class="long">${esc(l)}</span><span class="short">${esc(sh)}</span>` : esc(l)}</button>`).join('')}</div></div>
 
+    <div class="pane" id="pane-profile" role="tabpanel" aria-labelledby="tab-profile" data-pane="profile">
+      <div class="profile">
+        <button class="avpick" data-x="photo" aria-label="Change your photo" title="Change your photo">${avatar(S.me, 96)}<span class="cam">${icon('camera')}</span></button>
+        <div class="avedit"><button class="link" data-x="photo">${S.me.avatar ? 'Change photo' : 'Upload a photo'}</button>${S.me.avatar ? '<button class="link danger" data-x="nophoto">Remove photo</button>' : ''}</div>
+      </div>
+      <div class="field"><label for="sName">Name</label><input class="input" id="sName" maxlength="40" value="${esc(S.me.name)}"></div>
+      <div class="field"><label for="sStatus">Status</label><input class="input" id="sStatus" maxlength="80" value="${esc(S.me.status || '')}" placeholder="What are you up to?"></div>
+      <div class="field"><span class="lbl">Colour</span><div class="swatches" role="radiogroup" aria-label="Colour">${COLORS.map(c => `<button type="button" role="radio" aria-checked="${c === S.me.color}" aria-label="Colour" style="--c:${c}" data-col="${c}"></button>`).join('')}</div></div>
+      <h3>Your link</h3>
+      <div class="linkbox"><input class="input" readonly value="${esc(myLink())}" aria-label="Your link"><button class="btn" data-x="copy">${icon('copy')}Copy</button></div>
+      <p class="fine mono">Your ID ${esc(me())}</p>
+    </div>
+
+    <div class="pane" id="pane-av" role="tabpanel" aria-labelledby="tab-av" data-pane="av" hidden>
+      <p class="note" id="devAsk" hidden>Your browser shows device names once harmonie may use the microphone. <button class="link" data-x="allow">Allow</button></p>
+      <h3>Microphone</h3>
+      <div class="devrow"><div class="selwrap"><select class="select" id="sMic" aria-label="Microphone"></select></div><button class="btn" data-x="mictest">Test</button></div>
+      <div class="meter" id="micLvl" hidden><i></i></div>
+      ${swHtml('sNoise', 'Noise reduction', s.noise, 'Softens typing, fans and background hum.')}
+      ${swHtml('sAgc', 'Adjust my volume automatically', s.agc)}
+      <h3>Speaker</h3>
+      <div class="devrow" id="spkRow"><div class="selwrap"><select class="select" id="sSpk" aria-label="Speaker"></select></div><button class="btn" data-x="spktest">${icon('play')}Test</button></div>
+      <p class="note" id="spkNote" hidden></p>
+      <h3>Camera</h3>
+      <div class="devrow"><div class="selwrap"><select class="select" id="sCam" aria-label="Camera"></select></div><button class="btn" data-x="camtest">Preview</button></div>
+      <video class="campv" id="camPv" muted playsinline autoplay hidden></video>
+      <h3>Sounds</h3>
+      ${swHtml('sSounds', 'Play sounds', s.sounds)}
+      <div class="field"><span class="lbl">Ringtone</span>${segHtml('ring', s.ring, Object.entries(RINGS).map(([k, v]) => [k, v[0]]))}</div>
+      <div class="field"><span class="lbl">New message</span>${segHtml('ping', s.ping, Object.entries(PINGS).map(([k, v]) => [k, v[0]]))}</div>
+      <div class="field"><label for="sVol">Volume</label><div class="range">${icon('speaker')}<input type="range" id="sVol" min="0" max="1" step="0.05" value="${s.vol}"></div></div>
+      ${notifOk ? swHtml('sNotify', 'Notifications while harmonie is in the background', s.notify && Notification.permission === 'granted') : ''}
+    </div>
+
+    <div class="pane" id="pane-look" role="tabpanel" aria-labelledby="tab-look" data-pane="look" hidden>
+      <h3>Theme</h3>
+      ${segHtml('theme', s.theme, [['system', 'Automatic', 'screen'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']])}
+      <h3>Message text size</h3>
+      ${segHtml('text', s.text, [['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Huge']])}
+      <div class="tprev" aria-hidden="true"><div class="msg them first last"><div class="line"><div class="bub">Dinner at 8? I’ll bring dessert 🍰</div></div></div><div class="msg me first last"><div class="line"><div class="bub">Perfect, see you then!</div></div></div></div>
+      <h3>Writing</h3>
+      ${swHtml('sEnter', 'Enter sends the message', s.enter, coarse() ? 'On this device the send button sends, and Enter adds a new line.' : 'Shift + Enter adds a new line. When off, Ctrl + Enter sends.')}
+      ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
+    </div>
+
+    <div class="pane" id="pane-privacy" role="tabpanel" aria-labelledby="tab-privacy" data-pane="privacy" hidden>
+      <h3>What friends see</h3>
+      ${swHtml('sReceipts', 'Read receipts', s.receipts, 'Friends see when you have read their messages.')}
+      ${swHtml('sTyping', 'Typing indicator', s.typing, 'Friends see when you are writing to them.')}
+      <h3>Blocked</h3>
+      <div class="plist" id="blockedList">${S.blocked.length ? S.blocked.map(pid => person(S.contacts[pid] || { id: pid }, `<button class="btn sm" data-unblock="${pid}">Unblock</button>`)).join('') : '<p class="empty-note">Nobody. Hold someone in your friends bar to block them.</p>'}</div>
+      ${declined.length ? `<h3>Requests you declined</h3><div class="plist">${declined.map(c => person(c, `<button class="btn sm" data-accept="${c.id}">Accept</button>`)).join('')}</div>` : ''}
+      <h3>Security</h3>
+      <p class="sub">Your password encrypts everything harmonie keeps on this device.</p>
+      ${swHtml('sStay', 'Stay signed in on this device', staySignedIn)}
+      <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
+      <details class="adv"><summary>Connection</summary>
+        <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly.</p>
+        <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
+        <div class="field"><label for="sTurn">Relay (TURN) server, for strict networks</label><input class="input" id="sTurn" placeholder="turn:turn.example.com:3478" value="${esc(s.turn?.urls || '')}"></div>
+        <div class="rowx"><input class="input" id="sTurnU" placeholder="Username" aria-label="Relay username" value="${esc(s.turn?.username || '')}"><input class="input" id="sTurnP" placeholder="Password" aria-label="Relay password" type="password" value="${esc(s.turn?.credential || '')}"></div>
+        <button class="btn" data-x="reconnect">Save and reconnect</button>
+      </details>
+      <div class="danger-zone"><button class="btn danger" data-x="erase">Erase harmonie from this device</button></div>
+    </div>`, { cls: 'settings', onClose: () => { stopMic(); stopCam(); navigator.mediaDevices?.removeEventListener?.('devicechange', fillDevices); } });
+
+  const $in = q => el.querySelector(q);
+  const show = k => {
+    tab = k;
+    for (const b of el.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === k);
+    for (const p of el.querySelectorAll('[data-pane]')) p.hidden = p.dataset.pane !== k;
+    if (k !== 'av') { stopMic(); stopCam(); }
+    if (k === 'av') fillDevices();
+    el.scrollTop = 0;
+  };
+
+  /* profile */
   let t = 0;
   const later = () => { clearTimeout(t); t = setTimeout(() => {
-    const name = el.querySelector('#sName').value.trim().slice(0, 40);
+    const name = $in('#sName').value.trim().slice(0, 40);
     S.me.name = name || S.me.name;
-    S.me.status = el.querySelector('#sStatus').value.trim().slice(0, 80);
+    S.me.status = $in('#sStatus').value.trim().slice(0, 80);
     broadcastProfile();
   }, 500); };
-  el.querySelector('#sName').addEventListener('input', later);
-  el.querySelector('#sStatus').addEventListener('input', later);
-  const redrawAv = () => { el.querySelector('.avpick').innerHTML = avatar(S.me, 92) + `<span class="cam">${icon('image')}</span>`; };
-  el.querySelector('#photoIn').addEventListener('change', async e => {
-    const f = e.target.files[0];
-    if (!f) return;
-    try { S.me.avatar = await resizeAvatar(f); broadcastProfile(); redrawAv(); } catch { toast('Could not read that picture'); }
-  });
-  el.querySelector('#sSounds').addEventListener('change', e => { s.sounds = e.target.checked; save('settings'); });
-  el.querySelector('#sReceipts').addEventListener('change', e => { s.receipts = e.target.checked; save('settings'); });
-  el.querySelector('#sStay').addEventListener('change', async e => {
-    staySignedIn = e.target.checked;
-    await (staySignedIn ? remember() : forget());
-  });
-  el.querySelector('#sNotify')?.addEventListener('change', async e => {
+  $in('#sName').addEventListener('input', later);
+  $in('#sStatus').addEventListener('input', later);
+  const redrawAv = () => {
+    $in('.avpick').innerHTML = avatar(S.me, 96) + `<span class="cam">${icon('camera')}</span>`;
+    $in('.avedit').innerHTML = `<button class="link" data-x="photo">${S.me.avatar ? 'Change photo' : 'Upload a photo'}</button>${S.me.avatar ? '<button class="link danger" data-x="nophoto">Remove photo</button>' : ''}`;
+  };
+
+  /* sound & video */
+  async function fillDevices() {
+    if (!el.isConnected) return;
+    const d = await deviceLists();
+    $in('#sMic').innerHTML = devOptions(d.mic, s.dev.mic, d.defMic, 'Microphone');
+    $in('#sCam').innerHTML = devOptions(d.cam, s.dev.cam, '', 'Camera');
+    $in('#devAsk').hidden = d.named || !navigator.mediaDevices;
+    const sel = $in('#sSpk'), note = $in('#spkNote');
+    if (!rtc.sinkOk()) {
+      $in('#spkRow').hidden = true;
+      note.hidden = false;
+      note.textContent = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document
+        ? 'On iPhone and iPad, choose where sound plays from Control Centre.'
+        : 'This browser always plays through the speaker chosen in your system settings.';
+    } else if (!d.spk.length && navigator.mediaDevices?.selectAudioOutput) {
+      sel.innerHTML = `<option value="">${esc(s.dev.spk ? 'Your chosen speaker' : 'System default')}</option>`;
+      note.hidden = false;
+      note.innerHTML = `Firefox asks before letting a site use another speaker. <button class="link" data-x="pickspk">Choose a speaker</button>`;
+    } else {
+      sel.innerHTML = devOptions(d.spk, s.dev.spk, d.defSpk, 'Speaker');
+      note.hidden = true;
+    }
+  }
+  navigator.mediaDevices?.addEventListener?.('devicechange', fillDevices);
+
+  function stopMic() {
+    cancelAnimationFrame(test.raf);
+    try { test.an?._src.disconnect(); } catch {}
+    test.mic?.stop();
+    test.mic = test.an = null;
+    const lvl = $in('#micLvl'), b = $in('[data-x="mictest"]');
+    if (lvl) lvl.hidden = true;
+    if (b) b.textContent = 'Test';
+  }
+  async function startMic() {
+    stopMic();
+    try { test.mic = await rtc.openMic(s.dev.mic); } catch { toast('harmonie may not use the microphone. Allow it in your browser’s site settings.'); return; }
+    if (!el.isConnected || tab !== 'av') { test.mic.stop(); test.mic = null; return; }
+    const a = audioCtx(), src = a.createMediaStreamSource(new MediaStream([test.mic])), an = a.createAnalyser();
+    an.fftSize = 512;
+    src.connect(an);
+    an._src = src;
+    test.an = an;
+    $in('#micLvl').hidden = false;
+    $in('[data-x="mictest"]').textContent = 'Stop';
+    const buf = new Float32Array(512), bar = $in('#micLvl i');
+    const loop = () => {
+      if (!test.an) return;
+      an.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      bar.style.width = Math.min(100, Math.sqrt(sum / buf.length) * 500) + '%';
+      test.raf = requestAnimationFrame(loop);
+    };
+    loop();
+    fillDevices();
+  }
+  function stopCam() {
+    test.cam?.stop();
+    test.cam = null;
+    const v = $in('#camPv'), b = $in('[data-x="camtest"]');
+    if (v) { v.srcObject = null; v.hidden = true; }
+    if (b) b.textContent = 'Preview';
+  }
+  async function startCam() {
+    stopCam();
+    try { test.cam = await rtc.openCam(s.dev.cam); } catch { toast('harmonie may not use the camera. Allow it in your browser’s site settings.'); return; }
+    if (!el.isConnected || tab !== 'av') { test.cam.stop(); test.cam = null; return; }
+    const v = $in('#camPv');
+    v.srcObject = new MediaStream([test.cam]);
+    v.hidden = false;
+    v.play().catch(() => {});
+    $in('[data-x="camtest"]').textContent = 'Stop';
+    fillDevices();
+  }
+  $in('#sMic').addEventListener('change', e => { pickDevice('mic', e.target); if (test.mic) startMic(); });
+  $in('#sSpk').addEventListener('change', e => pickDevice('spk', e.target));
+  $in('#sCam').addEventListener('change', e => { pickDevice('cam', e.target); if (test.cam) startCam(); });
+  const remic = () => { save('settings'); applySettings(); if (rtc.call.conv) rtc.switchMic(); if (test.mic) startMic(); };
+  $in('#sNoise').addEventListener('change', e => { s.noise = e.target.checked; remic(); });
+  $in('#sAgc').addEventListener('change', e => { s.agc = e.target.checked; remic(); });
+  $in('#sSounds').addEventListener('change', e => { s.sounds = e.target.checked; save('settings'); });
+  $in('#sVol').addEventListener('input', e => { s.vol = +e.target.value; save('settings'); applySettings(); });
+  $in('#sVol').addEventListener('change', () => sfx.msg());
+  $in('#sNotify')?.addEventListener('change', async e => {
     if (!e.target.checked) { s.notify = false; save('settings'); return; }
     const p = await Notification.requestPermission().catch(() => 'denied');
     s.notify = p === 'granted';
@@ -2261,8 +2880,32 @@ function settingsSheet() {
     save('settings');
     if (!s.notify) toast('Notifications are blocked for this site in your browser settings');
   });
+
+  /* chats & look */
+  $in('#sEnter').addEventListener('change', e => { s.enter = e.target.checked; save('settings'); });
+
+  /* privacy */
+  $in('#sReceipts').addEventListener('change', e => { s.receipts = e.target.checked; save('settings'); });
+  $in('#sTyping').addEventListener('change', e => { s.typing = e.target.checked; save('settings'); });
+  $in('#sStay').addEventListener('change', async e => {
+    staySignedIn = e.target.checked;
+    await (staySignedIn ? remember() : forget());
+  });
+
   let armed = false;
   el.addEventListener('click', async e => {
+    const tb = e.target.closest('[data-tab]');
+    if (tb) { show(tb.dataset.tab); return; }
+    const sg = e.target.closest('[data-seg] [data-v]');
+    if (sg) {
+      const name = sg.parentElement.dataset.seg, v = sg.dataset.v;
+      for (const b of sg.parentElement.children) b.setAttribute('aria-checked', b === sg);
+      s[name] = v;
+      save('settings');
+      applySettings();
+      if (name === 'ring' || name === 'ping') preview(name, v);
+      return;
+    }
     const sw = e.target.closest('[data-col]');
     if (sw) {
       S.me.color = sw.dataset.col;
@@ -2271,20 +2914,41 @@ function settingsSheet() {
       redrawAv();
       return;
     }
+    const ub = e.target.closest('[data-unblock]');
+    if (ub) {
+      const pid = ub.dataset.unblock;
+      unblockPerson(pid);
+      ub.closest('.pick').remove();
+      if (!S.blocked.length) $in('#blockedList').innerHTML = '<p class="empty-note">Nobody. Hold someone in your friends bar to block them.</p>';
+      toast(`${cap(dn(S.contacts[pid]) || 'They')} can reach you again`);
+      return;
+    }
+    const ab = e.target.closest('[data-accept]');
+    if (ab) { acceptFriend(ab.dataset.accept); return; }
     const x = e.target.closest('[data-x]')?.dataset.x;
-    if (x === 'photo') el.querySelector('#photoIn').click();
-    else if (x === 'nophoto') { S.me.avatar = ''; broadcastProfile(); redrawAv(); e.target.remove(); }
+    if (x === 'photo') pickPhoto(setMyPhoto, () => settingsSheet('profile'));
+    else if (x === 'nophoto') { setMyPhoto(''); redrawAv(); }
     else if (x === 'copy') copy(myLink(), 'Link copied');
+    else if (x === 'allow') {
+      try { (await rtc.openMic(''))?.stop(); } catch { toast('harmonie may not use the microphone. Allow it in your browser’s site settings.'); }
+      fillDevices();
+    } else if (x === 'mictest') { if (test.mic) stopMic(); else startMic(); }
+    else if (x === 'camtest') { if (test.cam) stopCam(); else startCam(); }
+    else if (x === 'spktest') testSpeaker(s.dev.spk);
+    else if (x === 'pickspk') {
+      try { const d = await navigator.mediaDevices.selectAudioOutput(); useDevice('spk', d.deviceId, d.label); toast(`Sound now plays through ${d.label || 'that speaker'}`); } catch {}
+      fillDevices();
+    }
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
     else if (x === 'pw') passwordSheet();
     else if (x === 'lock') lockNow();
     else if (x === 'reconnect') {
-      const srv = el.querySelector('#sServer').value.trim();
+      const srv = $in('#sServer').value.trim();
       const parsed = srv ? parseServer(srv) : null;
       if (srv && !parsed) { toast('That server address is not a valid http(s) URL'); return; }
       s.server = parsed;
-      const urls_ = el.querySelector('#sTurn').value.trim();
-      s.turn = urls_ ? { urls: urls_, username: el.querySelector('#sTurnU').value.trim(), credential: el.querySelector('#sTurnP').value } : null;
+      const urls_ = $in('#sTurn').value.trim();
+      s.turn = urls_ ? { urls: urls_, username: $in('#sTurnU').value.trim(), credential: $in('#sTurnP').value } : null;
       save('settings');
       net.boot();
       toast('Reconnecting…');
@@ -2292,9 +2956,33 @@ function settingsSheet() {
       if (!armed) { armed = true; e.target.closest('button').textContent = 'Tap again to erase everything'; return; }
       rtc.leave();
       await db.wipe();
-      try { localStorage.removeItem('harmonie.drafts'); } catch {}
+      try { localStorage.removeItem('harmonie.drafts'); localStorage.removeItem('harmonie.look'); } catch {}
       location.reload();
     }
+  });
+  show(tab);
+}
+
+// The devices button in a call: switch microphone, speaker or camera without leaving.
+async function devMenu(anchor) {
+  const s = S.settings, d = await deviceLists(), md = rtc.media();
+  const r = anchor.getBoundingClientRect(), at = { getBoundingClientRect: () => r };
+  const flip = coarse() && md.cam && d.cam.length > 1;
+  menu(at, [], {
+    cls: 'devmenu',
+    head: `<h3>Sound & video</h3>
+      <div class="field"><label for="dMic">Microphone</label><div class="selwrap"><select class="select" id="dMic">${devOptions(d.mic, s.dev.mic, d.defMic, 'Microphone')}</select></div></div>
+      ${rtc.sinkOk() && d.spk.length ? `<div class="field"><label for="dSpk">Speaker</label><div class="selwrap"><select class="select" id="dSpk">${devOptions(d.spk, s.dev.spk, d.defSpk, 'Speaker')}</select></div></div>` : ''}
+      ${d.cam.length ? `<div class="field"><label for="dCam">Camera</label><div class="selwrap"><select class="select" id="dCam">${devOptions(d.cam, s.dev.cam, '', 'Camera')}</select></div></div>` : ''}
+      ${flip ? `<button class="btn" data-x="flip">${icon('flip')}Switch to the ${rtc.call.facing === 'environment' ? 'front' : 'back'} camera</button>` : ''}
+      ${swHtml('dNoise', 'Noise reduction', s.noise)}`,
+    onMount: el => {
+      el.querySelector('#dMic').addEventListener('change', e => pickDevice('mic', e.target));
+      el.querySelector('#dSpk')?.addEventListener('change', e => pickDevice('spk', e.target));
+      el.querySelector('#dCam')?.addEventListener('change', e => pickDevice('cam', e.target));
+      el.querySelector('#dNoise').addEventListener('change', e => { s.noise = e.target.checked; save('settings'); applySettings(); rtc.switchMic(); });
+      el.querySelector('[data-x="flip"]')?.addEventListener('click', () => { closeMenu(); rtc.flipCam(); });
+    },
   });
 }
 
@@ -2307,7 +2995,7 @@ function bind() {
   ta.addEventListener('input', () => { afterType(); typed(); if (S.conv && !S.edit) { S.drafts[S.conv] = ta.value; saveDrafts(); } });
   ta.addEventListener('blur', saveDrafts);
   ta.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse()) { e.preventDefault(); submit(); }
+    if (e.key === 'Enter' && !e.isComposing && !coarse() && (e.ctrlKey || e.metaKey || (S.settings.enter && !e.shiftKey))) { e.preventDefault(); submit(); }
     else if (e.key === 'Escape' && (S.reply || S.edit)) { e.stopPropagation(); cancelCx(); }
     else if (e.key === 'ArrowUp' && !ta.value && !S.edit) {
       const m = msgsOf(S.conv).filter(x => x.from === me() && x.text && !x.del).at(-1);
@@ -2364,6 +3052,9 @@ function bind() {
     msgMenu(msgIdOf(b), pointAt(e.clientX, e.clientY));
   });
 
+  holdable($('#dock'), '.f, .self', holdMenu);
+  holdable($('#home'), '.crow[data-conv]', holdMenu);
+
   addEventListener('harmonie:open', e => openFromTag(e.detail));
   navigator.serviceWorker?.addEventListener('message', e => openFromTag(e.data?.open));
   setInterval(tickClocks, 1000);
@@ -2414,11 +3105,13 @@ function callAction(a, el) {
   else if (a === 'leave') rtc.leave();
   else if (a === 'full') { S.stageFull = !S.stageFull; paint('stage'); }
   else if (a === 'react') menu(el, [], reactRow(sendCallReact, false));
+  else if (a === 'dev') devMenu(el);
 }
 
 function act(a, el) {
   switch (a) {
     case 'me': return settingsSheet();
+    case 'update': return location.reload();
     case 'add': return addSheet();
     case 'search': return searchSheet();
     case 'info': return infoSheet();
@@ -2435,6 +3128,11 @@ function act(a, el) {
     case 'recCancel': return stopRec(false);
     case 'recSend': return stopRec(true);
     case 'cancelcx': return cancelCx();
+    case 'resend': case 'cancelreq': case 'acceptreq': case 'declinereq': case 'addback': case 'unblock': {
+      const cv = cur(), pid = cv?.kind === 'dm' && others(cv)[0];
+      if (!pid) return;
+      return { resend: resendRequest, cancelreq: cancelRequest, acceptreq: acceptFriend, declinereq: declineFriend, addback: addFriend, unblock: unblockPerson }[a](pid);
+    }
     case 'bottom': return scrollBottom();
     case 'earlier': {
       const f = $('#feed'), h = f.scrollHeight, top = f.scrollTop;
@@ -2462,9 +3160,21 @@ function setViewport() {
   addEventListener('focusout', () => setTimeout(set, 300));
 }
 
+let checkUpdate = () => {};
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const sw = navigator.serviceWorker;
+  let had = !!sw.controller;
+  // A new service worker takes over as soon as an update is published.
+  sw.addEventListener('controllerchange', () => {
+    if (!had) { had = true; return; } // the first one on this device: nothing new to load
+    toast('A new version of harmonie is ready', { key: 'update', action: 'Update', ms: 36e5, onAction: () => location.reload() });
+  });
+  sw.register('sw.js').then(reg => {
+    checkUpdate = () => reg.update().catch(() => {});
+    setInterval(checkUpdate, 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+  }).catch(() => {});
 }
 
 main().catch(e => {

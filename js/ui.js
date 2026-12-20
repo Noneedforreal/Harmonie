@@ -50,6 +50,15 @@ const ICONS = {
   link: P('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'),
   block: '<circle cx="12" cy="12" r="10"/>' + P('M4.9 4.9l14.2 14.2'),
   wave: P('M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2'),
+  user: P('M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2') + '<circle cx="12" cy="7" r="4"/>',
+  userMinus: P('M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M23 11h-6') + '<circle cx="8.5" cy="7" r="4"/>',
+  camera: P('M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z') + '<circle cx="12" cy="13" r="4"/>',
+  flip: P('M1 4v6h6M23 20v-6h-6M20.5 9A9 9 0 0 0 5.6 5.6L1 10m22 4l-4.6 4.4A9 9 0 0 1 3.5 15'),
+  speaker: P('M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14'),
+  settings: '<circle cx="12" cy="12" r="3"/>' + P('M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'),
+  sun: '<circle cx="12" cy="12" r="4.5"/>' + P('M12 1.5v2M12 20.5v2M4.6 4.6L6 6M18 18l1.4 1.4M1.5 12h2M20.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4'),
+  moon: P('M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'),
+  minus: P('M5 12h14'),
 };
 export const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -58,17 +67,23 @@ export const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" 
 export const COLORS = ['#ff5a4e', '#ff8a3d', '#f2b134', '#3fbf7f', '#19b9a8', '#3f9cff', '#6c6cff', '#b45fe0', '#e85aa0', '#8a8f98'];
 export const safeColor = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#8a8f98');
 export const safeImg = s => (typeof s === 'string' && s.length < 90000 && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(s) ? s : '');
+// "Mila Laurent" → ML, "Theo" → TH. Emoji and symbols are left out ("Mimi 🌊"
+// → MI), unless there is nothing else: then the first one is shown whole.
+const LETTER = /[\p{L}\p{N}]/u;
 export const initials = name => {
-  const w = String(name || '?').trim().split(/\s+/).filter(Boolean);
-  const s = w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2);
-  return [...s].slice(0, 2).join('').toUpperCase();
+  const s = String(name || '').normalize('NFC').trim();
+  const w = s.split(/\s+/).map(x => [...x].filter(c => LETTER.test(c))).filter(x => x.length);
+  const t = w.length > 1 ? w[0][0] + w[1][0] : w.length ? w[0].slice(0, 2).join('') : '';
+  if (t) return [...t.toUpperCase()].slice(0, 2).join('');
+  const first = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter().segment(s)][0]?.segment : [...s][0];
+  return first || '?';
 };
 export function avatar(p, size = 40, cls = '') {
   const img = safeImg(p?.avatar);
   const st = `--s:${size}px;--c:${safeColor(p?.color)}`;
   return img
     ? `<span class="av ${cls}" style="${st}"><img src="${img}" alt=""></span>`
-    : `<span class="av ${cls}" style="${st}">${esc(initials(p?.name))}</span>`;
+    : `<span class="av ${cls}" style="${st}">${esc(initials(p?.nick || p?.name))}</span>`;
 }
 
 /* ---------- formatting ---------- */
@@ -192,7 +207,8 @@ export function menu(anchor, items, opt = {}) {
     if (b) { closeMenu(); list[+b.dataset.i].on?.(); }
   });
   document.body.append(el);
-  const r = anchor.getBoundingClientRect(), m = el.getBoundingClientRect();
+  // The size before the pop-in animation scales it, so the menu stays on screen.
+  const r = anchor.getBoundingClientRect(), m = { width: el.offsetWidth, height: el.offsetHeight };
   let x = opt.align === 'right' ? r.right - m.width : r.left;
   let y = r.bottom + 6;
   if (y + m.height > innerHeight - 8) y = r.top - m.height - 6;
@@ -207,25 +223,35 @@ addEventListener('keydown', e => { if (e.key === 'Escape') { if (menuEl) closeMe
 
 /* ---------- sound ---------- */
 
-let ac = null;
+let ac = null, sinkId = '';
+const snd = { vol: 0.8, ring: 'harmonie', ping: 'chime' };
+export const setSounds = p => Object.assign(snd, p);
 export const audioCtx = () => {
-  ac ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (sinkId) ac.setSinkId?.(sinkId).catch(() => {});
+  }
   if (ac.state === 'suspended') ac.resume().catch(() => {});
   return ac;
 };
-export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine' } = {}) {
+// Sounds follow the speaker chosen in Settings, where the browser allows it.
+export function setSoundSink(id) {
+  sinkId = id || '';
+  if (ac?.setSinkId && ac.sinkId !== sinkId) ac.setSinkId(sinkId).catch(() => {});
+}
+export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine', dest = null } = {}) {
   try {
     const a = audioCtx();
-    if (a.state !== 'running') return;
+    if (a.state !== 'running' || !snd.vol) return;
     let t = a.currentTime + 0.02;
     for (const f of freqs) {
       const o = a.createOscillator(), g = a.createGain();
       o.type = type;
       o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(vol * snd.vol * 1.25, t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g).connect(a.destination);
+      o.connect(g).connect(dest || a.destination);
       o.start(t);
       o.stop(t + dur + 0.05);
       t += gap;
@@ -233,13 +259,38 @@ export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine' 
   } catch {}
 }
 // A major chord runs through every sound: it is called harmonie, after all.
+export const RINGS = {
+  harmonie: ['Harmonie', [523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.06, type: 'triangle' }],
+  bright: ['Bright', [784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.05 }],
+  soft: ['Soft', [392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.07 }],
+  classic: ['Classic', [1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.022, type: 'square' }],
+};
+export const PINGS = {
+  chime: ['Chime', [987.8, 1318.5], { dur: 0.16, gap: 0.07, vol: 0.04 }],
+  pop: ['Pop', [523.3, 1046.5], { dur: 0.06, gap: 0.045, vol: 0.06, type: 'triangle' }],
+  drop: ['Drop', [1568, 1174.7, 784], { dur: 0.12, gap: 0.06, vol: 0.04 }],
+  bell: ['Bell', [1318.5], { dur: 0.6, vol: 0.05 }],
+};
+const play = (set, k) => { const [, f, o] = set[k] || Object.values(set)[0]; tone(f, o); };
 export const sfx = {
-  msg: () => tone([987.8, 1318.5], { dur: 0.16, gap: 0.07, vol: 0.04 }),
+  msg: () => play(PINGS, snd.ping),
   join: () => tone([523.3, 659.3, 784], { dur: 0.22, gap: 0.08 }),
   leave: () => tone([784, 659.3, 523.3], { dur: 0.22, gap: 0.08 }),
-  ring: () => tone([523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.06, type: 'triangle' }),
+  ring: () => play(RINGS, snd.ring),
   out: () => tone([659.3], { dur: 0.08, vol: 0.025 }),
 };
+export const preview = (set, k) => play(set === 'ring' ? RINGS : PINGS, k);
+// A short chord through one particular speaker, to check it is the right one.
+export async function testSpeaker(id) {
+  const a = audioCtx();
+  await a.resume().catch(() => {});
+  const dest = a.createMediaStreamDestination(), el = new Audio();
+  el.srcObject = dest.stream;
+  if (id && el.setSinkId) await el.setSinkId(id).catch(() => {});
+  await el.play().catch(() => {});
+  tone([523.3, 659.3, 784, 1046.5], { dur: 0.5, gap: 0.16, vol: 0.07, dest });
+  setTimeout(() => { el.pause(); el.srcObject = null; }, 1600);
+}
 addEventListener('pointerdown', () => { try { audioCtx(); } catch {} }, { once: true, capture: true });
 
 /* ---------- system notifications ---------- */

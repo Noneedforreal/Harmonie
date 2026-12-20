@@ -23,10 +23,28 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
+  --harmonie: 3; /* the release; app.js checks it matches */
   color-scheme: light;
 }
+/* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
+:root[data-theme="dark"] {
+  --bg: #0f1012;
+  --soft: #18191c;
+  --soft2: #232428;
+  --line: #232428;
+  --ink: #ecebe7;
+  --ink2: #cbcac5;
+  --mute: #9a9ba2;
+  --mine: #ecebe7;
+  --mine-ink: #121315;
+  --theirs: #1d1e22;
+  --on-ink: #45e3c7;
+  --dock: #08090a;
+  --shadow: 0 18px 50px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3);
+  color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1012;
     --soft: #18191c;
     --soft2: #232428;
@@ -43,6 +61,11 @@
     color-scheme: dark;
   }
 }
+/* Message text size, from Settings. */
+:root { --msg: 15.5px; }
+:root[data-text="s"] { --msg: 14px; }
+:root[data-text="l"] { --msg: 17.5px; }
+:root[data-text="xl"] { --msg: 20px; }
 
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; margin: 0; }
@@ -84,7 +107,7 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .av.sq { border-radius: 32%; }
 .av.ico .i { width: 22px; height: 22px; }
 
-.ring { display: inline-grid; border-radius: 50%; padding: 2px; flex: none; transition: box-shadow .5s, opacity .5s; }
+.ring { display: inline-grid; border-radius: 50%; padding: 2px; flex: none; transition: box-shadow .5s, opacity .5s, transform .3s ease-out; }
 .ring.on { box-shadow: 0 0 0 2px var(--on), 0 0 16px 3px rgba(31, 209, 178, .5); }
 .ring.idle { box-shadow: 0 0 0 2px var(--idle), 0 0 14px 2px rgba(255, 177, 59, .45); }
 
@@ -199,7 +222,8 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .tt small { color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tt small.live, .tt small.on { color: var(--on-ink); }
 .tt small.idle { color: #b97a10; }
-@media (prefers-color-scheme: dark) { .tt small.idle { color: var(--idle); } }
+:root[data-theme="dark"] .tt small.idle { color: var(--idle); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tt small.idle { color: var(--idle); } }
 .back { display: none !important; }
 .conn { font-size: 13px; padding: 7px 12px; border-radius: 999px; background: color-mix(in srgb, var(--idle) 22%, transparent); white-space: nowrap; margin-right: 4px; }
 @media (max-width: 720px) {
@@ -344,7 +368,7 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   position: relative; max-width: 100%;
   padding: 8px 14px; border-radius: 20px;
   background: var(--theirs); overflow-wrap: anywhere;
-  font-size: 15.5px; line-height: 1.42;
+  font-size: var(--msg); line-height: 1.42;
 }
 .msg.me .bub { background: var(--mine); color: var(--mine-ink); }
 .msg.them:not(.first) .bub { border-top-left-radius: 6px; }
@@ -504,6 +528,8 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .avpick { position: relative; border-radius: 50%; }
 .avpick .cam { position: absolute; right: -2px; bottom: -2px; width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; box-shadow: 0 0 0 3px var(--bg); }
 .avpick .cam .i { width: 17px; height: 17px; }
+.hello-av .avpick .cam { background: #fff; color: #111214; box-shadow: 0 0 0 3px var(--dock); }
+.avedit { display: flex; gap: 14px; justify-content: center; }
 .list { display: grid; margin: 12px 0; border-top: 1px solid var(--line); }
 .list button { display: flex; align-items: center; gap: 12px; padding: 13px 4px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 500; }
 .list button:hover { color: var(--ink2); }
@@ -557,7 +583,7 @@ label.pick:hover { background: var(--soft); }
   .sheet.ringing { width: 100%; border-radius: 26px 26px 0 0; }
 }
 
-.menu { position: fixed; z-index: 60; min-width: 210px; padding: 6px; background: var(--bg); border-radius: 18px; box-shadow: var(--shadow), 0 0 0 1px var(--line); animation: pop .12s ease-out; }
+.menu { position: fixed; z-index: 60; min-width: 210px; max-height: calc(100dvh - 16px); overflow-y: auto; padding: 6px; background: var(--bg); border-radius: 18px; box-shadow: var(--shadow), 0 0 0 1px var(--line); animation: pop .12s ease-out; }
 .menu > button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 12px; text-align: left; font-size: 14.5px; }
 .menu > button .i { width: 18px; height: 18px; color: var(--mute); }
 .menu > button:hover, .menu > button:focus-visible { background: var(--soft); outline: none; }
@@ -573,6 +599,79 @@ label.pick:hover { background: var(--soft); }
 .emojis button { width: 40px; height: 40px; font-size: 23px; border-radius: 10px; }
 .emojis button:hover { background: var(--soft); }
 @media (max-width: 400px) { .emojis { grid-template-columns: repeat(7, 40px); } }
+
+/* ---------- holding a contact ---------- */
+
+.f, .self, .crow { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.f.held .ring, .self.held .ring { transform: scale(.88); }
+.crow.held { background: var(--soft); }
+.pmenu { min-width: 240px; max-width: min(300px, calc(100vw - 16px)); }
+.mhead { display: flex; align-items: center; gap: 12px; padding: 8px 10px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.mhead .tx { display: grid; }
+.mhead b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mhead small { color: var(--mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.intro-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.profile h2.nm { display: flex; align-items: center; gap: 2px; padding-left: 34px; }
+.profile h2.nm .ib { width: 32px; height: 32px; color: var(--mute); }
+.profile h2.nm .i { width: 17px; height: 17px; }
+button.pick { width: 100%; text-align: left; }
+button.pick:hover { background: var(--soft); }
+.pick .btn.sm { flex: none; }
+.sheet.confirm .sub { margin-bottom: 4px; }
+
+/* ---------- settings ---------- */
+
+.tabbar { position: sticky; top: -14px; z-index: 3; margin: -24px -24px 6px; padding: 24px 24px 10px; background: var(--bg); }
+.tabs, .seg { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--soft); }
+.tabs button, .seg button { flex: 1; height: 36px; padding: 0 6px; border-radius: 10px; font-size: 13.5px; font-weight: 600; color: var(--mute); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background .15s, color .15s; }
+.tabs button .i, .seg button .i { width: 16px; height: 16px; }
+.tabs [aria-selected="true"], .seg [aria-checked="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.seg { margin: 2px 0 10px; }
+/* Tabs share the room evenly, but never squeeze a name; on narrow screens the short names are used. */
+.tabbar { container-type: inline-size; }
+.tabs button { flex: 1 1 0; min-width: max-content; }
+.tabs .short { display: none; }
+@container (max-width: 360px) { .tabs .long { display: none; } .tabs .short { display: inline; } }
+.settings .pane > h3:first-child { margin-top: 8px; }
+.settings .note { color: var(--mute); font-size: 13px; margin: 4px 0 10px; }
+.selwrap { position: relative; }
+.selwrap::after { content: ""; position: absolute; right: 17px; top: 50%; width: 7px; height: 7px; border: solid var(--mute); border-width: 0 2px 2px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.select { appearance: none; -webkit-appearance: none; width: 100%; height: 46px; padding: 0 40px 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 15px; text-overflow: ellipsis; cursor: pointer; }
+.select:focus { outline: none; border-color: var(--ink2); box-shadow: 0 0 0 4px var(--soft); }
+.select:disabled { opacity: .55; cursor: default; }
+.devrow { display: flex; gap: 8px; align-items: center; }
+.devrow .selwrap { flex: 1; }
+.meter { height: 6px; border-radius: 3px; background: var(--soft2); overflow: hidden; margin-top: 8px; }
+.meter i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--on); transition: width .07s linear; }
+.campv { display: block; width: 100%; aspect-ratio: 16 / 9; margin-top: 8px; border-radius: 16px; background: #000; object-fit: cover; transform: scaleX(-1); }
+.range { display: flex; align-items: center; gap: 10px; }
+.range input { flex: 1; accent-color: var(--ink); }
+.range .i { width: 18px; height: 18px; color: var(--mute); }
+.plist .pick .tx small.mono { font-size: 12px; }
+.empty-note { color: var(--mute); font-size: 14px; margin: 4px 0 8px; }
+.sw small { display: block; color: var(--mute); font-size: 12.5px; margin-top: 1px; }
+.tprev { display: grid; gap: 4px; padding: 14px 12px; margin: 10px 0 4px; border-radius: 18px; background: var(--soft); }
+.tprev .bub { background: var(--bg); }
+.tprev .msg.me .bub { background: var(--mine); }
+.link.danger { color: var(--accent); }
+.settings .pane > .note:first-child { margin-top: 4px; }
+
+/* ---------- photo editor ---------- */
+
+.sheet.photo { width: min(420px, 100%); }
+.crop { position: relative; width: min(300px, 76vw); aspect-ratio: 1; margin: 6px auto 16px; border-radius: 22px; overflow: hidden; background: #000; touch-action: none; cursor: grab; }
+.crop:active { cursor: grabbing; }
+.crop:focus-visible { outline: 3px solid var(--on); outline-offset: 3px; }
+.crop canvas { display: block; width: 100%; height: 100%; }
+.crop::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0, 0, 0, .52), inset 0 0 0 2px rgba(255, 255, 255, .85); pointer-events: none; }
+.sheet.photo .sub { text-align: center; margin: 0 0 6px; }
+
+/* ---------- in-call devices ---------- */
+
+.devmenu { width: min(340px, calc(100vw - 16px)); padding: 12px 14px 8px; }
+.devmenu h3 { font: 600 15px/1.3 var(--display); margin: 2px 0 4px; }
+.devmenu .field { margin: 10px 0; }
+.devmenu .btn { width: 100%; margin: 4px 0 6px; }
 
 /* Under the header and banner (set from app.js), so a notice never covers a control. */
 .toasts { position: fixed; left: 50%; top: var(--toast-top, calc(12px + env(safe-area-inset-top))); transform: translateX(-50%); display: grid; gap: 8px; z-index: 70; width: min(440px, calc(100% - 24px)); pointer-events: none; }

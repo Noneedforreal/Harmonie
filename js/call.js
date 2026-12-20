@@ -8,10 +8,103 @@ import { sleep } from './store.js';
 
 export const call = {
   conv: null, since: 0, local: null,
-  mic: true, cam: false, scr: false, silent: false,
+  mic: true, cam: false, scr: false, silent: false, facing: 'user',
   micTrack: null, blank: null, camTrack: null, scrTrack: null,
   peers: new Map(), // pid -> { mc, stream, audio, an, t }
 };
+
+/* ---------- devices ----------
+   Your choices from Settings. An empty id means the system default, and a
+   device that has gone (unplugged headset) falls back to the default too.
+   Some browsers give a device a new id on a later visit, so the name of the
+   chosen one is kept as well and used to find it again. */
+
+const prefs = { mic: '', cam: '', spk: '', micName: '', camName: '', noise: true, agc: true };
+export function setPrefs(p) {
+  Object.assign(prefs, p);
+  for (const q of call.peers.values()) sink(q.audio);
+}
+export const sinkOk = () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+export function sink(el, id = prefs.spk) {
+  if (el && sinkOk() && el.sinkId !== (id || '')) el.setSinkId(id || '').catch(() => {});
+}
+
+const audioOpts = () => ({ echoCancellation: true, noiseSuppression: prefs.noise, autoGainControl: prefs.agc });
+const camSize = { width: { ideal: 1280 }, height: { ideal: 720 } };
+async function open(kind, id, base, name = '') {
+  const md = navigator.mediaDevices;
+  const first = t => t[kind === 'audio' ? 'getAudioTracks' : 'getVideoTracks']()[0];
+  const exact = async d => first(await md.getUserMedia({ [kind]: { ...base, deviceId: { exact: d } } }));
+  if (id) {
+    try { return await exact(id); } catch (e) { if (e.name === 'NotAllowedError') throw e; }
+  }
+  const t = first(await md.getUserMedia({ [kind]: base }));
+  // Device names can be read once access is given: look for the chosen one by name.
+  if (id && name) {
+    const want = (await md.enumerateDevices().catch(() => [])).find(d => d.kind === kind + 'input' && d.label === name)?.deviceId;
+    if (want && want !== id && want !== t.getSettings?.().deviceId) {
+      t.stop();
+      try { return await exact(want); } catch (e) { if (e.name === 'NotAllowedError') throw e; }
+      return first(await md.getUserMedia({ [kind]: base }));
+    }
+  }
+  return t;
+}
+export const openMic = (id = prefs.mic) => open('audio', id, audioOpts(), id && id === prefs.mic ? prefs.micName : '');
+export const openCam = (id = prefs.cam, facing = '') =>
+  open('video', facing ? '' : id, facing ? { ...camSize, facingMode: { ideal: facing } } : { ...camSize, ...(id ? {} : { facingMode: 'user' }) },
+    !facing && id && id === prefs.cam ? prefs.camName : '');
+
+const senderOf = (p, kind) => p.mc.peerConnection?.getTransceivers?.().find(t => t.receiver?.track?.kind === kind)?.sender;
+
+// Switch the microphone in the middle of a call: everyone keeps hearing you.
+export async function switchMic(id = prefs.mic) {
+  prefs.mic = id;
+  if (!call.conv || !call.local) return;
+  let t;
+  try { t = await openMic(id); } catch { H.warn('Could not use that microphone'); return; }
+  if (!call.local) { t.stop(); return; }
+  const old = call.micTrack;
+  t.enabled = call.mic;
+  for (const x of call.local.getAudioTracks()) call.local.removeTrack(x);
+  call.local.addTrack(t);
+  for (const p of call.peers.values()) senderOf(p, 'audio')?.replaceTrack(t).catch(() => {});
+  call.micTrack = t;
+  call.silent = false;
+  if (old && old !== t) old.stop();
+  startMeter();
+  H.announce(call.conv, true);
+  H.changed();
+}
+
+// Phones only allow one camera at a time, so the old one stops first.
+async function swapCam(get) {
+  if (!call.local || !call.cam) return;
+  call.camTrack?.stop();
+  let t;
+  try { t = await get(); } catch {
+    H.warn('Could not use that camera');
+    call.camTrack = null;
+    call.cam = false;
+    if (!call.scr) setVideo(call.blank);
+    if (call.conv) H.announce(call.conv, true);
+    H.changed();
+    return;
+  }
+  if (!call.local || !call.cam) { t.stop(); return; }
+  call.camTrack = t;
+  if (!call.scr) setVideo(t);
+  H.changed();
+}
+export async function switchCam(id = prefs.cam) {
+  prefs.cam = id;
+  call.facing = 'user';
+  await swapCam(() => openCam(id));
+}
+export async function flipCam() {
+  call.facing = call.facing === 'environment' ? 'user' : 'environment';
+  await swapCam(() => openCam('', call.facing));
+}
 
 let H = {};
 export const init = hooks => { H = hooks; setInterval(mesh, 2500); };
@@ -37,10 +130,7 @@ export async function join(conv, { video = false } = {}) {
   joining = conv;
   try { audioCtx(); } catch {}
   let mic = null;
-  try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    mic = s.getAudioTracks()[0] || null;
-  } catch { H.warn('No microphone access, so you joined to listen only'); }
+  try { mic = (await openMic()) || null; } catch { H.warn('No microphone access, so you joined to listen only'); }
   if (joining !== conv) { mic?.stop(); return; }
   joining = null;
   const local = new MediaStream();
@@ -49,7 +139,7 @@ export async function join(conv, { video = false } = {}) {
   if (mic) local.addTrack(mic);
   const blank = blankTrack();
   if (blank) local.addTrack(blank);
-  Object.assign(call, { conv, since: Date.now(), local, micTrack: mic, blank, mic: true, cam: false, scr: false, camTrack: null, scrTrack: null });
+  Object.assign(call, { conv, since: Date.now(), local, micTrack: mic, blank, mic: true, cam: false, scr: false, camTrack: null, scrTrack: null, facing: 'user' });
   call.peers.clear();
   if (video) await toggleCam(true, true);
   startMeter();
@@ -98,10 +188,8 @@ export async function toggleCam(force, quiet) {
   if (on === call.cam) return;
   if (on) {
     let t;
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
-      t = s.getVideoTracks()[0];
-    } catch { H.warn('No camera access'); return; }
+    try { t = await openCam(); } catch { H.warn('No camera access'); return; }
+    call.facing = 'user';
     if (!call.local) { t.stop(); return; }
     call.camTrack = t;
     call.cam = true;
@@ -166,6 +254,7 @@ function hook(pid, mc) {
     if (call.peers.get(pid) !== p) return;
     p.stream = s;
     p.audio ||= new Audio();
+    sink(p.audio);
     if (p.audio.srcObject !== s) {
       p.audio.srcObject = s;
       p.audio.play().catch(() => H.needsTap?.());
