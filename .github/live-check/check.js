@@ -264,6 +264,29 @@ async function lit(u, pid) {
 }
 const sending = u => u.page.evaluate(async () => { const m = await import('./js/call.js'); const s = m.sending(); return { ...s, to: s.to.length, silent: !!m.call.silent, cam: !!m.call.cam }; });
 const closes = u => u.page.evaluate(() => (window.__ws && window.__ws.closed.length) || 0);
+// The camera track and every video element on the page, and what playing them says.
+const camState = u => u.page.evaluate(async () => {
+  const m = await import('./js/call.js');
+  const t = m.call.camTrack;
+  const videos = [];
+  for (const v of document.querySelectorAll('video')) {
+    const tr = (v.srcObject && v.srcObject.getVideoTracks && v.srcObject.getVideoTracks()) || [];
+    const play = await Promise.race([v.play().then(() => 'ok', e => `${e.name}: ${e.message}`), new Promise(r => setTimeout(() => r('still waiting after 2 s'), 2000))]);
+    videos.push(`${v.closest('[data-tile]') ? 'tile' : 'hidden'}: ${v.paused ? 'paused' : 'playing'}, ready ${v.readyState}, ${v.videoWidth}x${v.videoHeight}, ${tr.length} video track(s)${t && tr.includes(t) ? ' incl. the camera' : ''}, play() → ${play}, then ready ${v.readyState} ${v.videoWidth}x${v.videoHeight}`);
+  }
+  let frame = 'no camera';
+  if (t) {
+    const v = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: new MediaStream([t]) });
+    document.body.append(v);
+    v.style.cssText = 'position:fixed;left:0;top:0;width:160px;height:120px';
+    const p = await Promise.race([v.play().then(() => 'ok', e => `${e.name}`), new Promise(r => setTimeout(() => r('waiting'), 2000))]);
+    await new Promise(r => setTimeout(r, 1000));
+    frame = `a new visible video: play() → ${p}, ready ${v.readyState}, ${v.videoWidth}x${v.videoHeight}`;
+    v.remove();
+  }
+  return { cam: t ? { state: t.readyState, muted: t.muted, enabled: t.enabled, label: t.label, settings: t.getSettings ? t.getSettings() : null } : null, videos, frame };
+});
+
 // What the browser offers for calls through the server, tried for real.
 async function mediaProbe(u) {
   return u.page.evaluate(async () => {
@@ -344,6 +367,7 @@ async function callThroughServer(A, B) {
     const shown = await to.page.waitForSelector(`#stage [data-tile="${idFrom}"].vid canvas.rv`, { timeout: 20000 }).then(() => true, () => false);
     if (!shown) {
       log(`${from.name} sends: ${JSON.stringify(await sending(from))}; ${to.name} gets: ${JSON.stringify(await hearing(to, idFrom, 200))}`);
+      log(`${from.name}'s camera: ${JSON.stringify(await camState(from))}`);
       throw new Error(`${from.name}'s camera doesn't arrive at ${to.name}`);
     }
     await to.page.waitForTimeout(3000);
