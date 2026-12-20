@@ -86,11 +86,12 @@ async function trial(name, build, { to = 'B', wait = 2000, count = 1, gap = 0 } 
       cut: a.closed ? `${a.closed.code}${a.closed.reason ? ' ' + a.closed.reason : ''} after ${a.closed.at - from} ms` : '',
       delivered: `${delivered}/${count}`,
       back: [...new Set(back.map(m => m.type + (m.type === 'EXPIRE' ? ` ${m._at - from}ms` : '') + (m.type === 'ERROR' ? ' ' + JSON.stringify(m.payload) : '')))].join(', '),
-      sample: delivered ? JSON.stringify(Object.fromEntries(Object.entries(there.find(mine)).filter(([k]) => !k.startsWith('_')))).slice(0, 260) : '',
+      sample: delivered ? JSON.stringify(Object.fromEntries(Object.entries(there.find(mine)).filter(([k]) => !k.startsWith('_')))).slice(0, 700) : '',
+      took: delivered ? Math.max(...there.filter(mine).map(m => m._at)) - from : null,
       receiverCut: to === 'B' && b.closed ? `${b.closed.code} after ${b.closed.at - from} ms` : '',
     };
     results.push(r);
-    console.log(`${sec()}  ${r.cut ? 'CUT ' : 'ok  '} ${name.padEnd(44)} delivered ${r.delivered.padEnd(6)} ${r.cut ? 'cut ' + r.cut : ''}${r.back ? '  back: ' + r.back : ''}${r.receiverCut ? '  RECEIVER CUT ' + r.receiverCut : ''}`);
+    console.log(`${sec()}  ${r.cut ? 'CUT ' : 'ok  '} ${name.padEnd(44)} delivered ${r.delivered.padEnd(6)} ${r.cut ? 'cut ' + r.cut : ''}${r.back ? '  back: ' + r.back : ''}${r.receiverCut ? '  RECEIVER CUT ' + r.receiverCut : ''}${count > 1 && r.took != null ? `  (last arrived after ${r.took} ms)` : ''}`);
     if (r.sample) console.log(`${' '.repeat(13)}arrived as ${r.sample}`);
   } catch (e) {
     results.push({ name, to, error: String(e.message || e) });
@@ -103,46 +104,31 @@ async function trial(name, build, { to = 'B', wait = 2000, count = 1, gap = 0 } 
 
 console.log(`${sec()}  server: ${BASE.replace(/key=.*/, '')}`);
 
-// The shapes harmonie v4/v5 use, to confirm.
-await trial('harmonie v5 note {hm} to a friend', (dst, mk) => ({ type: 'CANDIDATE', dst, payload: { hm: hm(mk) } }));
-await trial('harmonie v5 echo {hm} to self', (dst, mk) => ({ type: 'CANDIDATE', dst, payload: { hm: hm(mk) } }), { to: 'self' });
-
-// A candidate exactly like the PeerJS client sends.
-await trial('standard candidate', std);
-await trial('standard candidate to self', std, { to: 'self' });
-await trial('standard candidate to nobody', std, { to: 'nobody', wait: 7000 });
-
-// What may vary in it?
-await trial('standard + extra payload field hm', (dst, mk) => std(dst, mk, { hm: hm(mk) }));
-await trial('standard + extra field in candidate', (dst, mk) => std(dst, mk, { candidate: cand(realCand, { hm: hm(mk) }) }));
-await trial('no connectionId', (dst, mk) => { const m = std(dst, mk); delete m.payload.connectionId; m.payload.candidate.usernameFragment = mk; return m; });
-await trial('no payload.type', (dst, mk) => { const m = std(dst, mk); delete m.payload.type; return m; });
-await trial('payload.type "hm"', (dst, mk) => std(dst, mk, { type: 'hm' }));
-await trial('connectionId "hm_..."', (dst, mk) => std(dst, mk, { connectionId: 'hm_' + mk }));
-await trial('candidate string is data (200)', (dst, mk) => std(dst, mk, { candidate: cand('hm:' + mk + b64(200)) }));
-await trial('candidate string empty', (dst, mk) => std(dst, mk, { candidate: cand('') }));
-await trial('candidate is a plain string', (dst, mk) => std(dst, mk, { candidate: 'hm:' + mk + b64(200) }));
-await trial('candidate null', (dst, mk) => std(dst, mk, { candidate: null }));
-await trial('real candidate + data appended (200)', (dst, mk) => std(dst, mk, { candidate: cand(realCand + ' hm ' + mk + b64(200)) }));
-await trial('sdpMid is data (200)', (dst, mk) => std(dst, mk, { candidate: { ...cand(), sdpMid: mk + b64(200) } }));
-await trial('usernameFragment is data (200)', (dst, mk) => std(dst, mk, { candidate: { ...cand(), usernameFragment: mk + b64(200) } }));
-
-// How big may it be?
-for (const n of [2000, 8000, 16000, 32000, 48000, 64000, 100000, 200000])
-  await trial(`candidate string data ${n}`, (dst, mk) => std(dst, mk, { candidate: cand('hm:' + mk + b64(n)) }), { wait: 2500 });
-
-// How fast?
-await trial('20 standard at once', std, { count: 20, wait: 2500 });
-await trial('50 standard, 20 ms apart', std, { count: 50, gap: 20, wait: 2500 });
-await trial('30 x 16k, 50 ms apart', (dst, mk) => std(dst, mk, { candidate: cand('hm:' + mk + b64(16000)) }), { count: 30, gap: 50, wait: 3000 });
-
-// Other message types.
-await trial('type HARMONIE', (dst, mk) => ({ type: 'HARMONIE', dst, payload: { hm: hm(mk), connectionId: 'dc_' + mk } }));
-await trial('OFFER with metadata', (dst, mk) => ({ type: 'OFFER', dst, payload: { sdp: { type: 'offer', sdp: 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' }, type: 'data', connectionId: 'dc_' + mk, metadata: { hm: hm(mk) }, label: 'dc_' + mk, reliable: true, serialization: 'binary' } }));
-await trial('ANSWER + extra field', (dst, mk) => ({ type: 'ANSWER', dst, payload: { sdp: { type: 'answer', sdp: 'v=0\r\n' }, type: 'data', connectionId: 'dc_' + mk, hm: hm(mk) } }));
-
-// Finally: does a connection that only sends standard candidates stay up?
-await trial('standard candidate, then 12 s quiet', std, { wait: 12000 });
+// Round 1 (shapes) found: the server hangs up on a CANDIDATE unless its payload has
+// type 'data' (or 'media'), a connectionId and a candidate object; extra fields
+// pass; it hangs up with 1009 somewhere between 16.3k and 32.3k characters.
+// Round 2: the exact format harmonie v6 uses, the size limit, and bursts.
+const note = (dst, mk, hmx = {}) => ({ type: 'CANDIDATE', dst, payload: { type: 'data', connectionId: 'hm', candidate: { candidate: '', sdpMid: '0', sdpMLineIndex: 0, hm: { ...hm(mk), ...hmx } } } });
+// A message of exactly n characters, padding the note.
+const sized = n => (dst, mk) => {
+  const m = note(dst, mk, { c: '' });
+  m.payload.candidate.hm.c = 'x'.repeat(Math.max(0, n - JSON.stringify(m).length));
+  return m;
+};
+await trial('v6 note to a friend', note);
+await trial('v6 note to self', note, { to: 'self' });
+await trial('v6 note to nobody', note, { to: 'nobody', wait: 3000 });
+await trial('payload-level hm + standard fields', (dst, mk) => std(dst, mk, { hm: hm(mk) }));
+await trial('candidate {candidate:""} only', (dst, mk) => std(dst, mk, { candidate: { candidate: '', hm: hm(mk) } }));
+await trial('candidate {} + hm', (dst, mk) => std(dst, mk, { candidate: { hm: hm(mk) } }));
+await trial('connectionId empty', (dst, mk) => std(dst, mk, { connectionId: '', candidate: cand('', { hm: hm(mk) }) }));
+await trial('type media', (dst, mk) => std(dst, mk, { type: 'media' }));
+for (const n of [16000, 16384, 16400, 20000, 24000, 28000, 32000, 32768, 33000])
+  await trial(`v6 note of ${n} characters`, sized(n), { wait: 2500 });
+await trial('100 x 11k at once', sized(11000), { count: 100, wait: 8000 });
+await trial('300 x 300 at once', sized(300), { count: 300, wait: 5000 });
+await trial('400 x 11k, 5 ms apart', sized(11000), { count: 400, gap: 5, wait: 10000 });
+await trial('v6 note, then 12 s quiet', note, { wait: 12000 });
 
 console.log('\nRESULTS ' + JSON.stringify(results));
 for (const s of [B]) if (s) shut(s);
