@@ -666,7 +666,7 @@ async function wakeByPush(A, B) {
   await B.page.click('#top [data-home]:visible', { timeout: 3000 }).catch(() => {});
   await B.page.click('.nudge [data-act="notifyon"]');
   let t = Date.now(), host = null;
-  while (!host && Date.now() - t < 60000) {
+  while (!host && Date.now() - t < 130000) { // harmonie waits a minute, then looks again 30 s later
     host = await B.page.evaluate(async () => {
       const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
       return s ? new URL(s.endpoint).host : null;
@@ -674,7 +674,7 @@ async function wakeByPush(A, B) {
     if (!host) await wait(500);
   }
   const said = (await toasts(B)).join(' / ');
-  if (!host) throw new Error(`${B.name}: no push address after 60 s${said ? ` (${said})` : ''}`);
+  if (!host) throw new Error(`${B.name}: no push address after 130 s${said ? ` (${said})` : ''}; Chrome: ${gcmSays(await gcm(B))}`);
   log(`${B.name}: notifications on, push address from ${host} after ${since(t)}${said ? ` (${said})` : ''}`);
 
   // His Chrome connects to Google's push service.
