@@ -1,11 +1,12 @@
 // harmonie: app state, logic and rendering.
 
 import {
-  db, uid, sleep, makeKeys, loadSigner, idFromPub, ID_RE,
+  db, uid, sleep, makeKeys, loadSigner, idFromPub, ID_RE, sign, verify,
   makeVault, openVault, changePassword, remember, forget, isRemembered, openRemembered, sealAll, isUnlocked,
 } from './store.js';
 import * as net from './net.js';
 import * as rtc from './call.js';
+import * as push from './push.js';
 import {
   $, $$, esc, icon, avatar, COLORS, safeColor, safeImg, initials, fmtTime, fmtDay, ago, fmtDur, fmtClock,
   fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx,
@@ -27,11 +28,15 @@ const S = {
   reply: null, edit: null, tray: [],
   limit: 120, newFrom: 0, stageFull: false,
   progress: {}, ring: null, dialing: null, clock: 0, drafts: {},
+  push: null,        // this device's push address and keys (js/push.js)
+  answer: null,      // a call answered on its notification before harmonie knew of it
+  rang: {},          // conversation id -> people whose harmonie rang for our call
+  woke: {},          // conversation id -> { pids, video, since }: rung by push
 };
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 9;
+const VERSION = 10;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -126,6 +131,7 @@ function flushSave() {
   saveT = 0;
   const keys = [...dirty];
   dirty.clear();
+  if (keys.includes('settings') || keys.includes('convs')) mirrorPrefs();
   return Promise.all(keys.map(k => db.put('kv', S[k], k))).catch(e => console.error(e));
 }
 
@@ -136,8 +142,8 @@ function insert(list, m) {
   S.index.set(m.id, m);
 }
 
-async function sysMsg(cid, text, kind = '') {
-  const m = { id: uid(), conv: cid, from: 'sys', sys: true, kind, ts: stamp(), text };
+async function sysMsg(cid, text, kind = '', extra = {}) {
+  const m = { id: uid(), conv: cid, from: 'sys', sys: true, kind, ts: stamp(), text, ...extra };
   insert(msgsOf(cid), m);
   await db.put('msgs', m);
   paint('feed', 'home');
@@ -175,6 +181,7 @@ async function main() {
   S.convs = (await db.get('kv', 'convs')) || {};
   S.blocked = (await db.get('kv', 'blocked')) || [];
   S.drafts = (await db.get('kv', 'drafts')) || {};
+  S.push = (await db.get('kv', 'push')) || null;
   for (const m of await db.all('msgs')) { msgsOf(m.conv).push(m); S.index.set(m.id, m); }
   for (const k in S.msgs) S.msgs[k].sort((a, b) => a.ts - b.ts);
   for (const l of Object.values(S.msgs)) S.clock = Math.max(S.clock, l.at(-1)?.ts || 0);
@@ -201,6 +208,7 @@ async function main() {
   handleHash();
   addEventListener('hashchange', handleHash);
   registerSW();
+  pushStart().catch(e => console.warn('harmonie: push', e));
 }
 
 // Right after an update a browser can, for a few minutes, pair a cached page from
@@ -214,7 +222,7 @@ async function stalePage() {
   if (html === VERSION && css === VERSION) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
-  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js'];
+  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/push.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -455,8 +463,8 @@ function handleHash() {
   if (takeServerFromLink(false)) net.boot();
   const id = linkFriend();
   if (id) addFriend(id, nameHint(linkParams()), linkKey(linkParams()));
-  const open = linkParams().get('open');
-  if (open) setTimeout(() => openFromTag(open), 0);
+  const open = linkParams().get('open'), act = linkParams().get('act') || '';
+  if (open) setTimeout(() => fromNote({ open, act }), 0);
   history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -496,12 +504,17 @@ function onReady(pid, pub) {
   net.send(pid, relPkt(c));
   if (c.ask) { delete c.ask; save('contacts'); }
   net.send(pid, { t: 'pres', s: myState });
+  net.send(pid, pushPktFor(pid));
   for (const cv of Object.values(S.convs)) {
     if (cv.left || !cv.members.includes(pid)) continue;
     if (S.settings.receipts && cv.read?.[me()]) net.send(pid, { t: 'read', conv: cv.id, ts: cv.read[me()] });
     if (rtc.call.conv === cv.id) net.send(pid, callPkt(cv.id, true));
   }
   net.flush(pid);
+  const ans = S.answer?.conv;
+  if (ans && S.convs[ans]?.kind === 'dm' && others(S.convs[ans])[0] === pid) {
+    setTimeout(() => { if (S.answer?.conv === ans && !callActive(ans)) { answered(); toast('The call has ended'); } }, 5000);
+  }
   paint('dock', 'top', 'feed', 'banner', 'home');
 }
 
@@ -555,6 +568,7 @@ async function onPacket(pid, d) {
       if (rtc.call.conv === d.conv && reactOk(d.e) && S.calls[d.conv]?.has(pid)) floatEmoji(pid, d.e);
       return;
     case 'mfp': return rtc.checkFp(pid, d);
+    case 'push': return gotPush(pid, d);
   }
 }
 
@@ -595,6 +609,7 @@ function gotRel(pid, d) {
     const showingCode = addSheetEl?.isConnected && sheetOpen();
     if (showingCode) closeSheet();
     if (showingCode || !S.conv) openConv(ensureDm(pid).id);
+    net.send(pid, pushPktFor(pid));
     toast(`${who} opened your link. You are now friends.`, { key: 'fr:' + pid, action: S.conv === dmId(pid) ? '' : 'Say hi', onAction: () => openFriend(pid) });
     if (S.settings.sounds) sfx.msg();
     notify(`${who} is now your friend`, 'They opened your harmonie link', dmId(pid));
@@ -610,6 +625,7 @@ function gotRel(pid, d) {
   // Their picture of you is out of date, or they wait to hear that their key arrived.
   if ((typeof d.y === 'boolean' && d.y !== !!c.friend) || (k && c.friend)) net.send(pid, relPkt(c));
   save('contacts');
+  if (f && !was && mutual(pid)) net.send(pid, pushPktFor(pid));
   if (f && (!was || again)) {
     net.flush(pid); // anything they could not accept before goes out now
     if (c.friend) {
@@ -665,7 +681,7 @@ function cleanFile(f) {
   };
 }
 
-async function gotMsg(pid, d) {
+async function gotMsg(pid, d, quiet) {
   const m = d.m;
   if (!m || typeof m !== 'object' || !MSG_RE.test(m.id || '') || m.from !== pid || !CONV_RE.test(m.conv || '')) { ack(pid, d); return; }
   if (!canPost(pid, m.conv)) return; // not allowed yet: it stays queued on their side
@@ -683,7 +699,7 @@ async function gotMsg(pid, d) {
     if (!looking) cv.unread = (cv.unread || 0) + 1;
     save('convs');
     S.typing[cv.id]?.delete(pid);
-    alertMsg(cv, msg, looking);
+    if (!quiet) alertMsg(cv, msg, looking);
     paint('feed', 'dock', 'top', 'typing', 'home');
     updateTitle();
     if (looking) markReadSoon();
@@ -720,8 +736,12 @@ async function turnOnNotes() {
   paint('home');
   const sw = $('#sNotify');
   if (sw) sw.checked = s.notify;
-  if (p === 'granted') toast('Notifications are on. harmonie shows them while it’s open in the background.', { ms: 6000 });
-  else if (p === 'denied') toast('Notifications are blocked for harmonie in your browser settings', { ms: 6000 });
+  if (p === 'granted') {
+    // Setting up the push address can take a moment: don't keep them waiting for long.
+    const done = await Promise.race([pushCheck().then(() => true), sleep(8000).then(() => false)]);
+    toast(pushOn() ? 'Notifications are on, also when harmonie is closed.'
+      : done ? 'Notifications are on. harmonie shows them while it’s open in the background.' : 'Notifications are on.', { ms: 6000 });
+  } else if (p === 'denied') toast('Notifications are blocked for harmonie in your browser settings', { ms: 6000 });
 }
 // On the home screen until they say yes or not now.
 function noteCard() {
@@ -738,7 +758,7 @@ function noteCard() {
   if (Notification.permission === 'denied') return '';
   return `<section class="nudge" aria-label="Notifications">
     <span class="nudge-i">${icon('bell')}</span>
-    <div class="nudge-t"><b>Know when friends write or call</b><p>Get a notification while harmonie is open in the background.</p></div>
+    <div class="nudge-t"><b>Know when friends write or call</b><p>${push.supported() ? 'Get a notification, even when harmonie is closed.' : 'Get a notification while harmonie is open in the background.'}</p></div>
     <div class="nudge-b"><button class="btn primary sm" data-act="notifyon">Turn on</button><button class="btn sm" data-act="notifyno">Not now</button></div>
   </section>`;
 }
@@ -900,6 +920,7 @@ async function post(cv, fields) {
   for (const pid of others(cv)) {
     await net.durable(pid, 'm:' + m.id, { t: 'msg', m: wireMsg(m) });
     if (m.file) await net.durable(pid, 'f:' + m.file.id, { t: 'file', id: m.file.id });
+    wake(pid);
   }
   return m;
 }
@@ -1055,7 +1076,7 @@ function addFriend(id, hint, key) {
   c.friend = true;
   c.ask = true; // a request sent on purpose shows on their side again
   save('contacts');
-  if (net.isOnline(id)) { net.send(id, relPkt(c)); delete c.ask; }
+  if (net.isOnline(id)) { net.send(id, relPkt(c)); net.send(id, pushPktFor(id)); delete c.ask; }
   else net.poke(id);
   toast(already ? `You and ${name} are already friends` : c.they ? `You and ${name} are now friends` : c.key ? `Connecting you with ${name}…` : `Friend request sent to ${name}`, { key: 'fr:' + id });
   openConv(ensureDm(id).id);
@@ -1076,6 +1097,7 @@ function acceptFriend(pid) {
   delete c.declined;
   save('contacts');
   net.send(pid, relPkt(c));
+  net.send(pid, pushPktFor(pid));
   closeSheet();
   openConv(ensureDm(pid).id);
   updateTitle();
@@ -1126,6 +1148,7 @@ function blockPerson(pid) {
   if (!S.blocked.includes(pid)) S.blocked.push(pid);
   save('contacts', 'blocked');
   net.hangUp(pid);
+  pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
   updateTitle();
@@ -1151,6 +1174,7 @@ function removeFriend(pid) {
   delete c.ask;
   save('contacts');
   net.send(pid, relPkt(c));
+  pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
 }
@@ -1250,7 +1274,7 @@ function announce(cid, inCall) {
     announced[cid] = inCall;
     if (S.settings.sounds) (inCall ? sfx.join : sfx.leave)();
   }
-  if (!inCall) { clearTimeout(noAnswerT); stopDialing(); }
+  if (!inCall) { clearTimeout(noAnswerT); stopDialing(); missedByPush(cid); }
   callLog(cid, me());
   checkState(true);
 }
@@ -1275,6 +1299,7 @@ function gotCall(pid, d) {
   if (d.in) {
     const isNew = !map.has(pid), wasActive = callActive(cid);
     map.set(pid, { m: cleanMedia(d.m), since: Math.min(num(d.since) || now(), now()) });
+    S.woke[cid]?.pids.delete(pid);
     if (S.dialing?.conv === cid && S.dialing.pid === pid) stopDialing();
     if (isNew && !wasActive) callStarted(cid, pid, num(d.since));
     else if (isNew && rtc.call.conv === cid && S.settings.sounds) sfx.join();
@@ -1305,17 +1330,254 @@ function dropFromCall(cid, pid) {
 // doesn't: the banner above the chat offers to join it.
 function callStarted(cid, pid, since) {
   const cv = S.convs[cid];
-  if (!cv || rtc.call.conv === cid || cv.muted) return;
+  if (!cv || rtc.call.conv === cid) return;
+  if (S.answer?.conv === cid) { answered(); joinCall(cid, false); return; }
+  if (cv.muted) return;
   if (!since || now() - since < 60000) ring(cid, pid);
 }
 
 function gotDecline(pid, d) {
   const cv = S.convs[d.conv];
   if (!cv || cv.kind !== 'dm' || !canPost(pid, d.conv)) return;
+  S.woke[d.conv]?.pids.delete(pid);
   if (rtc.call.conv === d.conv && !S.calls[d.conv]?.size) {
     rtc.leave();
     toast(`${nameOf(pid)} can't talk right now`);
   }
+}
+
+/* ---------- waking friends by push ----------
+   When a friend's harmonie is closed, or paused on a phone, a message or call
+   wakes it through the push relay (js/push.js, push-relay/worker.js). Friends
+   pass each other their push addresses when they connect. */
+
+const pushPkt = () => (notesOn() && S.push?.sub && S.push.vapid && S.push.inbox
+  ? { t: 'push', s: { ...S.push.sub, k: S.push.vapid, b: S.push.inbox.pub } }
+  : { t: 'push', off: true });
+// Who may wake this device: friends, and people you share a group with.
+const mayWake = pid => !S.blocked.includes(pid)
+  && (mutual(pid) || Object.values(S.convs).some(cv => cv.kind === 'group' && !cv.left && cv.members.includes(pid)));
+const pushPktFor = pid => (mayWake(pid) ? pushPkt() : { t: 'push', off: true });
+const sharePush = () => { for (const pid of onlinePeers()) net.send(pid, pushPktFor(pid)); };
+
+function gotPush(pid, d) {
+  const c = S.contacts[pid], s = d.s;
+  if (d.off || !s || typeof s !== 'object') { if (c.push) { delete c.push; save('contacts'); } return; }
+  const k = s.k || {};
+  if (typeof s.e !== 'string' || s.e.length > 1000 || !push.SERVICE.test(s.e) || !push.isKey(s.p, 65) || !push.isKey(s.a, 16)
+    || !push.isKey(k.x, 32) || !push.isKey(k.y, 32) || !push.isKey(k.d, 32) || !push.isKey(s.b, 65)) return;
+  const next = { e: s.e, p: s.p, a: s.a, k: { x: k.x, y: k.y, d: k.d }, b: s.b };
+  if (JSON.stringify(next) === JSON.stringify(c.push)) return;
+  c.push = next;
+  save('contacts');
+}
+
+// Sends a push to a friend's device. keep: packets their app should take in,
+// newest first; as many as fit go along, sealed for their app and signed.
+async function pushTo(pid, data, opts = {}, keep = []) {
+  const c = S.contacts[pid], to = c?.push;
+  if (!to || S.blocked.includes(pid)) return 'none';
+  const cv = S.convs[data.c];
+  const d = { h: 1, f: me(), n: S.me.name, ...data };
+  if (cv?.kind === 'group') d.g = cv.name || 'a group';
+  for (let n = Math.min(keep.length, 20); n > 0; n--) {
+    const body = JSON.stringify({ to: pid, from: me(), at: now(), p: keep.slice(0, n) });
+    d.b = await push.seal(to.b, JSON.stringify({ body, sig: await sign('harmonie-push/1|' + body) }));
+    if (push.size(d) <= push.MAX) break;
+    delete d.b;
+  }
+  const res = await push.send(to, d, opts);
+  c.pushRes = { r: res.r, why: res.why, at: now() };
+  if (res.r === 'gone' && c.push === to) delete c.push;
+  save('contacts');
+  return res.r;
+}
+
+// A message their harmonie hasn't confirmed after a few seconds: wake it.
+const wakeT = {};
+function wake(pid, ms) {
+  if (!S.contacts[pid]?.push) return;
+  clearTimeout(wakeT[pid]);
+  wakeT[pid] = setTimeout(() => wakeNow(pid), ms ?? (!net.isOnline(pid) ? 400 : net.route(pid) === 'direct' ? 4000 : 8000));
+}
+async function wakeNow(pid) {
+  const c = S.contacts[pid];
+  if (!c?.push) return;
+  const waiting = (await net.queuedFor(pid)).filter(e => e.pkt?.t === 'msg' && e.pkt.m).reverse();
+  const last = waiting[0];
+  if (!last || last.ts <= (c.pushed || 0)) return; // nothing new since the last push
+  const m = last.pkt.m;
+  const r = await pushTo(pid, { t: 'msg', c: m.conv, x: snippet(m), s: m.ts }, { ttl: 7 * 86400, urgency: 'high', topic: 'msgs' },
+    waiting.map(e => ({ ...e.pkt, k: e.key })));
+  if (r === 'sent') { c.pushed = last.ts; save('contacts'); }
+}
+
+// Our call: friends whose harmonie doesn't ring within a few seconds (closed,
+// or paused on a phone) get a push that rings.
+function ringByPush(cv, video) {
+  const since = callSince(cv.id); // the time the call itself carries, so both ends name it alike
+  for (const pid of others(cv)) {
+    if (!S.contacts[pid]?.push || S.blocked.includes(pid)) continue;
+    const go = async () => {
+      if (rtc.call.conv !== cv.id || S.calls[cv.id]?.has(pid) || S.rang[cv.id]?.has(pid)) return;
+      if (await pushTo(pid, { t: 'call', c: cv.id, v: video ? 1 : 0, s: since }, { ttl: 60, urgency: 'high', topic: 'call' }) !== 'sent') return;
+      if (rtc.call.conv !== cv.id) return;
+      const w = S.woke[cv.id] ||= { pids: new Set(), video, since };
+      w.pids.add(pid);
+      if (cv.kind === 'dm' && !S.calls[cv.id]?.size) noAnswer(cv.id, 60000); // waking up takes a moment
+    };
+    if (net.isOnline(pid)) setTimeout(go, 3000); else go();
+  }
+}
+// A call rung by push that wasn't answered: their notification turns into a missed call.
+function missedByPush(cid) {
+  const w = S.woke[cid];
+  delete S.woke[cid];
+  if (!w?.pids.size || S.convs[cid]?.kind !== 'dm') return;
+  for (const pid of w.pids) {
+    pushTo(pid, { t: 'end', c: cid, v: w.video ? 1 : 0, s: w.since }, { ttl: 7 * 86400, topic: 'call' },
+      [{ t: 'missed', conv: cid, video: !!w.video, at: w.since }]);
+  }
+}
+
+// What came by push while harmonie was closed: opened with this device's inbox
+// key, checked against the sender's own signature, then taken in quietly.
+// live: it just came in, so a message pops up as any other would (the service
+// worker shows no notification while harmonie is in front).
+let importing = false, importAgain = false, importLive = false;
+async function importInbox(live = false) {
+  importLive ||= live;
+  if (importing) { importAgain = true; return; }
+  importing = true;
+  try {
+    do {
+      importAgain = false;
+      const l = importLive;
+      importLive = false;
+      await takeIn(l);
+    } while (importAgain);
+  } finally { importing = false; }
+}
+async function takeIn(live) {
+  if (!S.push?.inbox || !push.supported()) return;
+  for (const e of await push.takeInbox().catch(() => [])) {
+    const text = await push.unseal(S.push.inbox, e.b);
+    if (!text) continue;
+    try {
+      const { body, sig } = JSON.parse(text), o = JSON.parse(body), pid = o.from, c = S.contacts[pid];
+      if (o.to !== me() || !c?.pub || S.blocked.includes(pid) || !Array.isArray(o.p)) continue;
+      if (!(await verify(c.pub, 'harmonie-push/1|' + body, sig))) continue;
+      for (const p of o.p.slice(0, 50)) {
+        if (p?.t === 'msg') await gotMsg(pid, p, !(live && front()));
+        else if (p?.t === 'missed') await gotMissed(pid, p, live);
+      }
+    } catch (err) { console.warn('harmonie: a push could not be read', err); }
+  }
+}
+async function gotMissed(pid, p, live) {
+  const cid = p.conv, cv = S.convs[cid];
+  if (!cv || cv.kind !== 'dm' || !canPost(pid, cid)) return;
+  // The call you answered on its notification ended just now (an older one may wait here too).
+  if (live && S.answer?.conv === cid && !callActive(cid)) { answered(); toast('The call has ended'); }
+  const at = Math.min(num(p.at) || now(), now());
+  // It may have rung here too, and been noted then. (Lines from before version 10 have no call time.)
+  if (msgsOf(cid).some(m => m.sys && m.kind === 'missed' && (m.call ? Math.abs(m.call - at) < 50 : Math.abs(m.ts - at) < 180000))) return;
+  const m = { id: uid(), conv: cid, from: 'sys', sys: true, kind: 'missed', ts: at, call: at, text: `Missed ${p.video ? 'video' : 'voice'} call from ${nameOf(pid)}` };
+  insert(msgsOf(cid), m);
+  await db.put('msgs', m);
+  if (S.conv !== cid || document.visibilityState !== 'visible') cv.unread = (cv.unread || 0) + 1;
+  cv.last = Math.max(cv.last || 0, at);
+  save('convs');
+  paint('feed', 'dock', 'home');
+  updateTitle();
+}
+
+// This device's push address: made when notifications go on, checked each
+// time harmonie opens, and passed to friends when it changes. The work on it
+// runs one piece at a time, in order.
+let pushErr = '', pushFailed = 0, pushQ = Promise.resolve(), pushNext = null;
+const pushSerial = fn => (pushQ = pushQ.then(fn, fn));
+// Asked for while a check waits its turn: that one will do.
+const pushCheck = () => (pushNext ||= pushSerial(() => { pushNext = null; return checkPush(); }));
+async function checkPush() {
+  if (!push.supported() || !notesOn()) return paintPushNote();
+  try {
+    if (!S.push?.vapid || !S.push?.inbox) { S.push = { ...(S.push || {}), ...(await push.newKeys()) }; save('push'); }
+    await push.shared.del('kv', 'resub').catch(() => {});
+    const sub = await push.subscribe(S.push.vapid, S.push.sub);
+    pushErr = '';
+    const was = S.push.sub;
+    if (!was || sub.e !== was.e || sub.p !== was.p || sub.a !== was.a) {
+      S.push.sub = sub;
+      save('push');
+      sharePush();
+    }
+  } catch (e) {
+    pushErr = String(e?.message || e);
+    pushFailed = Date.now();
+    console.warn('harmonie: no push address', e);
+  }
+  paintPushNote();
+}
+// Coming forward checks again, but not every time once it has failed.
+function pushCheckSoon() { if (!pushErr || Date.now() - pushFailed > 10 * 60000) pushCheck(); }
+// Why there is no push address, in words.
+const pushWhy = () => /permission denied|NotAllowed/i.test(pushErr) ? 'this browser doesn’t allow it here (private and incognito windows can’t have it)'
+  : /isn’t one harmonie knows/.test(pushErr) ? pushErr
+  : /service worker/.test(pushErr) ? 'harmonie’s helper for working offline isn’t running. Reload harmonie and try again'
+  : 'this browser’s push service isn’t available right now';
+const pushOff = () => pushSerial(async () => {
+  const had = !!S.push?.sub;
+  if (had) { S.push.sub = null; save('push'); }
+  await push.unsubscribe().catch(() => {});
+  if (had) sharePush();
+  paintPushNote();
+});
+// Someone you blocked or removed has this device's push address: make a new one.
+const pushRenew = () => pushSerial(async () => {
+  if (!S.push?.sub || !push.supported()) return;
+  try {
+    await push.unsubscribe();
+    S.push.vapid = (await push.newKeys()).vapid;
+    S.push.sub = null;
+    save('push');
+  } catch {}
+}).then(() => pushCheck());
+// What the service worker needs to word notifications. It can't use your
+// password, so it gets no names and no IDs: muted chats go as hashes.
+async function mirrorPrefs() {
+  if (!push.supported() || !S.me) return;
+  try {
+    const s = S.settings, muted = await Promise.all(Object.values(S.convs).filter(cv => cv.muted).map(cv => push.chatHash(cv.id)));
+    await push.shared.put('kv', { preview: s.preview !== false, sounds: !!s.sounds, muted }, 'prefs');
+  } catch {}
+}
+async function pushStart() {
+  if (!push.supported()) return;
+  mirrorPrefs();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { importInbox(); pushCheckSoon(); } });
+  await importInbox();
+  await pushCheck();
+  // Messages that didn't get their push before harmonie closed.
+  for (const c of Object.values(S.contacts)) if (c.push && !S.blocked.includes(c.id)) wake(c.id, 15000);
+}
+
+const pushOn = () => push.supported() && notesOn() && !!S.push?.sub;
+function pushNoteHtml() {
+  if (!push.supported()) return '';
+  if (!notesOn()) return 'Notifications also come when harmonie is closed, once they’re on.';
+  if (pushOn()) return 'They also come when harmonie is closed, from friends who have harmonie 10 or newer. <button class="link" data-x="pushtest">Send a test</button>';
+  return pushErr ? `Notifications when harmonie is closed couldn’t be set up: ${esc(pushWhy())}.` : 'Setting up notifications for when harmonie is closed…';
+}
+function paintPushNote() {
+  const el = $('#pushNote');
+  if (el) el.innerHTML = pushNoteHtml();
+}
+async function pushTest() {
+  if (!pushOn()) return;
+  const r = await push.send({ ...S.push.sub, k: S.push.vapid }, { h: 1, t: 'test', s: now() }, { ttl: 60, urgency: 'high' });
+  if (r.r === 'sent') toast('Test sent. A notification should appear in a moment.');
+  else toast(`The test didn’t go through: ${r.why || r.r}`, { ms: 8000 });
 }
 
 /* ---------- ringing ---------- */
@@ -1381,15 +1643,15 @@ function ring(cid, from) {
   requestAnimationFrame(() => el.querySelector('[data-x=yes]').focus({ preventScroll: true }));
   const sound = busy ? 'wait' : 'ring';
   S.ring = {
-    conv: cid, from, el, video, sound, flash: false, n: 0,
+    conv: cid, from, el, video, sound, flash: false, n: 0, since: S.calls[cid]?.get(from)?.since || now(),
     title: group ? `📞 Call in ${convName(cv)}` : `📞 ${who} is calling…`,
     timer: setInterval(ringTick, 1300),
     until: setTimeout(() => stopRing(true, false), 45000),
   };
   if (S.settings.sounds) startLoop(sound);
   ringTick();
-  // Their screen then says Ringing…
-  if (!group) net.send(from, { t: 'ringing', conv: cid });
+  // Their screen then says Ringing…, and they know not to ring us by push.
+  net.send(from, { t: 'ringing', conv: cid });
   if (!front()) {
     notify(group ? convName(cv) : who, group ? `${who} started a call` : `Incoming ${video ? 'video' : 'voice'} call`, 'call:' + cid, {
       sticky: true, icon: photoOf(from), vibrate: [500, 250, 500, 250, 500],
@@ -1425,7 +1687,7 @@ function stopRing(missed, declined) {
   if (cv?.kind === 'dm') {
     if (declined) net.send(r.from, { t: 'decline', conv: r.conv });
     if (missed) {
-      sysMsg(r.conv, `Missed call from ${nameOf(r.from)}`, 'missed');
+      sysMsg(r.conv, `Missed call from ${nameOf(r.from)}`, 'missed', { call: r.since });
       if (S.conv !== r.conv || document.visibilityState !== 'visible') { cv.unread = (cv.unread || 0) + 1; save('convs'); }
       if (!front()) notify(nameOf(r.from), `Missed ${r.video ? 'video' : 'voice'} call`, r.conv, { icon: photoOf(r.from) });
     }
@@ -1452,12 +1714,35 @@ function fromNote(d) {
   const cid = tag.slice(5), ringing = S.ring?.conv === cid;
   if (act === 'decline') { if (ringing) stopRing(false, true); return; }
   if (act === 'answer' && (ringing || callActive(cid))) { joinCall(cid, false); return; }
+  if (act === 'answer' && S.convs[cid]) answerWhenThere(cid);
   if (!ringing) openFromTag(cid);
+}
+
+// Answered on the notification of a call harmonie didn't know about yet (it was
+// closed): join as soon as the caller's harmonie is reached.
+let answerT = 0;
+function answerWhenThere(cid) {
+  S.answer = { conv: cid };
+  toast('Connecting to the call…', { key: 'answer', ms: 40000 });
+  clearTimeout(answerT);
+  answerT = setTimeout(() => {
+    if (S.answer?.conv !== cid) return;
+    answered();
+    toast('The call has ended');
+  }, 40000);
+}
+function answered() {
+  S.answer = null;
+  clearTimeout(answerT);
+  untoast('answer');
 }
 
 // Calling someone: their tile says Calling… until their harmonie rings, then
 // Ringing…, with a soft ringback, until they answer.
 function gotRinging(pid, d) {
+  if (typeof d.conv !== 'string') return;
+  (S.rang[d.conv] ||= new Set()).add(pid);
+  S.woke[d.conv]?.pids.delete(pid);
   const g = S.dialing;
   if (!g || g.conv !== d.conv || g.pid !== pid || g.ringing || rtc.call.conv !== d.conv) return;
   g.ringing = true;
@@ -1478,19 +1763,26 @@ async function startCall(video) {
   if (cv.kind === 'dm') {
     const pid = others(cv)[0];
     if (!mutual(pid)) { toast('You can call once you are both friends'); return; }
-    if (!net.isOnline(pid)) { toast(`${known(pid) || 'Your friend'} is offline right now`); return; }
+    if (!net.isOnline(pid) && !S.contacts[pid]?.push) { toast(`${known(pid) || 'Your friend'} is offline right now`); return; }
   } else if (cv.left) return;
   await rtc.join(cv.id, { video });
   deviceLists();
   watchCall(cv.id);
-  if (cv.kind === 'dm' && rtc.call.conv === cv.id && !S.calls[cv.id]?.size) {
+  if (rtc.call.conv !== cv.id || S.calls[cv.id]?.size) return;
+  S.rang[cv.id] = new Set();
+  if (cv.kind === 'dm') {
     S.dialing = { conv: cv.id, pid: others(cv)[0], ringing: false };
     paint('stage');
-    clearTimeout(noAnswerT);
-    noAnswerT = setTimeout(() => {
-      if (rtc.call.conv === cv.id && !S.calls[cv.id]?.size) { rtc.leave(); toast('No answer'); }
-    }, 45000);
+    noAnswer(cv.id, 45000);
   }
+  ringByPush(cv, video);
+}
+
+function noAnswer(cid, ms) {
+  clearTimeout(noAnswerT);
+  noAnswerT = setTimeout(() => {
+    if (rtc.call.conv === cid && !S.calls[cid]?.size) { rtc.leave(); toast('No answer'); }
+  }, ms);
 }
 
 async function joinCall(cid, video) {
@@ -2313,16 +2605,17 @@ async function connCheck() {
       <li class="ok">${icon('check')}<span>harmonie ${VERSION} on ${esc(deviceKind())}</span></li>
       <li class="wait" data-k="srv">${wait}<span>Introduction server: checking…</span></li>
       <li class="wait" data-k="echo">${wait}<span>Messages through the server: checking…</span></li>
+      <li class="wait" data-k="push">${wait}<span>Notifications when harmonie is closed: checking…</span></li>
     </ul>
     ${people.length ? `<h3>Friends and requests</h3><ul class="checks">${people.map(c => `<li class="wait" data-pid="${c.id}">${wait}<span><b>${esc(dn(c) || 'Someone')}</b> <small>ID …${idTail(c.id)}</small><span class="r">Checking…</span></span></li>`).join('')}</ul>` : ''}
     <p class="fine block">Your ID ends in <b>…${idTail(me())}</b>. Compare with your friend: the ending next to their name here should be the one their own check shows as theirs. If it isn’t, one of you is using another copy of harmonie (on iPhone, Safari and the Home Screen app are separate): add each other again from the copies you use.</p>
     <div class="actions"><button class="btn" data-x="again">Check again</button><button class="btn primary" data-x="copy">${icon('copy')}Copy report</button></div>`, { cls: 'conncheck' });
-  const done = { srv: '', echo: '', f: {} };
+  const done = { srv: '', echo: '', push: '', f: {} };
   const live = () => run === checkRun && el.isConnected;
   const put = (li, cls, text) => {
     if (!li || !live()) return;
     li.className = cls;
-    li.firstElementChild.outerHTML = cls === 'ok' ? icon('check') : cls === 'bad' ? icon('x') : wait;
+    li.firstElementChild.outerHTML = cls === 'ok' ? icon('check') : cls === 'bad' ? icon('x') : cls === 'off' ? icon('bellOff') : wait;
     const r = li.querySelector('.r');
     if (r) r.textContent = text; else li.lastElementChild.textContent = text;
   };
@@ -2340,13 +2633,15 @@ async function connCheck() {
       `harmonie ${VERSION} on ${deviceKind()}${nw ? `, network: ${nw}` : ''}${navigator.onLine === false ? ', offline' : ''}`,
       `Server: ${done.srv || d.status}${S.settings.server ? ' (own server)' : ''}${d.drops ? `, lost ${d.drops}×` : ''}${d.err ? `, last error ${d.err} ${since(d.errAt)} ago` : ''}`,
       `Through the server: ${done.echo || 'not checked'}${d.cutoffs || d.notesOff ? `, server hung up after notes${d.notesOff ? ' (off)' : ` ${d.cutoffs}×`} code ${d.cutCode} ${since(d.cutAt)} ago` : ''}, pieces ${d.frameSize}, allowance ${d.allowance}/${d.rate}s${S.settings.turn?.urls ? ' · relay (TURN) set' : ''}`,
+      `Notifications when closed: ${done.push || 'not checked'}`,
       `Your ID: …${idTail(me())}`,
     ];
     for (const f of d.friends) {
       const c = S.contacts[f.pid] || {};
       const rel = mutual(f.pid) ? 'friends' : c.friend ? 'you asked' : 'they asked';
       const l = f.link;
-      out.push(`${dn(c) ? firstName(dn(c)) : 'Someone'} …${idTail(f.pid)} (${rel}, v${c.app || '?'}): ${done.f[f.pid] || 'not checked'}${f.heard ? `, last heard ${since(f.heard)} ago` : ''}${l ? `, server route ${l.out} out, ${l.in} in${l.bad || l.late || l.gaps ? ` (${l.bad} unreadable, ${l.late} late, ${l.gaps} gaps)` : ''}` : ''}`);
+      const pr = c.pushRes;
+      out.push(`${dn(c) ? firstName(dn(c)) : 'Someone'} …${idTail(f.pid)} (${rel}, v${c.app || '?'}): ${done.f[f.pid] || 'not checked'}${f.heard ? `, last heard ${since(f.heard)} ago` : ''}${l ? `, server route ${l.out} out, ${l.in} in${l.bad || l.late || l.gaps ? ` (${l.bad} unreadable, ${l.late} late, ${l.gaps} gaps)` : ''}` : ''}${c.push ? `, can wake them${pr ? ` (last push ${since(pr.at)} ago: ${pr.r}${pr.r === 'sent' ? '' : ' ' + pr.why})` : ''}` : ', can’t wake them'}`);
       if (f.steps.length) out.push('  ' + f.steps.map(([t, w]) => `${since(t)} ago ${w}`).join('; '));
     }
     if (d.trail.length) out.push('Recent packets: ' + d.trail.slice(-24).map(([t, w]) => `${since(t)} ago ${w}`).join('; '));
@@ -2380,6 +2675,25 @@ async function connCheck() {
   if (ms != null) { done.echo = `works (${ms} ms)`; put(echo, 'ok', `Messages through the server: work (${(ms / 1000).toFixed(2)} s).`); }
   else if (d0.notesOff) { done.echo = 'off: the server hangs up on them'; put(echo, 'bad', 'Messages through the server: this introduction server hangs up on them, so they’re off. Direct connections still work. Reloading harmonie tries again.'); }
   else { done.echo = net.status === 'online' ? 'no answer in 5 s' : 'not checked (offline)'; put(echo, 'bad', net.status === 'online' ? 'Messages through the server: no answer. The server may be busy: press Check again in a minute.' : 'Messages through the server: can’t check without the server.'); }
+
+  // Being woken while closed: this device's push address, and the relay.
+  const pl = el.querySelector('[data-k="push"]');
+  if (!push.supported()) {
+    done.push = 'not possible in this browser';
+    put(pl, 'off', iosBrowser() && !('Notification' in window)
+      ? 'Notifications when harmonie is closed: on iPhone and iPad, only for harmonie on the Home Screen.'
+      : 'Notifications when harmonie is closed: this browser can’t do them.');
+  } else if (!notesOn()) {
+    done.push = 'off';
+    put(pl, 'off', 'Notifications when harmonie is closed: off. Turn on notifications in Settings to get them.');
+  } else {
+    await pushCheck();
+    const relay = pushOn() && await push.relayReady();
+    if (!live()) return;
+    if (!pushOn()) { done.push = `no push address: ${pushErr || 'unknown'}`; put(pl, 'bad', `Notifications when harmonie is closed: not set up, because ${pushErr ? pushWhy() : 'of an unknown problem'}.`); }
+    else if (!relay) { done.push = 'push relay not reachable'; put(pl, 'bad', 'Notifications when harmonie is closed: the push relay doesn’t answer, so friends can’t wake this device right now.'); }
+    else { done.push = `on (${new URL(S.push.sub.e).host}), relay ready`; put(pl, 'ok', 'Notifications when harmonie is closed: on. Friends with harmonie 10 or newer can wake this device.'); }
+  }
 
   // Each friend.
   await Promise.all(people.map(async c => {
@@ -3158,8 +3472,9 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="field"><label for="sVol">Volume</label><div class="range">${icon('speaker')}<input type="range" id="sVol" min="0" max="1" step="0.05" value="${s.vol}"></div></div>
       <h3>Notifications</h3>
       ${notifOk ? swHtml('sNotify', 'Notifications for messages and calls', s.notify && Notification.permission === 'granted',
-        'While harmonie is open in another tab or app. Phones pause harmonie soon after you leave it: then nothing arrives until you open it again.')
+        push.supported() ? 'When harmonie is in another tab or app, or closed.' : 'While harmonie is open in another tab or app. Phones pause harmonie soon after you leave it: then nothing arrives until you open it again.')
         + swHtml('sPreview', 'Show message text', s.preview, 'When off, a notification only says who wrote.')
+        + (push.supported() ? `<p class="note" id="pushNote">${pushNoteHtml()}</p>` : '')
       : `<p class="note">${iosBrowser() ? `${iPad() ? 'iPads' : 'iPhones'} only allow notifications for apps on the Home Screen: in Safari, tap Share, then Add to Home Screen, and open harmonie from there.` : 'This browser can’t show notifications.'}</p>`}
     </div>
 
@@ -3307,8 +3622,8 @@ function settingsSheet(tab = 'profile', part = '') {
   $in('#sVol').addEventListener('change', () => sfx.msg());
   $in('#sNotify')?.addEventListener('change', async e => {
     s.noteAsked = true;
-    if (!e.target.checked) { s.notify = false; save('settings'); clearNotes(); paint('home'); return; }
-    if (Notification.permission === 'granted') { s.notify = true; save('settings'); paint('home'); return; }
+    if (!e.target.checked) { s.notify = false; save('settings'); clearNotes(); paint('home'); pushOff(); return; }
+    if (Notification.permission === 'granted') { s.notify = true; save('settings'); paint('home'); pushCheck(); return; }
     e.target.checked = false;
     await turnOnNotes();
   });
@@ -3367,6 +3682,7 @@ function settingsSheet(tab = 'profile', part = '') {
       fillDevices();
     } else if (x === 'mictest') { if (test.mic) stopMic(); else startMic(); }
     else if (x === 'camtest') { if (test.cam) stopCam(); else startCam(); }
+    else if (x === 'pushtest') pushTest();
     else if (x === 'spktest') testSpeaker(s.dev.spk);
     else if (x === 'pickspk') {
       try { const d = await navigator.mediaDevices.selectAudioOutput(); useDevice('spk', d.deviceId, d.label); toast(`Sound now plays through ${d.label || 'that speaker'}`); } catch {}
@@ -3495,7 +3811,7 @@ function bind() {
   holdable($('#home'), '.crow[data-conv]', holdMenu);
 
   addEventListener('harmonie:open', e => fromNote({ open: e.detail }));
-  navigator.serviceWorker?.addEventListener('message', e => fromNote(e.data));
+  navigator.serviceWorker?.addEventListener('message', e => (e.data?.inbox ? importInbox(true) : fromNote(e.data)));
   setInterval(tickClocks, 1000);
   setInterval(() => paint('top', 'home'), 30000);
   addEventListener('resize', () => paint('stage'));
