@@ -1,7 +1,7 @@
 // harmonie: app state, logic and rendering.
 
 import {
-  db, uid, makeKeys, loadSigner, idFromPub, ID_RE,
+  db, uid, sleep, makeKeys, loadSigner, idFromPub, ID_RE,
   makeVault, openVault, changePassword, remember, forget, isRemembered, openRemembered, sealAll, isUnlocked,
 } from './store.js';
 import * as net from './net.js';
@@ -31,7 +31,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 4;
+const VERSION = 5;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -311,7 +311,8 @@ function welcome() {
       w.hidden = true;
       resolve({ me: me0, keys });
     });
-    setTimeout(() => nameIn.focus(), 60);
+    // Unless they already went to a field.
+    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) nameIn.focus(); }, 60);
   });
 }
 
@@ -1727,6 +1728,7 @@ function intro(cv) {
   if (c.friend && !c.they && !S.blocked.includes(pid) && !net.isOnline(pid)) {
     if (net.route(pid) === 'away') note += ` ${cap(n)}’s harmonie isn’t open right now.`;
     else if (net.status === 'online') note += ` If you both have harmonie open and this doesn’t change within a minute, close harmonie completely on both phones and open it again, so you both have the latest version.`;
+    acts += btn('conncheck', 'Check connection');
   }
   // A version from before invite keys cannot take your link, so say so.
   if (c.friend && !c.they && c.v > 0 && (c.app || 0) < VERSION) note += ` ${cap(n)} is on an older version of harmonie: ask them to close it and open it again.`;
@@ -2036,6 +2038,124 @@ function openFromTag(tag) {
   if (typeof tag !== 'string') return;
   if (tag.startsWith('req:')) { requestSheet(tag.slice(4)); return; }
   if (S.convs[tag]) openConv(tag);
+}
+
+/* ---------- the connection check ---------- */
+
+// The kind of device and app, in a few words.
+function deviceKind() {
+  const ua = navigator.userAgent;
+  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const dev = /iPhone/.test(ua) ? 'iPhone' : ipad ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'Linux';
+  const br = /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'a browser';
+  const app = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  return `${dev}, ${app ? (/iP/.test(dev) ? 'Home Screen app' : 'installed app') : br}`;
+}
+const idTail = id => id.slice(-5);
+const since = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`; };
+
+// Checks what this device can reach, step by step, in words, with a report to copy.
+let checkRun = 0;
+async function connCheck() {
+  const run = ++checkRun;
+  const people = Object.values(S.contacts)
+    .filter(c => (c.friend || c.they) && c.id !== me() && !S.blocked.includes(c.id))
+    .sort((a, b) => (mutual(a.id) - mutual(b.id)) || dn(a).localeCompare(dn(b)))
+    .slice(0, 12);
+  const wait = '<span class="dot"></span>';
+  const el = sheet(`<h2>Connection check</h2>
+    <p class="sub">What harmonie on this device can reach right now.</p>
+    <ul class="checks">
+      <li class="ok">${icon('check')}<span>harmonie ${VERSION} on ${esc(deviceKind())}</span></li>
+      <li class="wait" data-k="srv">${wait}<span>Introduction server: checking…</span></li>
+      <li class="wait" data-k="echo">${wait}<span>Messages through the server: checking…</span></li>
+    </ul>
+    ${people.length ? `<h3>Friends and requests</h3><ul class="checks">${people.map(c => `<li class="wait" data-pid="${c.id}">${wait}<span><b>${esc(dn(c) || 'Someone')}</b> <small>ID …${idTail(c.id)}</small><span class="r">Checking…</span></span></li>`).join('')}</ul>` : ''}
+    <p class="fine block">Your ID ends in <b>…${idTail(me())}</b>. Compare with your friend: the ending next to their name here should be the one their own check shows as theirs. If it isn’t, one of you is using another copy of harmonie (on iPhone, Safari and the Home Screen app are separate): add each other again from the copies you use.</p>
+    <div class="actions"><button class="btn" data-x="again">Check again</button><button class="btn primary" data-x="copy">${icon('copy')}Copy report</button></div>`, { cls: 'conncheck' });
+  const done = { srv: '', echo: '', f: {} };
+  const live = () => run === checkRun && el.isConnected;
+  const put = (li, cls, text) => {
+    if (!li || !live()) return;
+    li.className = cls;
+    li.firstElementChild.outerHTML = cls === 'ok' ? icon('check') : cls === 'bad' ? icon('x') : wait;
+    const r = li.querySelector('.r');
+    if (r) r.textContent = text; else li.lastElementChild.textContent = text;
+  };
+  el.addEventListener('click', e => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (x === 'again') connCheck();
+    else if (x === 'copy') copy(report(), 'Report copied. Paste it wherever you need it.');
+  });
+
+  function report() {
+    const d = net.diag(people.map(c => c.id));
+    const nw = navigator.connection?.type || navigator.connection?.effectiveType;
+    const out = [
+      `harmonie connection check, ${new Date().toLocaleString()}`,
+      `harmonie ${VERSION} on ${deviceKind()}${nw ? `, network: ${nw}` : ''}${navigator.onLine === false ? ', offline' : ''}`,
+      `Server: ${done.srv || d.status}${S.settings.server ? ' (own server)' : ''}${d.drops ? `, lost ${d.drops}×` : ''}${d.err ? `, last error ${d.err} ${since(d.errAt)} ago` : ''}`,
+      `Through the server: ${done.echo || 'not checked'}${S.settings.turn?.urls ? ' · relay (TURN) set' : ''}`,
+      `Your ID: …${idTail(me())}`,
+    ];
+    for (const f of d.friends) {
+      const c = S.contacts[f.pid] || {};
+      const rel = mutual(f.pid) ? 'friends' : c.friend ? 'you asked' : 'they asked';
+      out.push(`${dn(c) ? firstName(dn(c)) : 'Someone'} …${idTail(f.pid)} (${rel}, v${c.app || '?'}): ${done.f[f.pid] || 'not checked'}${f.heard ? `, last heard ${since(f.heard)} ago` : ''}`);
+      if (f.steps.length) out.push('  ' + f.steps.map(([t, w]) => `${since(t)} ago ${w}`).join('; '));
+    }
+    return out.join('\n');
+  }
+
+  // The server.
+  const srv = el.querySelector('[data-k="srv"]'), echo = el.querySelector('[data-k="echo"]');
+  if (net.status !== 'online') {
+    net.wake(true);
+    for (let i = 0; i < 40 && net.status !== 'online' && live(); i++) await sleep(250);
+  }
+  if (!live()) return;
+  const d0 = net.diag([]);
+  if (net.status === 'online') {
+    done.srv = `connected for ${since(d0.linkedAt)}`;
+    put(srv, 'ok', `Introduction server: connected${S.settings.server ? ` (${serverUrl()})` : ''}.`);
+  } else {
+    done.srv = `not connected (${net.status})`;
+    put(srv, 'bad', {
+      elsewhere: 'harmonie is open in another tab or window. Use it there, or close it and press Check again.',
+      taken: 'The server says your ID is already in use. Close harmonie everywhere else on this device, then press Check again.',
+      unsupported: 'This browser can’t make the connections harmonie needs.',
+    }[net.status] || (navigator.onLine === false
+      ? 'This device is offline. harmonie reconnects when it’s back online.'
+      : 'Can’t reach the introduction server. harmonie keeps trying: if this lasts, the server may be down for a while.'));
+  }
+  // Notes through the server: the same path messages take when there's no direct connection.
+  const ms = net.status === 'online' ? await net.echoTest() : null;
+  if (!live()) return;
+  if (ms != null) { done.echo = `works (${ms} ms)`; put(echo, 'ok', `Messages through the server: work (${(ms / 1000).toFixed(2)} s).`); }
+  else { done.echo = net.status === 'online' ? 'no answer in 5 s' : 'not checked (offline)'; put(echo, 'bad', net.status === 'online' ? 'Messages through the server: no answer. The server may be busy: press Check again in a minute.' : 'Messages through the server: can’t check without the server.'); }
+
+  // Each friend.
+  await Promise.all(people.map(async c => {
+    const li = el.querySelector(`[data-pid="${c.id}"]`);
+    const nm = known(c.id), theirs = nm ? `${nm}’s` : 'their';
+    const via = () => net.route(c.id);
+    const say = (cls, text, short) => { done.f[c.id] = short; put(li, cls, text); };
+    const ok = () => say('ok', via() === 'direct' ? 'Connected directly.' : 'Connected through the server, end-to-end encrypted.', via() === 'direct' ? 'connected directly' : 'connected through the server');
+    if (via() === 'direct' || via() === 'relay') return ok();
+    if (net.status !== 'online') return say('bad', 'Can’t check without the server.', 'not checked (offline)');
+    net.poke(c.id);
+    const there = await net.reachTest(c.id, 10000);
+    if (!live()) return;
+    if (via() === 'direct' || via() === 'relay') return ok();
+    if (there === null) return say('bad', 'Can’t check without the server.', 'not checked (offline)');
+    if (!there) {
+      return say('bad', `The server says ${theirs} harmonie isn’t connected right now. If it is open, compare your ID endings (below).`, 'the server says their harmonie isn’t connected');
+    }
+    for (let i = 0; i < 48 && !net.isOnline(c.id) && live(); i++) await sleep(250);
+    if (!live()) return;
+    if (net.isOnline(c.id)) return ok();
+    say('bad', `${cap(theirs)} harmonie is connected to the server but doesn’t answer. ${nm || 'They'} may have an older version: ask ${nm || 'them'} to close harmonie completely and open it again.`, 'on the server, but no answer');
+  }));
 }
 
 /* ---------- menus & sheets ---------- */
@@ -2817,7 +2937,7 @@ function settingsSheet(tab = 'profile', part = '') {
         <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
         <div class="field"><label for="sTurn">Relay (TURN) server, for strict networks</label><input class="input" id="sTurn" placeholder="turn:turn.example.com:3478" value="${esc(s.turn?.urls || '')}"></div>
         <div class="rowx"><input class="input" id="sTurnU" placeholder="Username" aria-label="Relay username" value="${esc(s.turn?.username || '')}"><input class="input" id="sTurnP" placeholder="Password" aria-label="Relay password" type="password" value="${esc(s.turn?.credential || '')}"></div>
-        <button class="btn" data-x="reconnect">Save and reconnect</button>
+        <div class="rowx"><button class="btn" data-x="reconnect">Save and reconnect</button><button class="btn" data-x="check">Check connection</button></div>
       </details>
       <div class="danger-zone"><button class="btn danger" data-x="erase">Erase harmonie from this device</button></div>
     </div>`, { cls: 'settings', onClose: () => { stopMic(); stopCam(); navigator.mediaDevices?.removeEventListener?.('devicechange', fillDevices); } });
@@ -3001,6 +3121,7 @@ function settingsSheet(tab = 'profile', part = '') {
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
     else if (x === 'pw') passwordSheet();
     else if (x === 'lock') lockNow();
+    else if (x === 'check') connCheck();
     else if (x === 'reconnect') {
       const srv = $in('#sServer').value.trim();
       const parsed = srv ? parseServer(srv) : null;
@@ -3192,6 +3313,7 @@ function act(a, el) {
     case 'recCancel': return stopRec(false);
     case 'recSend': return stopRec(true);
     case 'cancelcx': return cancelCx();
+    case 'conncheck': return connCheck();
     case 'resend': case 'cancelreq': case 'acceptreq': case 'declinereq': case 'addback': case 'unblock': {
       const cv = cur(), pid = cv?.kind === 'dm' && others(cv)[0];
       if (!pid) return;

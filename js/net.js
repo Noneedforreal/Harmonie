@@ -33,6 +33,16 @@ const heard = new Map();   // pid -> last time we heard anything
 const away = new Map();    // pid -> when the server last said they aren't connected to it
 const relayed = new Map(); // pid -> when we last reached them only through the relay
 
+// For the connection check: what happened lately, with the server and with each person.
+const steps = new Map();   // pid -> [[when, what], ...], the last few
+const info = { linkedAt: 0, drops: 0, err: '', errAt: 0, echoMs: null, echoAt: 0 };
+function step(pid, what) {
+  const l = steps.get(pid) || [];
+  l.push([Date.now(), what]);
+  if (l.length > 8) l.shift();
+  steps.set(pid, l);
+}
+
 export const getPeer = () => peer;
 
 function setStatus(s) {
@@ -150,6 +160,8 @@ export function boot() {
       return;
     }
     if (t === 'webrtc') return;
+    info.err = t || 'unknown';
+    info.errAt = Date.now();
     if (t === 'unavailable-id') { taken(); return; }
     if (t === 'browser-incompatible') { stop(); setStatus('unsupported'); return; }
     unlinked(navigator.onLine === false ? 'offline' : 'connecting');
@@ -167,12 +179,14 @@ function linked() {
   lastProbe = Date.now();
   backoff.clear();
   away.clear();
+  info.linkedAt = Date.now();
   setStatus('online');
   for (const id of cfg.wanted()) dial(id);
   if (!echoes) setTimeout(() => probe(true), 1500); // learn whether this server echoes
 }
 
 function unlinked(s = 'connecting') {
+  if (status === 'online') info.drops++;
   setStatus(s);
   clearTimeout(probeT); probeN = '';
   // The fallback route runs through the server, so it is gone too.
@@ -261,9 +275,13 @@ function fromServer(m) {
   if (m.src === cfg.id) { if (hm.k === 'echo') echoed(hm.n); return; }
   if (!ID_RE.test(m.src) || cfg.blocked?.(m.src)) return;
   away.delete(m.src);
-  const q = (inbox.get(m.src) || Promise.resolve()).then(() => relayStep(m.src, hm)).catch(e => console.warn('harmonie: relay', e));
-  inbox.set(m.src, q);
-  q.then(() => { if (inbox.get(m.src) === q) inbox.delete(m.src); });
+  enqueue(m.src, hm);
+}
+// Their notes are handled one at a time, in order.
+function enqueue(pid, hm) {
+  const q = (inbox.get(pid) || Promise.resolve()).then(() => relayStep(pid, hm)).catch(e => console.warn('harmonie: relay', e));
+  inbox.set(pid, q);
+  q.then(() => { if (inbox.get(pid) === q) inbox.delete(pid); });
 }
 
 // A note to ourselves: if it comes back, the server has us. A server that
@@ -284,11 +302,63 @@ function probe(knock) {
   }, 5000);
 }
 function echoed(n) {
+  const check = checks.get(n);
+  if (check) { checks.delete(n); check(); return; }
   if (!probeN || n !== probeN) return;
   probeN = '';
   echoes = true;
+  info.echoMs = Date.now() - lastProbe;
+  info.echoAt = Date.now();
   clearTimeout(probeT);
   if (status === 'connecting' || status === 'offline') linked();
+}
+
+/* ---------- the connection check ---------- */
+
+const checks = new Map(); // note -> what to do when it comes back
+
+// A note to ourselves through the server: resolves with how long it took, or null.
+export function echoTest(ms = 5000) {
+  return new Promise(resolve => {
+    if (!peer || status !== 'online') { resolve(null); return; }
+    const n = 'c' + uid(10), t = Date.now();
+    const timer = setTimeout(() => { checks.delete(n); resolve(null); }, ms);
+    checks.set(n, () => {
+      clearTimeout(timer);
+      echoes = true;
+      info.echoMs = Date.now() - t;
+      info.echoAt = Date.now();
+      resolve(info.echoMs);
+    });
+    toServer(cfg.id, { k: 'echo', n });
+  });
+}
+
+// Is someone's harmonie connected to the server under this ID? A note that
+// nobody takes comes back as "unavailable" after a few seconds. Resolves with
+// true, false, or null if we aren't on the server ourselves.
+export function reachTest(pid, ms = 8000) {
+  return new Promise(resolve => {
+    if (!peer || status !== 'online') { resolve(null); return; }
+    const t = Date.now();
+    toServer(pid, { v: 1, k: 'p' });
+    const iv = setInterval(() => {
+      let r;
+      if ((away.get(pid) || 0) >= t) r = false;
+      else if (isOnline(pid) || Date.now() - t > ms) r = true;
+      else if (status !== 'online') r = null;
+      else return;
+      clearInterval(iv);
+      resolve(r);
+    }, 250);
+  });
+}
+
+export function diag(pids) {
+  return {
+    status, id: cfg?.id || '', echoes, ...info,
+    friends: pids.map(pid => ({ pid, route: route(pid), away: away.get(pid) || 0, heard: heard.get(pid) || 0, steps: [...(steps.get(pid) || [])] })),
+  };
 }
 
 /* ---------- the relay ---------- */
@@ -298,6 +368,7 @@ const asked = new Map();   // pid -> when we last started or asked for a relay s
 const inbox = new Map();   // pid -> their notes, handled one at a time
 const tried = new Map();   // pid -> when we last answered a key exchange of theirs
 const resetAt = new Map(); // pid -> when we last told them a session was unknown
+const waiting = new Map(); // `${pid}|${kind}` -> timer for a note that came too soon
 let budget = { t: 0, n: 0 };
 const RELAY_FILE = 3 << 20; // bigger files wait for a direct channel
 const FRAME = 32768;
@@ -305,15 +376,33 @@ const FRAME = 32768;
 const okStr = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max;
 const relayOf = (pid, sid) => { for (const c of live.get(pid) || []) if (c.relay && c.sid === sid) return c; return null; };
 
-// Key exchanges cost some work, so strangers can't make us do many.
-function spend(pid) {
+// Key exchanges cost some work, so strangers can't make us do many: one per
+// person every 1.5 s, and 40 a minute in all. A note that comes too soon is
+// handled when its turn comes (the latest of each kind), as it may be the one
+// that counts: the one before can be stale, held by the server while we were away.
+function spend(pid, d) {
   const now = Date.now();
-  if (now - (tried.get(pid) || 0) < 1500) return false;
+  const wait = 1500 - (now - (tried.get(pid) || 0));
+  if (wait > 0) {
+    if (d) {
+      const key = pid + '|' + d.k;
+      clearTimeout(waiting.get(key));
+      waiting.set(key, setTimeout(() => { waiting.delete(key); enqueue(pid, d); }, wait + 20));
+    }
+    return false;
+  }
   if (now - budget.t > 60000) budget = { t: now, n: 0 };
   if (++budget.n > 40) return false;
   tried.set(pid, now);
   return true;
 }
+// Key exchanges under way with someone: the newest few stay, as an answer can be
+// to any of them (one may have waited at the server while they were away).
+function prune(pid, role) {
+  const mine = [...pending].filter(([, s]) => s.pid === pid && s.role === role).sort((x, y) => y[1].at - x[1].at);
+  for (const [k] of mine.slice(2)) pending.delete(k);
+}
+const fresh = pid => [...(live.get(pid) || [])].some(c => c.relay && Date.now() - c.okAt < 3000);
 
 // The device with the smaller ID starts; the other one asks it to.
 function relayStart(pid, force) {
@@ -321,23 +410,25 @@ function relayStart(pid, force) {
   if (!force && now - (asked.get(pid) || 0) < 8000) return;
   asked.set(pid, now);
   if (cfg.id < pid) offer(pid).catch(() => {});
-  else toServer(pid, { v: 1, k: 'h0' });
+  else { toServer(pid, { v: 1, k: 'h0' }); step(pid, 'server route: asked them to start'); }
 }
 
 async function offer(pid) {
-  for (const [k, s] of pending) if (s.pid === pid && s.role === 'a') pending.delete(k);
+  prune(pid, 'a');
   const e = await R.ephemeral(), sid = uid(16), n = uid(16);
   pending.set(pid + '|' + sid, { pid, role: 'a', e, n, at: Date.now() });
   toServer(pid, { v: 1, k: 'h1', s: sid, pub: cfg.pub, e: e.pub, n });
+  step(pid, 'server route: offered');
 }
 
 async function relayStep(pid, d) {
   switch (d.k) {
     case 'm': return frame(pid, d);
     case 'h0': {
-      if (cfg.id > pid) return;
-      for (const s of pending.values()) if (s.pid === pid && s.role === 'a' && Date.now() - s.at < 5000) return;
-      if (spend(pid)) { asked.set(pid, Date.now()); await offer(pid); }
+      step(pid, 'server route: they asked');
+      // They have no session with us: offer one, unless one has just opened (this crossed it).
+      if (cfg.id > pid || fresh(pid)) return;
+      if (spend(pid, d)) { asked.set(pid, Date.now()); await offer(pid); }
       return;
     }
     case 'h1': return answer(pid, d);
@@ -346,6 +437,7 @@ async function relayStep(pid, d) {
     case 'r': {
       const c = okStr(d.s, 40) && relayOf(pid, d.s);
       if (!c) return;
+      step(pid, 'server route: they closed it');
       drop(c);
       asked.delete(pid);
       if (!isOnline(pid) && cfg.wanted().includes(pid)) dial(pid, true);
@@ -356,15 +448,16 @@ async function relayStep(pid, d) {
 // h1, at the answering side: prove who we are and fix the keys.
 async function answer(pid, d) {
   if (cfg.id < pid || !okStr(d.s, 40) || !okStr(d.pub, 200) || !okStr(d.e, 200) || !okStr(d.n, 40)) return;
-  if (!spend(pid)) return;
+  if (!spend(pid, d)) return;
   if (await idFromPub(d.pub) !== pid) return;
-  for (const [k, s] of pending) if (s.pid === pid && s.role === 'b') pending.delete(k);
+  prune(pid, 'b');
   const e = await R.ephemeral(), n = uid(16);
   const s = { pid, role: 'b', sid: d.s, a: pid, b: cfg.id, ea: d.e, eb: e.pub, na: d.n, nb: n, rpub: d.pub, at: Date.now() };
   s.t = R.transcript(s);
   try { s.keys = await R.sessionKeys(e.priv, d.e, s.t, false); } catch { return; }
   pending.set(pid + '|' + d.s, s);
   toServer(pid, { v: 1, k: 'h2', s: d.s, pub: cfg.pub, e: e.pub, n, g: await sign(s.t + '|b') });
+  step(pid, 'server route: answered');
 }
 
 // h2, at the starting side: check their proof, send ours, and the session is open.
@@ -418,7 +511,10 @@ class Relay {
 
 function opened(pid, sid, keys, rpub) {
   if (!peer) return;
+  for (const [k, s] of pending) if (s.pid === pid) pending.delete(k);
+  for (const k of ['h0', 'h1']) { clearTimeout(waiting.get(pid + '|' + k)); waiting.delete(pid + '|' + k); }
   const was = route(pid);
+  step(pid, 'server route: connected');
   const c = new Relay(pid, sid, keys, rpub);
   if (!live.has(pid)) live.set(pid, new Set());
   live.get(pid).add(c);
@@ -464,12 +560,15 @@ async function frame(pid, d) {
 function dropRelays() {
   pending.clear();
   asked.clear();
+  for (const t of waiting.values()) clearTimeout(t);
+  waiting.clear();
   for (const set of [...live.values()]) for (const c of [...set]) if (c.relay) drop(c);
 }
 
 // The server says they're not connected to it.
 function unavailable(pid) {
   away.set(pid, Date.now());
+  step(pid, 'server: their harmonie isn’t connected');
   for (const c of [...(live.get(pid) || [])]) if (c.relay) drop(c);
   for (const [k, s] of pending) if (s.pid === pid) pending.delete(k);
   asked.delete(pid);
@@ -519,6 +618,7 @@ function direct(pid, fresh) {
   if (!c) return;
   dialing.set(pid, c);
   setup(c);
+  step(pid, 'direct: trying');
 }
 
 function failed(pid) {
@@ -566,7 +666,8 @@ function drop(c) {
   c.dead = true;
   every.delete(c);
   const pid = c.peer;
-  if (dialing.get(pid) === c) { dialing.delete(pid); if (!c.ok) later(pid); }
+  if (dialing.get(pid) === c) { dialing.delete(pid); if (!c.ok) { later(pid); step(pid, 'direct: no luck'); } }
+  if (c.relay) step(pid, 'server route: closed');
   const set = live.get(pid);
   if (set?.delete(c)) {
     if (!set.size) { live.delete(pid); emit('offline', pid); }
@@ -596,6 +697,7 @@ async function handle(c, d) {
     if (c.dead) return;
     c.ok = true;
     c.okAt = Date.now();
+    step(pid, 'direct: connected');
     if (dialing.get(pid) === c) dialing.delete(pid);
     backoff.delete(pid);
     upgrade.delete(pid);

@@ -44,6 +44,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message.
   - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, and connection settings.
 - **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
+- **A connection check** that tells you, step by step, why a friend can't be reached.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
 - **Installs as an app** from the browser, with notifications while it runs in the background.
 
@@ -68,6 +69,17 @@ Two devices often can't connect directly when one of them is on mobile data, or 
 - **To make calls work on those networks**, add a relay (TURN) server. See [Optional: a relay for calls](#optional-a-relay-for-calls).
 
 Both of you need the latest version for this: close harmonie completely and open it again.
+
+## Connection check
+
+If you can't reach a friend, open **Check connection**. It's in your chat with them while they can't be reached, and in **Settings → Privacy → Connection**. It checks, step by step:
+
+- that harmonie can reach the introduction server, and that messages get through it;
+- for each friend and request: whether you're connected, whether their harmonie is connected to the server, and whether it answers.
+
+Each result says what to do next. **Copy report** copies the results as text, to send to whoever is helping you.
+
+The check also shows how your ID ends, and how each friend's ends. Compare them with your friend: if the ending next to their name isn't the one their own check shows as theirs, one of you added a different copy of harmonie. On iPhone, Safari and the Home Screen app are separate copies.
 
 ## Your password
 
@@ -101,6 +113,7 @@ Your two devices couldn't connect to each other, which is common on mobile data.
 
 1. **Both of you close harmonie completely and open it again**, so you both have the latest version. If it says **A new version of harmonie is ready**, tap **Update**.
 2. **On iPhone, use the copy of harmonie you set up.** The camera opens links in Safari, which keeps a separate copy of harmonie with its own ID. If you use harmonie from your Home Screen, paste your friend's link into **Add friends → Got a friend's link?** instead of scanning it.
+3. **Still pending?** Tap **Check connection** in your chat with them. It says what's wrong (see [Connection check](#connection-check)).
 
 ### A request that seemed stuck
 
