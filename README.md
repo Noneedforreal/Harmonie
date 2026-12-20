@@ -56,20 +56,35 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - Each time two devices connect, both prove they own the key behind their ID. The proof is tied to that connection's encryption, so the introduction server can't pretend to be your friend or listen in.
 - Messages are stored only on the devices in the conversation, in the browser's storage, encrypted with your password.
 - If a friend is offline, your message waits on your device and goes out the next time you are both online.
-- Some networks don't allow a direct connection, which is common on mobile data and strict Wi-Fi. Then messages go **through the introduction server**, end-to-end encrypted, and your friend's status shows **via server**. See [When there's no direct connection](#when-theres-no-direct-connection).
+- Some networks don't allow a direct connection, which is common on mobile data and strict Wi-Fi. Then messages and calls go **through the introduction server**, end-to-end encrypted, and your friend's status shows **via server**. See [When there's no direct connection](#when-theres-no-direct-connection).
 - harmonie reconnects by itself when the connection drops, when you come back to it, and when your phone switches networks.
 
 ## When there's no direct connection
 
-Two devices often can't connect directly when one of them is on mobile data, or on Wi-Fi that blocks it. harmonie then sends messages, friend requests, reactions, photos and files up to 3 MB through the introduction server instead.
+Two devices often can't connect directly when one of them is on mobile data, or on Wi-Fi that blocks it. harmonie then sends messages, friend requests, reactions, photos, files up to 3 MB and calls through the introduction server instead.
 
-- **It's end-to-end encrypted.** For each session, the two devices agree on new keys (ECDH P-256) that the server never sees, and both sign that exchange with their identity key. Everything is then encrypted with AES-256-GCM, so the server can't read anything, change it or pretend to be your friend.
+- **It's end-to-end encrypted.** For each session, the two devices agree on new keys (ECDH P-256) that the server never sees, and both sign that exchange with their identity key. Everything is then encrypted with AES-256-GCM, so the server can't read anything, change it or pretend to be your friend. That includes the sound and pictures of calls.
 - **The server keeps nothing.** It only passes things on while both of you have harmonie open, just like the direct route.
-- **Calls need a direct connection**, and so do files over 3 MB, which wait until there is one. harmonie keeps trying for a direct connection in the background and switches to it as soon as it works.
-- **To make calls work on those networks**, add a relay (TURN) server. See [Optional: a relay for calls](#optional-a-relay-for-calls).
+- **Calls work too, at lower quality.** See [Calls through the server](#calls-through-the-server).
+- **Files over 3 MB need a direct connection**, so they wait until there is one. harmonie keeps trying for a direct connection in the background and switches to it as soon as it works.
 - **Big files are slower this way.** The public PeerJS server only passes on messages that look like its own, up to about 20 kB each, and hangs up on a connection that sends more than about 10 a second for long. So harmonie sends things in 12 kB pieces, wrapped the way the server expects, and paces them. Messages and photos still arrive in a second or two. A 3 MB file takes about 15 seconds.
 
-Both of you need **version 6 or later** for this. Versions 4 and 5 sent messages in a form the public server rejects: it hung up on every one of them, so those versions kept losing their connection to the server, and even direct connections failed. To update, close harmonie completely and open it again, or tap **Update** when harmonie says a new version is ready.
+Both of you need **version 6 or later** for this, and **version 8 or later** for calls. Versions 4 and 5 sent messages in a form the public server rejects: it hung up on every one of them, so those versions kept losing their connection to the server, and even direct connections failed. To update, close harmonie completely and open it again, or tap **Update** when harmonie says a new version is ready.
+
+### Calls through the server
+
+When a call can't connect directly, its sound and picture go through the introduction server, the way messages do. In the call, your friend's name then says **through the server**.
+
+- **Sound** is about as clear as a phone call, and arrives about half a second late.
+- **Video** arrives as small pictures, about five a second. Screen sharing works the same way.
+- **It uses more data than messages.** Measured in each direction:
+  - sound: about 25 MB an hour, or up to 50 MB with browsers that can't compress sound as well;
+  - your camera or screen adds up to about 180 MB an hour while it's on.
+- **It works best with two or three people.** The public server passes on only about ten messages a second from each person, so with more people, sound and pictures go out less often.
+- **If a direct connection becomes possible during the call**, for example when one of you reaches Wi-Fi, the call switches to it by itself, without a break.
+- **For full quality on those networks**, add a relay (TURN) server. See [Optional: a relay for calls](#optional-a-relay-for-calls).
+
+Both of you need **version 8 or later**. With an older version, the call rings but nobody hears anything, and harmonie says who needs to update.
 
 ## Connection check
 
@@ -81,6 +96,18 @@ If you can't reach a friend, open **Check connection**. It's in your chat with t
 Each result says what to do next. **Copy report** copies the results as text, to send to whoever is helping you.
 
 The check also shows how your ID ends, and how each friend's ends. Compare them with your friend: if the ending next to their name isn't the one their own check shows as theirs, one of you added a different copy of harmonie. On iPhone, Safari and the Home Screen app are separate copies.
+
+## Microphone and camera
+
+If harmonie can't use your microphone or camera, the call still starts. You can hear and see the others, and harmonie says what's wrong and how to fix it. Once you've fixed it, press **Try again** in that message, or the microphone or camera button in the call.
+
+- **Not allowed:**
+  - On a computer, click the icon left of the address bar and allow the microphone and camera.
+  - On iPhone and iPad, in Safari: tap **aA** in the address bar → **Website Settings**, and set **Microphone** and **Camera** to **Allow**. For harmonie on your Home Screen, open the **Settings** app → **Safari** → **Microphone** and **Camera**, and choose **Ask** or **Allow**. If it still doesn't ask, close harmonie completely and open it again.
+  - On Android, tap the icon left of the address → **Permissions**, and allow the microphone and camera. If Chrome itself isn't allowed, open the **Settings** app → **Apps** → **Chrome** → **Permissions**.
+- **Busy:** another app or tab is using it, such as a phone call or another video call. Close that, then try again.
+- **Not found:** no microphone or camera is connected. On a computer, also check **Settings → Sound & video** in harmonie.
+- **Inside another app** (a link opened from Instagram, Snapchat or Messenger, for example): those built-in browsers often can't use the microphone or camera. Open harmonie in Safari or Chrome itself.
 
 ## Your password
 
@@ -166,7 +193,7 @@ Then in harmonie, open **Settings → Privacy → Connection → Introduction se
 
 ## Optional: a relay for calls
 
-When your networks don't allow a direct connection, messages still get through the introduction server, but calls don't. A relay (TURN) server fixes that: it passes the call along, still encrypted.
+When your networks don't allow a direct connection, calls go through the introduction server, at lower quality (see [Calls through the server](#calls-through-the-server)). A relay (TURN) server gives them full quality: it passes the call along, still encrypted.
 
 harmonie doesn't come with one, because the free relays that PeerJS used to provide have stopped working. You can:
 
@@ -183,7 +210,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 - **There are no usernames or accounts.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key.
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
 - **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds.
-- **Calls** connect everyone to everyone, so they work best with up to about 6 people.
+- **Calls** connect everyone to everyone, so they work best with up to about 6 people, or two or three when the call goes through the server.
 - **Choosing a speaker** works in Chrome, Edge and other Chromium browsers on computers.
   - **iPhone and iPad** don't let websites choose the speaker: choose it in Control Centre instead.
   - **Firefox** may ask first: in **Settings → Sound & video**, press **Choose a speaker** and pick one in Firefox's own window.
@@ -199,6 +226,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/net.js` | Connections, identity checks, delivery, the outbox and the server route |
 | `js/relay.js` | End-to-end encryption for the server route |
 | `js/call.js` | Voice and video calls |
+| `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
 | `js/store.js` | Encrypted storage, your password and identity keys |
 | `js/ui.js` | Small helpers: icons, toasts, sheets and sounds |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installing as an app |

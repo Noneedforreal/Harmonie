@@ -58,6 +58,23 @@ export async function unseal(key, sid, n, more, c) {
   return new Uint8Array(pt);
 }
 
+// A call's sound and picture: the same keys, with a counter of their own and
+// nonces of their own (first byte 1), so they never meet a frame's nonce.
+function mediaNonce(n) {
+  const v = nonce(n);
+  v[0] = 1;
+  return v;
+}
+const mediaBound = (sid, n) => te.encode(`${sid}|media|${n}`);
+export async function sealMedia(key, sid, n, bytes) {
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: mediaNonce(n), additionalData: mediaBound(sid, n) }, key, bytes);
+  return b64(new Uint8Array(ct));
+}
+export async function unsealMedia(key, sid, n, c) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: mediaNonce(n), additionalData: mediaBound(sid, n) }, key, unb64(c));
+  return new Uint8Array(pt);
+}
+
 // A packet as bytes: the number of parts, their lengths, its JSON, then any
 // binary parts (pieces of a file) as they are, so they aren't encoded twice.
 export function pack(p) {

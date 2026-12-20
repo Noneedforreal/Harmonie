@@ -31,7 +31,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 7;
+const VERSION = 8;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -77,7 +77,7 @@ function routeNote(pid) {
   const n = known(pid) || 'them';
   switch (net.route(pid)) {
     case 'direct': return 'Connected directly.';
-    case 'relay': return `Your networks don’t allow a direct connection to ${n} right now, so messages go through the introduction server, end-to-end encrypted: it can’t read them. Calls need a direct connection.`;
+    case 'relay': return `Your networks don’t allow a direct connection to ${n} right now, so messages and calls go through the introduction server, end-to-end encrypted: it can’t read them. Calls this way have lower quality.`;
     case 'away': return `${cap(n)}’s harmonie isn’t open right now.`;
   }
   return net.status === 'online' && wanted().includes(pid) ? `Trying to reach ${n}…` : '';
@@ -191,8 +191,9 @@ async function main() {
   net.on('ready', onReady);
   net.on('acked', onAcked);
   net.on('call', mc => rtc.incoming(mc));
+  net.on('media', (pid, bytes) => rtc.mediaIn(pid, bytes));
   net.on('progress', onProgress);
-  net.on('route', () => paint('top', 'feed', 'stage', 'home'));
+  net.on('route', pid => { paint('top', 'feed', 'stage', 'home'); rtc.routeChanged(pid); });
   net.on('held', () => paint('feed'));
   net.start({ id: me0.id, pub: keys.pub, wanted, blocked: pid => S.blocked.includes(pid), server: serverOpts });
   paint('all');
@@ -213,7 +214,7 @@ async function stalePage() {
   if (html === VERSION && css === VERSION) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
-  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/ui.js'];
+  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -469,7 +470,8 @@ function wanted() {
 
 // Public STUN servers tell a device its address as the internet sees it. The
 // relay (TURN) servers PeerJS used to offer stopped working in 2026, so a relay
-// for calls only comes from Settings; messages fall back to the server route.
+// for calls only comes from Settings; messages and calls fall back to the
+// server route.
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }];
 function serverOpts() {
   const o = {}, s = S.settings.server, t = S.settings.turn;
@@ -1107,9 +1109,29 @@ const callHooks = {
   announce: (cid, inCall) => announce(cid, inCall),
   changed: () => paint('stage', 'banner', 'dock', 'top'),
   warn: t => toast(t),
+  noMedia: (kind, e, joining, retry) => toast((joining ? 'You joined to listen only. ' : '') + mediaHelp(kind, e),
+    { key: 'nomedia', ms: 15000, ...(retry ? { action: 'Try again', onAction: retry } : {}) }),
   talk: map => { for (const [pid, on] of Object.entries(map)) $(`#stage [data-tile="${pid}"]`)?.classList.toggle('talk', on); },
   needsTap: () => toast('Tap anywhere to turn on call sound', { action: 'Turn on', onAction: () => {} }),
 };
+
+// Why the microphone or camera can't be used, and what to do about it.
+function mediaHelp(kind, e) {
+  const what = kind === 'cam' ? 'camera' : 'microphone', What = cap(what), ua = navigator.userAgent, name = e?.name || '';
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  const inApp = /FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Line\/|MicroMessenger|LinkedInApp|Pinterest|GSA\//i.test(ua);
+  if (!navigator.mediaDevices?.getUserMedia || inApp) return `This browser can’t use your ${what}. Open harmonie in ${ios ? 'Safari' : 'Chrome'} itself, not inside another app.`;
+  if (['NotAllowedError', 'SecurityError', 'PermissionDeniedError'].includes(name)) {
+    // Safari won't ask again in the same page after a no: then only reopening helps.
+    return `harmonie isn’t allowed to use your ${what}. ` + (ios
+      ? `In Safari, tap aA in the address bar → Website Settings → ${What} → Allow. For harmonie on your Home Screen: Settings → Safari → ${What} → Ask or Allow. Then try again (if it doesn’t ask, reopen harmonie).`
+      : (android ? `Tap the icon left of the address → Permissions → ${What} → Allow.`
+        : `Click the icon left of the address bar and allow the ${what}.`) + ' Then try again.');
+  }
+  if (['NotFoundError', 'OverconstrainedError', 'DevicesNotFoundError'].includes(name)) return `No ${what} found on this device.`;
+  if (['NotReadableError', 'TrackStartError', 'AbortError'].includes(name)) return `Your ${what} is busy: another app or tab is using it (a phone call?). Close that, then try again.`;
+  return `Could not use your ${what}.`;
+}
 
 function callSince(cid) {
   let s = rtc.call.conv === cid ? rtc.call.since : Infinity;
@@ -1273,11 +1295,12 @@ async function joinCall(cid, video) {
   watchCall(cid);
 }
 
-// Calls need a direct connection. With someone we only reach through the
-// server, try for one now, and if the call still can't connect, say why.
+// Calls go direct where they can, else through the server (call.js). With
+// someone we only reach through the server, try for a direct connection now,
+// and if after a while the call reaches them neither way, say why.
 let callWatchT = 0;
 const unreachable = cid => [...(S.calls[cid]?.keys() || []), ...rtc.call.peers.keys()]
-  .filter(p => p !== me() && !rtc.streamOf(p) && net.route(p) === 'relay');
+  .filter(p => p !== me() && !rtc.streamOf(p) && !rtc.viaServerOf(p) && net.route(p) === 'relay');
 function watchCall(cid) {
   for (const p of others(S.convs[cid] || { members: [] })) if (net.route(p) === 'relay') net.poke(p);
   clearTimeout(callWatchT);
@@ -1286,8 +1309,11 @@ function watchCall(cid) {
     paint('stage');
     const stuck = [...new Set(unreachable(cid))];
     if (!stuck.length) return;
-    toast(`Your network and ${listNames(stuck)}’s don’t allow a direct connection, which calls need. Messages still work. A relay (TURN) server fixes calls.`,
-      { ms: 12000, action: 'Settings', onAction: () => settingsSheet('privacy', 'connection') });
+    // Calls through the server came with version 8.
+    const old = stuck.filter(p => (contact(p)?.app || 0) < 8);
+    if (old.length) { toast(`There’s no direct connection with ${listNames(old)}, and calls through the server need a newer harmonie. Ask ${old.length > 1 ? 'them' : firstName(nameOf(old[0]))} to close harmonie completely and open it again.`, { ms: 14000 }); return; }
+    toast(`Your network and ${listNames(stuck)}’s don’t allow a direct connection, and the call couldn’t go through the server either. Messages still work.`,
+      { ms: 12000, action: 'Check connection', onAction: () => settingsSheet('privacy', 'connection') });
   }, 15000);
 }
 
@@ -1541,21 +1567,26 @@ function renderStage() {
     }
     const mine = pid === me();
     const m = mine ? rtc.media() : S.calls[cid]?.get(pid)?.m || {};
-    const stream = rtc.streamOf(pid);
+    const stream = rtc.streamOf(pid), via = !mine && !stream ? rtc.viaServerOf(pid) : null;
     const v = t.querySelector('video');
-    const vid = !!(stream && (m.cam || m.scr));
+    const vid = !!((stream || via?.picture) && (m.cam || m.scr));
     if (v.srcObject !== stream) v.srcObject = stream;
-    if (vid && v.paused) v.play().catch(() => {});
+    if (stream && vid && v.paused) v.play().catch(() => {});
+    // Through the server, their picture comes as pictures drawn on a canvas.
+    const rv = t.querySelector('canvas.rv');
+    if (via && rv !== via.canvas) { rv?.remove(); t.prepend(via.canvas); } else if (!via && rv) rv.remove();
+    t.classList.toggle('via', !!via);
     t.classList.toggle('vid', vid);
     t.classList.toggle('scr', !!m.scr);
     t.classList.toggle('mirror', mine && !!m.cam && !m.scr && rtc.call.facing !== 'environment');
-    t.classList.toggle('wait', !mine && !stream);
+    t.classList.toggle('wait', !mine && !stream && !via);
     if (m.scr && !sharer) sharer = pid;
     const c = contact(pid), key = `${dn(c)}|${c?.color}|${c?.avatar?.length}`;
     const who = t.querySelector('.who');
     if (who.dataset.k !== key) { who.innerHTML = avatar(c, 96); who.dataset.k = key; }
-    const stuck = !stream && net.route(pid) === 'relay' && now() - rtc.call.since > 14000;
-    t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : stuck ? ' · no direct connection' : ' · connecting…');
+    const stuck = !stream && !via && net.route(pid) === 'relay' && now() - rtc.call.since > 14000;
+    const how = via ? (net.route(pid) === 'relay' ? ' · through the server' : '') : stuck ? ' · no direct connection' : ' · connecting…';
+    t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : how);
     t.querySelector('.badges').innerHTML = m.mic === false ? icon('micOff') : '';
   }
   tiles.classList.toggle('spot', !!sharer);
@@ -2939,7 +2970,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
       <details class="adv" id="connBox"><summary>Connection</summary>
         <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly. Where a network doesn’t allow that, messages go through the server instead, still end-to-end encrypted.</p>
-        <p class="sub">Calls always need a direct connection. On networks that block one (often phone networks), a relay (TURN) server makes calls work: enter one you have an account with.</p>
+        <p class="sub">Calls are best over a direct connection. On networks that block one (often phone networks), calls go through the server at lower quality, unless you enter a relay (TURN) server you have an account with.</p>
         <div class="field"><label for="sServer">Introduction server</label><input class="input" id="sServer" placeholder="Default: the free PeerJS server" value="${esc(serverUrl())}"><small>Friends must use the same one. Your invite link carries it.</small></div>
         <div class="field"><label for="sTurn">Relay (TURN) server, for strict networks</label><input class="input" id="sTurn" placeholder="turn:turn.example.com:3478" value="${esc(s.turn?.urls || '')}"></div>
         <div class="rowx"><input class="input" id="sTurnU" placeholder="Username" aria-label="Relay username" value="${esc(s.turn?.username || '')}"><input class="input" id="sTurnP" placeholder="Password" aria-label="Relay password" type="password" value="${esc(s.turn?.credential || '')}"></div>

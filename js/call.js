@@ -3,14 +3,17 @@
 // people inside connect to the newcomer one by one.
 
 import * as net from './net.js';
+import * as M from './media.js';
 import { audioCtx } from './ui.js';
 import { sleep } from './store.js';
+import { pack, unpack } from './relay.js';
 
 export const call = {
   conv: null, since: 0, local: null,
   mic: true, cam: false, scr: false, silent: false, facing: 'user',
   micTrack: null, blank: null, camTrack: null, scrTrack: null,
-  peers: new Map(), // pid -> { mc, stream, audio, an, t }
+  peers: new Map(),   // pid -> { mc, stream, audio, an, t }: the direct media connections
+  relayed: new Map(), // pid -> M.Player: their sound and picture through the server
 };
 
 /* ---------- devices ----------
@@ -62,9 +65,13 @@ export async function switchMic(id = prefs.mic) {
   prefs.mic = id;
   if (!call.conv || !call.local) return;
   let t;
-  try { t = await openMic(id); } catch { H.warn('Could not use that microphone'); return; }
+  try { t = await openMic(id); } catch (e) { H.noMedia('mic', e, false, () => switchMic(id)); return; }
+  useMic(t);
+}
+function useMic(t) {
   if (!call.local) { t.stop(); return; }
   const old = call.micTrack;
+  if (call.silent) call.mic = true;
   t.enabled = call.mic;
   for (const x of call.local.getAudioTracks()) call.local.removeTrack(x);
   call.local.addTrack(t);
@@ -82,8 +89,8 @@ async function swapCam(get) {
   if (!call.local || !call.cam) return;
   call.camTrack?.stop();
   let t;
-  try { t = await get(); } catch {
-    H.warn('Could not use that camera');
+  try { t = await get(); } catch (e) {
+    H.noMedia('cam', e);
     call.camTrack = null;
     call.cam = false;
     if (!call.scr) setVideo(call.blank);
@@ -107,7 +114,13 @@ export async function flipCam() {
 }
 
 let H = {};
-export const init = hooks => { H = hooks; setInterval(mesh, 2500); };
+export const init = hooks => {
+  H = hooks;
+  setInterval(mesh, 2500);
+  setInterval(relayTick, 100);
+  // Phones only let sound start after a touch: any touch during a call will do.
+  addEventListener('pointerdown', () => { if (call.conv) { try { audioCtx(); } catch {} } }, { capture: true });
+};
 export const media = () => ({ mic: call.mic && !call.silent, cam: call.cam, scr: call.scr });
 export const canShare = () => !!navigator.mediaDevices?.getDisplayMedia && !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 // Someone's sound and picture, once the connection to them actually carries
@@ -137,7 +150,7 @@ export async function join(conv, { video = false } = {}) {
   joining = conv;
   try { audioCtx(); } catch {}
   let mic = null;
-  try { mic = (await openMic()) || null; } catch { H.warn('No microphone access, so you joined to listen only'); }
+  try { mic = (await openMic()) || null; } catch (e) { H.noMedia('mic', e, true, () => toggleMic()); }
   if (joining !== conv) { mic?.stop(); return; }
   joining = null;
   const local = new MediaStream();
@@ -148,6 +161,8 @@ export async function join(conv, { video = false } = {}) {
   if (blank) local.addTrack(blank);
   Object.assign(call, { conv, since: Date.now(), local, micTrack: mic, blank, mic: true, cam: false, scr: false, camTrack: null, scrTrack: null, facing: 'user' });
   call.peers.clear();
+  for (const rx of call.relayed.values()) rx.close();
+  call.relayed.clear();
   if (video) await toggleCam(true, true);
   startMeter();
   H.announce(conv, true);
@@ -162,6 +177,10 @@ export function leave() {
   call.conv = null;
   for (const p of [...call.peers.values()]) closePeer(p);
   call.peers.clear();
+  stopSending();
+  for (const rx of call.relayed.values()) rx.close();
+  call.relayed.clear();
+  metAt.clear();
   for (const t of [call.micTrack, call.blank, call.camTrack, call.scrTrack]) t?.stop();
   Object.assign(call, { local: null, micTrack: null, blank: null, camTrack: null, scrTrack: null, cam: false, scr: false, mic: true });
   stopMeter();
@@ -169,9 +188,15 @@ export function leave() {
   H.changed();
 }
 
-export function toggleMic() {
+export async function toggleMic() {
   if (!call.conv) return;
-  if (call.silent) { H.warn('No microphone available'); return; }
+  // No microphone yet (refused, or none): ask again, it may be allowed now.
+  if (call.silent) {
+    let t;
+    try { t = await openMic(); } catch (e) { H.noMedia('mic', e, false, () => toggleMic()); return; }
+    if (call.conv) useMic(t); else t.stop();
+    return;
+  }
   call.mic = !call.mic;
   if (call.micTrack) call.micTrack.enabled = call.mic;
   H.announce(call.conv, true);
@@ -195,7 +220,7 @@ export async function toggleCam(force, quiet) {
   if (on === call.cam) return;
   if (on) {
     let t;
-    try { t = await openCam(); } catch { H.warn('No camera access'); return; }
+    try { t = await openCam(); } catch (e) { H.noMedia('cam', e, false, () => toggleCam(true)); return; }
     call.facing = 'user';
     if (!call.local) { t.stop(); return; }
     call.camTrack = t;
@@ -330,6 +355,112 @@ export function mesh() {
   }
 }
 
+/* ---------- through the server ----------
+   Without a direct connection between two devices, the call's sound and
+   picture go through the server instead (media.js), until a direct media
+   connection comes up. */
+
+let cap = null, grab = null, sentAt = 0, outQ = 0, busy = false, wantedAt = 0;
+const theirOpus = new Map(); // pid -> whether their browser decodes Opus
+const metAt = new Map();     // pid -> when they turned up in this call
+
+// Everyone in the call without a media connection of their own: those we reach
+// only through the server, and, after a few seconds, those whose call
+// connection doesn't come up even though messages go directly (then the
+// sound and picture go along with the messages).
+function viaServer() {
+  if (!call.conv || !call.local) return [];
+  const now = Date.now();
+  return [...H.parts(call.conv)].filter(pid => {
+    if (pid === H.me || call.peers.get(pid)?.up) return false;
+    if (!metAt.has(pid)) metAt.set(pid, now);
+    const r = net.route(pid);
+    return r === 'relay' || (r === 'direct' && now - metAt.get(pid) > 8000);
+  });
+}
+
+// Messages found a direct way to them: try the call's own connection now too.
+export function routeChanged(pid) {
+  const p = call.peers.get(pid);
+  if (!call.conv || !call.local || p?.up || net.route(pid) !== 'direct' || !H.parts(call.conv).has(pid)) return;
+  if (p && Date.now() - p.t < 3000) return;
+  if (p) { call.peers.delete(pid); closePeer(p); }
+  if (H.me < pid) dial(pid);
+}
+
+async function relayTick() {
+  if (busy) return;
+  if (!call.conv) { if (cap || grab) stopSending(); return; }
+  busy = true;
+  try { await relayStep(); } catch (e) { console.warn('harmonie: call through the server', e); } finally { busy = false; }
+}
+
+async function relayStep() {
+  const now = Date.now();
+  // Their side: sound or picture that started or stopped changes their tile.
+  for (const [pid, rx] of call.relayed) {
+    const shown = rx.live() && !call.peers.get(pid)?.up, pic = shown && rx.picture();
+    if (shown !== rx.shown || pic !== rx.pic) { rx.shown = shown; rx.pic = pic; H.changed(); }
+    if (now - rx.at > 20000) { rx.close(); call.relayed.delete(pid); }
+  }
+  // Our side.
+  const to = viaServer();
+  if (!to.length) { if (now - wantedAt > 4000) stopSending(); return; }
+  wantedAt = now;
+  if (!cap && call.micTrack && !call.silent) { cap = new M.Capture(); cap.start(call.micTrack).catch(() => {}); }
+  cap?.use(call.micTrack);
+  cap?.mute(!call.mic || call.silent);
+  const vt = call.scr ? call.scrTrack : call.cam ? call.camTrack : null;
+  if (vt && !grab) grab = new M.Grabber();
+  grab?.use(vt);
+  const can = await M.opus();
+  cap?.codec(can.enc && to.every(pid => theirOpus.get(pid)));
+  // A packet every 200 ms, less often with more people to send to (the
+  // server takes about ten messages a second), and once a second with
+  // nothing to say (so they know we're there).
+  const quiet = !vt && (!cap || !call.mic || call.silent);
+  const every = quiet ? 1000 : Math.min(600, 200 * to.length);
+  if (now - sentAt < every - 30) return;
+  sentAt = now;
+  const a = cap?.take() || null;
+  const room = net.mediaRoom() - 400 - (a ? a.d.length + 8 * (a.l?.length || 0) : 0);
+  const p = vt && room > 2000 ? await grab.grab(Math.min(room, 7000), !!call.scr) : null;
+  if (!call.conv) return;
+  const bytes = pack({ v: 1, cv: call.conv, q: ++outQ, o: can.dec ? 1 : 0, a, p });
+  for (const pid of to) net.sendMedia(pid, bytes);
+}
+
+function stopSending() {
+  cap?.stop();
+  cap = null;
+  grab?.stop();
+  grab = null;
+}
+
+// A packet of their sound and picture, through the server.
+export function mediaIn(pid, bytes) {
+  if (!call.conv || !call.local) return;
+  let pkt;
+  try { pkt = unpack(bytes); } catch { return; }
+  if (!pkt || pkt.v !== 1 || pkt.cv !== call.conv || !H.allowed(pid, call.conv)) return;
+  theirOpus.set(pid, pkt.o === 1);
+  if (call.peers.get(pid)?.up) return; // the direct connection carries the call now
+  H.saw(pid, call.conv);
+  let rx = call.relayed.get(pid);
+  if (!rx) { rx = new M.Player(); call.relayed.set(pid, rx); }
+  rx.push(pkt);
+  if (!rx.shown) { rx.shown = true; H.changed(); }
+  if (rx.ctx.state !== 'running' && !rx.asked) { rx.asked = true; H.needsTap?.(); }
+}
+
+// Their sound and picture through the server, while that's how they reach us.
+export function viaServerOf(pid) {
+  const rx = call.relayed.get(pid);
+  if (!rx || !rx.live() || call.peers.get(pid)?.up) return null;
+  return { canvas: rx.canvas, picture: rx.picture(), stats: rx.stats };
+}
+export const sending = () => ({ to: viaServer(), sound: !!cap && !cap.muted, opus: !!cap?.useOpus, picture: !!grab?.track });
+
 /* ---------- verifying media connections ----------
    The data channel to each friend is already authenticated. Over it, both
    sides compare the DTLS fingerprints of their media connection; a mismatch
@@ -391,6 +522,7 @@ function startMeter() {
     };
     feel(H.me, call.mic ? localAn : null);
     for (const p of call.peers.values()) feel(p.pid, p.an);
+    for (const [pid, rx] of call.relayed) if (rx.live() && !call.peers.get(pid)?.up) feel(pid, rx.an);
     H.talk?.(talk);
   }, 120);
 }

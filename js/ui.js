@@ -235,7 +235,8 @@ export const audioCtx = () => {
     ac = new (window.AudioContext || window.webkitAudioContext)();
     if (sinkId) ac.setSinkId?.(sinkId).catch(() => {});
   }
-  if (ac.state === 'suspended') ac.resume().catch(() => {});
+  // Safari says 'interrupted' after a phone call or another app took the sound.
+  if (ac.state === 'suspended' || ac.state === 'interrupted') ac.resume().catch(() => {});
   return ac;
 };
 // Sounds follow the speaker chosen in Settings, where the browser allows it.
