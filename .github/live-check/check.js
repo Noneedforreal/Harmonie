@@ -336,6 +336,13 @@ async function shot(u, what) {
   fs.mkdirSync(SHOTS, { recursive: true });
   const file = path.join(SHOTS, `${String(++shots).padStart(2, '0')}-${u.name}-${what}.png`);
   await u.page.screenshot({ path: file }).then(() => log(`  screenshot ${path.basename(file)}`), e => log(`  no screenshot of ${u.name}: ${e.message.split('\n')[0]}`));
+  // With [shots] in the commit message, WebKit's screenshots also go into the
+  // log as text, for when the run's files can't be downloaded.
+  if (process.env.SHOTS_IN_LOG === 'true' && u.ctx.browser()?.browserType().name() === 'webkit') {
+    const b = await u.page.screenshot({ type: 'jpeg', quality: 75, scale: 'css' }).catch(() => null);
+    const t = b ? b.toString('base64') : '';
+    for (let i = 0; i < t.length; i += 6000) console.log(`SHOT ${path.basename(file, '.png')} ${i / 6000} ${t.slice(i, i + 6000)}`);
+  }
 }
 
 // The call screen (v9): it fits on the screen, covers the app, rings, and the

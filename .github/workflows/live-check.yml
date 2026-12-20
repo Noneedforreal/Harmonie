@@ -45,6 +45,8 @@ jobs:
           npx playwright install --with-deps chromium webkit
       - name: Check the live site through the public PeerJS server
         run: node .github/live-check/check.js
+        env:
+          SHOTS_IN_LOG: ${{ contains(github.event.head_commit.message, '[shots]') }}
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4
