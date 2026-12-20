@@ -5,6 +5,8 @@
 const { chromium, webkit, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
 
 const LIVE = process.env.LIVE_URL || 'https://pinkbingojam-hub.github.io/harmonie/';
 // For trying the check itself against a local copy and a local PeerJS server.
@@ -69,14 +71,17 @@ async function user(browser, name, opts, { block = true, grant = false } = {}) {
   if (grant) {
     await ctx.grantPermissions(['microphone', 'camera']).then(() => log(`${name}: microphone and camera allowed`), e => log(`${name}: can't allow the microphone and camera here (${e.message.split('\n')[0]})`));
   }
-  const page = await ctx.newPage();
-  const notes = [];
-  page.on('pageerror', e => notes.push(`pageerror: ${e.message}`));
+  const u = { name, ctx, page: await ctx.newPage(), notes: [] };
+  wire(u, u.page);
+  return u;
+}
+// What goes wrong in a page goes into its user's notes.
+function wire(u, page) {
+  page.on('pageerror', e => u.notes.push(`pageerror: ${e.message}`));
   page.on('console', m => {
     const t = m.text();
-    if (['error', 'warning'].includes(m.type()) || /harmonie/i.test(t)) notes.push(`console.${m.type()}: ${t.slice(0, 300)}`);
+    if (['error', 'warning'].includes(m.type()) || /harmonie/i.test(t)) u.notes.push(`console.${m.type()}: ${t.slice(0, 300)}`);
   });
-  return { name, ctx, page, notes };
 }
 
 async function traceStatus(page) {
@@ -104,6 +109,7 @@ async function stuck(page) {
   })).catch(e => ({ error: e.message.split('\n')[0] }));
 }
 
+const pwOf = u => 'live check ' + u.name;
 async function onboard(u, url) {
   const { page, name } = u;
   await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -113,11 +119,11 @@ async function onboard(u, url) {
   }
   await page.waitForTimeout(300); // it puts the cursor in the name field itself
   await traceStatus(page);
-  const pw = 'live check ' + name;
+  const pw = pwOf(u);
   await page.fill('#helloName', name);
   await page.fill('#helloPw', pw);
   await page.fill('#helloPw2', pw);
-  await page.check('#helloStay');
+  if (u.stay !== false) await page.check('#helloStay');
   await page.click('#helloGo');
   await page.waitForSelector('#shell:not([hidden])', { timeout: 30000 });
   const t = Date.now();
@@ -494,6 +500,227 @@ async function crossedRequests(C, D) {
   await say(C, D, 'Finally!');
 }
 
+/* ---------- waking a closed harmonie (v10) ---------- */
+
+const RELAY = process.env.RELAY_URL || 'https://harmonie-push.pinkbingojam.workers.dev/';
+const ORIGIN = new URL(LIVE).origin;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, ms, what) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(300)) if (await fn()) return;
+  throw new Error(`${what}: nothing within ${ms / 1000} s`);
+}
+
+// The push relay on Cloudflare: it answers, takes requests from harmonie's
+// pages only, sends to the browsers' push services only, and passes on what
+// they answer.
+async function relayCheck() {
+  const ask = async (what, init = {}) => {
+    const r = await fetch(RELAY, { ...init, headers: { Origin: ORIGIN, ...init.headers } });
+    const text = (await r.text()).slice(0, 200).replace(/\s+/g, ' ').trim();
+    const allow = r.headers.get('access-control-allow-origin');
+    log(`${what}: ${r.status}${text ? ` "${text}"` : ''}${allow ? `, allows ${allow}` : ''}`);
+    return { status: r.status, text, allow, headers: r.headers.get('access-control-allow-headers') || '' };
+  };
+  const ready = await ask('GET');
+  if (ready.status !== 200 || !/ready/.test(ready.text)) throw new Error('the relay isn’t ready');
+  const pre = await ask('what a browser asks before sending (CORS preflight)', { method: 'OPTIONS', headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-push-to,x-push-auth,x-push-ttl,x-push-urgency,x-push-topic' } });
+  if (pre.status !== 204 || pre.allow !== ORIGIN || !/X-Push-Topic/i.test(pre.headers)) throw new Error('the relay doesn’t let harmonie’s pages send');
+  const other = await ask('a request from another site', { method: 'POST', headers: { Origin: 'https://example.com', 'X-Push-To': 'https://fcm.googleapis.com/fcm/send/x' } });
+  if (other.status !== 403) throw new Error('the relay takes requests from other sites');
+  const away = await ask('a request to send somewhere that isn’t a push service', { method: 'POST', headers: { 'X-Push-To': 'https://example.com/inbox', 'X-Push-Auth': 'vapid t=a.b.c, k=d' } });
+  if (away.status !== 400) throw new Error('the relay sends to places that aren’t push services');
+  // Signed as harmonie signs (RFC 8292), for an address Google's push service
+  // doesn't have: its own answer should come back.
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { x, y } = publicKey.export({ format: 'jwk' });
+  const k = Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]).toString('base64url');
+  const part = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: 'https://fcm.googleapis.com', exp: Math.floor(Date.now() / 1000) + 3600, sub: LIVE })}`;
+  const sig = crypto.sign('sha256', Buffer.from(jwt), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  const fcm = await ask('a signed request for an address Google’s push service doesn’t have', { method: 'POST', headers: { 'X-Push-To': 'https://fcm.googleapis.com/fcm/send/harmonie-live-check-no-such-address', 'X-Push-Auth': `vapid t=${jwt}.${sig}, k=${k}`, 'X-Push-TTL': '0' } });
+  if (fcm.status === 502 || /^(X-Push|Only harmonie|Too big|Use POST)/.test(fcm.text)) throw new Error('no answer from Google’s push service came back through the relay');
+}
+
+// A browser with a profile of its own, as people have. (Playwright's usual
+// browsers are like private windows, which Chrome gives no push.) Google
+// Chrome if it's installed, with notifications allowed for harmonie.
+async function ownBrowser(name, opts, { stay = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `harmonie-${name}-`));
+  const o = { ...opts, headless: !process.env.DISPLAY, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] };
+  let ctx = null, kind = '';
+  for (const channel of ['chrome', 'chromium']) {
+    try {
+      ctx = await chromium.launchPersistentContext(dir, { ...o, channel });
+      kind = channel === 'chrome' ? 'Google Chrome' : 'Chromium';
+      break;
+    } catch (e) { log(`${name}: can’t start ${channel}: ${e.message.split('\n')[0]}`); }
+  }
+  if (!ctx) throw new Error(`${name}: no browser`);
+  await ctx.grantPermissions(['notifications', 'microphone', 'camera', 'clipboard-read', 'clipboard-write'], { origin: ORIGIN });
+  await ctx.addInitScript(WATCH);
+  // A blank tab, so Chrome keeps running when harmonie is closed, as on a phone.
+  const blank = ctx.pages()[0] || await ctx.newPage();
+  const cdp = await ctx.newCDPSession(blank);
+  await cdp.send('ServiceWorker.enable').catch(() => {});
+  const u = { name, ctx, page: await ctx.newPage(), notes: [], stay, cdp };
+  wire(u, u.page);
+  const ua = await u.page.evaluate(() => navigator.userAgent);
+  log(`${name}: ${kind} ${(/Chrome\/([\d.]+)/.exec(ua) || [])[1] || '?'}, ${o.headless ? 'headless' : 'on a virtual screen'}`);
+  return u;
+}
+
+// The notifications harmonie's service worker has up on u's device. (Chrome
+// stops the worker when it's idle: then it's started first.)
+async function shown(u) {
+  for (let i = 0; i < 4; i++) {
+    const w = u.ctx.serviceWorkers().filter(s => s.url().startsWith(LIVE)).at(-1);
+    const list = w && await Promise.race([
+      w.evaluate(async () => (await self.registration.getNotifications()).map(n => ({ title: n.title, body: n.body, tag: n.tag, actions: n.actions.map(a => a.title) }))),
+      wait(3000).then(() => null),
+    ]).catch(() => null);
+    if (list) return list;
+    await u.cdp.send('ServiceWorker.startWorker', { scopeURL: LIVE }).catch(() => {});
+    await wait(1000);
+  }
+  return null;
+}
+async function waitShown(u, test, ms, what) {
+  let list = null;
+  for (const end = Date.now() + ms; Date.now() < end; await wait(400)) {
+    list = await shown(u);
+    const n = (list || []).find(test);
+    if (n) return n;
+  }
+  throw new Error(`${u.name}: ${what} wasn’t shown within ${ms / 1000} s (shown: ${JSON.stringify(list)})`);
+}
+const showing = n => `"${n.title}: ${n.body}"${n.actions.length ? ` with ${n.actions.join(' and ')}` : ''}`;
+
+// What u's harmonie asked the relay, and what it answered.
+function watchRelay(u) {
+  u.relayed = [];
+  u.page.on('response', r => { if (r.url().startsWith(RELAY) && r.request().method() === 'POST') u.relayed.push(r.status()); });
+}
+async function relayed(u, n, what) {
+  await until(() => u.relayed.length >= n, 20000, `${u.name}'s push for ${what}`);
+  const status = u.relayed[n - 1];
+  if (status !== 201) throw new Error(`${u.name}'s push for ${what}: the relay answered ${status}`);
+}
+
+async function settingsTab(u, tab) {
+  await u.page.evaluate(() => document.querySelector('#dock .self')?.click());
+  await u.page.waitForSelector('.menu, .sheet.settings', { timeout: 5000 });
+  if (await u.page.$('.menu')) await u.page.click('.menu :text("All settings")');
+  await u.page.click(`.sheet.settings [data-tab="${tab}"]`);
+}
+// The connection check, as people run it: its lines, and the report it copies.
+async function connCheck(u) {
+  await settingsTab(u, 'privacy');
+  await u.page.click('.sheet.settings #connBox summary');
+  await u.page.click('.sheet.settings [data-x="check"]');
+  await u.page.waitForFunction(() => !document.querySelector('.sheet.conncheck li.wait'), null, { timeout: 60000 });
+  const lines = await u.page.$$eval('.sheet.conncheck li', l => l.map(li => `${li.className}: ${li.innerText.replace(/\s+/g, ' ').trim()}`));
+  await u.page.click('.sheet.conncheck [data-x="copy"]');
+  await u.page.waitForSelector('.toast:has-text("Report copied")', { timeout: 5000 }).catch(() => {});
+  const report = await u.page.evaluate(() => navigator.clipboard.readText()).catch(e => `(no report: ${e.message.split('\n')[0]})`);
+  await u.page.keyboard.press('Escape');
+  return { lines, report };
+}
+
+// Friends. Omar turns notifications on, tries Send a test, and closes harmonie.
+// Nina writes, then calls and hangs up: Omar's Chrome gets each from Google's
+// push service through the relay, and shows it. Nina closes harmonie too, and
+// when Omar opens his, the message and the missed call are in the chat.
+async function wakeByPush(A, B) {
+  watchRelay(A);
+  watchRelay(B);
+  const { idA, idB } = await befriend(A, B);
+  const dm = 'd:' + [idA, idB].sort().join('~');
+
+  // Omar's Chrome gets a push address from Google.
+  await B.page.click('#top [data-home]:visible', { timeout: 3000 }).catch(() => {});
+  await B.page.click('.nudge [data-act="notifyon"]');
+  let t = Date.now(), host = null;
+  while (!host && Date.now() - t < 60000) {
+    host = await B.page.evaluate(async () => {
+      const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+      return s ? new URL(s.endpoint).host : null;
+    }).catch(() => null);
+    if (!host) await wait(500);
+  }
+  const said = (await toasts(B)).join(' / ');
+  if (!host) throw new Error(`${B.name}: no push address after 60 s${said ? ` (${said})` : ''}`);
+  log(`${B.name}: notifications on, push address from ${host} after ${since(t)}${said ? ` (${said})` : ''}`);
+
+  // Send a test, from Settings: from his page, through the relay and Google, to his Chrome.
+  await settingsTab(B, 'av');
+  await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
+  t = Date.now();
+  await B.page.click('#pushNote [data-x="pushtest"]');
+  await relayed(B, 1, 'Send a test');
+  const nt = await waitShown(B, n => n.tag === 'test', 30000, 'the test notification');
+  log(`${B.name}: Send a test came back as ${showing(nt)} after ${since(t)}`);
+  await B.page.keyboard.press('Escape');
+
+  const cb = await connCheck(B);
+  log(`${B.name}'s connection check:\n      ${cb.lines.join('\n      ')}`);
+  if (!cb.lines.some(l => /^ok: Notifications when harmonie is closed: on\./.test(l))) throw new Error(`${B.name}'s connection check doesn't say notifications when closed are on`);
+  const ca = await connCheck(A);
+  const about = ca.report.split('\n').find(l => l.includes(`…${idB.slice(-5)} `)) || '';
+  log(`${A.name}'s report on ${B.name}: ${about || ca.report}`);
+  if (!/can wake them/.test(about)) throw new Error(`${A.name} can't wake ${B.name}`);
+
+  // Omar closes harmonie.
+  await wait(400);
+  await B.page.close();
+  t = Date.now();
+  const gone = await A.page.waitForSelector(`#dock .f[data-open="${idB}"]:not(.on)`, { timeout: 30000 }).then(() => true, () => false);
+  log(`${B.name} closed harmonie; ${A.name} sees him ${gone ? `offline after ${since(t)}` : 'online still, after 30 s'}`);
+
+  // Nina writes.
+  await A.page.click(`#dock .f[data-open="${idB}"]`);
+  const text = `Are you there, ${B.name}? (sent while your harmonie was closed)`;
+  t = Date.now();
+  await A.page.fill('#text', text);
+  await A.page.click('#sendBtn');
+  await relayed(A, 1, 'the message');
+  const nm = await waitShown(B, n => n.tag === dm && n.body.includes('Are you there'), 60000, 'the message');
+  log(`${A.name} → ${B.name}: ${showing(nm)}, ${since(t)} after it was sent`);
+  if (nm.title !== A.name) throw new Error(`the notification is titled "${nm.title}"`);
+
+  // Nina calls, and hangs up after it has rung on his device.
+  t = Date.now();
+  await A.page.click('#top [data-act="call"]');
+  await relayed(A, 2, 'the call');
+  const nc = await waitShown(B, n => n.tag === 'call:' + dm, 60000, 'the call');
+  log(`${A.name} calls ${B.name}: ${showing(nc)}, ${since(t)} after the call began`);
+  if (!/Incoming voice call/.test(nc.body) || nc.actions.length !== 2) throw new Error(`the call notification: ${showing(nc)}`);
+  await wait(2000);
+  t = Date.now();
+  await A.page.click('#stage [data-call="leave"]');
+  await relayed(A, 3, 'the missed call');
+  const nx = await waitShown(B, n => n.tag === dm && /Missed voice call/.test(n.body), 60000, 'the missed call');
+  const left = (await shown(B) || []).filter(n => n.tag === 'call:' + dm).length;
+  log(`${A.name} hung up: ${B.name}'s Chrome shows ${showing(nx)} ${since(t)} later${left ? `, and the call still (${left})` : ', and the call is gone'}`);
+  if (left) throw new Error('the call notification stayed');
+
+  // Nina closes harmonie; Omar opens his: it's all there.
+  await wait(400);
+  await A.page.close();
+  B.page = await B.ctx.newPage();
+  wire(B, B.page);
+  await B.page.goto(LIVE, { waitUntil: 'domcontentloaded' });
+  await B.page.waitForSelector('#auth:not([hidden])', { timeout: 30000 });
+  await B.page.fill('#authPw', pwOf(B));
+  await B.page.click('#authGo');
+  await B.page.waitForSelector('#shell:not([hidden])', { timeout: 30000 });
+  await traceStatus(B.page);
+  await B.page.click(`#dock .f[data-open="${idA}"]`);
+  t = Date.now();
+  await B.page.waitForFunction(() => /Are you there/.test(document.querySelector('#feed')?.textContent || '') && /Missed voice call from/.test(document.querySelector('#feed')?.textContent || ''), null, { timeout: 30000 });
+  log(`${B.name} opened harmonie with ${A.name} gone: the message and the missed call are in the chat`);
+  await shot(B, 'after-push');
+}
+
 (async () => {
   const res = await fetch(LIVE + 'index.html', { cache: 'no-store' });
   const html = await res.text();
@@ -503,7 +730,12 @@ async function crossedRequests(C, D) {
   const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
   async function run(title, make, fn) {
     log(`=== ${title}`);
-    const users = await make();
+    let users;
+    try { users = await make(); } catch (e) {
+      results.push(`FAIL ${title}: ${e.message.split('\n')[0]}`);
+      log(`FAILED: ${e.message.split('\n')[0]}`);
+      return;
+    }
     const t = Date.now();
     try {
       await fn(...users);
@@ -512,8 +744,19 @@ async function crossedRequests(C, D) {
       results.push(`FAIL ${title}: ${e.message.split('\n')[0]}`);
       log(`FAILED: ${e.message.split('\n')[0]}`);
     }
-    for (const u of users) await state(u);
+    for (const u of users) if (!u.page.isClosed()) await state(u); else for (const n of u.notes.slice(-40)) log(`  ${u.name}: ${n}`);
     for (const u of users) await u.ctx.close().catch(() => {});
+  }
+  async function step(title, fn) {
+    log(`=== ${title}`);
+    const t = Date.now();
+    try {
+      await fn();
+      results.push(`PASS ${title} (${since(t)})`);
+    } catch (e) {
+      results.push(`FAIL ${title}: ${e.message.split('\n')[0]}`);
+      log(`FAILED: ${e.message.split('\n')[0]}`);
+    }
   }
 
   const desk = { viewport: { width: 1280, height: 820 } };
@@ -522,6 +765,9 @@ async function crossedRequests(C, D) {
   const android = { ...devices['Pixel 7'] };
   delete android.defaultBrowserType;
 
+  await step('the push relay on Cloudflare', relayCheck);
+  await run('waking a closed harmonie by push (Chrome, Google’s push service, the relay)',
+    async () => [await ownBrowser('Nina', desk), await ownBrowser('Omar', android, { stay: false })], wakeByPush);
   await run('invite link, no direct connection possible (two phones on mobile data)',
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
   await run('crossed friend requests, no direct connection possible',

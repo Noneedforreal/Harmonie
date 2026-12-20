@@ -43,8 +43,12 @@ jobs:
           npm init -y > /dev/null
           npm install --no-audit --no-fund playwright@1.63.0
           npx playwright install --with-deps chromium webkit
+          # Waking a closed harmonie by push needs Google Chrome (Chromium has no
+          # Google push service). The runners usually have it.
+          command -v google-chrome || npx playwright install --with-deps chrome
       - name: Check the live site through the public PeerJS server
-        run: node .github/live-check/check.js
+        # On a virtual screen, so Chrome runs as on a computer.
+        run: xvfb-run -a node .github/live-check/check.js
         env:
           SHOTS_IN_LOG: ${{ contains(github.event.head_commit.message, '[shots]') }}
       - name: Keep the screenshots
