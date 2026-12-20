@@ -37,6 +37,7 @@ const ICONS = {
   shrink: P('M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7'),
   headset: P('M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z'),
   bell: P('M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0'),
+  chat: P('M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z'),
   bellOff: P('M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0M3 3l18 18'),
   file: P('M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'),
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>' + P('M21 15l-5-5L5 21'),
@@ -244,17 +245,22 @@ export function setSoundSink(id) {
   sinkId = id || '';
   if (ac?.setSinkId && ac.sinkId !== sinkId) ac.setSinkId(sinkId).catch(() => {});
 }
-export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine', dest = null } = {}) {
+// at: when to start, on the sound clock (default now). hold: seconds at full
+// volume before fading. force: lay it out even while sound is still locked, to
+// start with the first tap (sounds that only make sense now leave it off).
+export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine', dest = null, at = 0, hold = 0, force = false } = {}) {
   try {
     const a = audioCtx();
-    if (a.state !== 'running' || !snd.vol) return;
-    let t = a.currentTime + 0.02;
+    if ((a.state !== 'running' && !force) || !snd.vol) return;
+    let t = (at || a.currentTime) + 0.02;
+    const peak = vol * snd.vol * 1.25;
     for (const f of freqs) {
       const o = a.createOscillator(), g = a.createGain();
       o.type = type;
       o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol * snd.vol * 1.25, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.015);
+      if (hold) g.gain.setValueAtTime(peak, t + 0.015 + hold);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       o.connect(g).connect(dest || a.destination);
       o.start(t);
@@ -264,11 +270,12 @@ export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine',
   } catch {}
 }
 // A major chord runs through every sound: it is called harmonie, after all.
+// Ringtones: [name, notes, how they sound, seconds from one ring to the next].
 export const RINGS = {
-  harmonie: ['Harmonie', [523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.06, type: 'triangle' }],
-  bright: ['Bright', [784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.05 }],
-  soft: ['Soft', [392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.07 }],
-  classic: ['Classic', [1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.022, type: 'square' }],
+  harmonie: ['Harmonie', [523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.42, hold: 0.08, type: 'triangle' }, 2.6],
+  bright: ['Bright', [784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.42, hold: 0.05 }, 2.2],
+  soft: ['Soft', [392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.42, hold: 0.12 }, 3],
+  classic: ['Classic', [1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.25, hold: 0.03, type: 'square' }, 2.4],
 };
 export const PINGS = {
   chime: ['Chime', [987.8, 1318.5], { dur: 0.16, gap: 0.07, vol: 0.04 }],
@@ -296,19 +303,94 @@ export async function testSpeaker(id) {
   tone([523.3, 659.3, 784, 1046.5], { dur: 0.5, gap: 0.16, vol: 0.07, dest });
   setTimeout(() => { el.pause(); el.srcObject = null; }, 1600);
 }
-addEventListener('pointerdown', () => { try { audioCtx(); } catch {} }, { once: true, capture: true });
+// Browsers allow sound only after a tap or a key press. Wake it on each one,
+// because iPhones don't count every kind of touch, and they pause sound again
+// after a phone call or when harmonie goes to the background.
+let warm = false;
+const wake = () => {
+  try {
+    const a = audioCtx();
+    // Older iPhones also want something actually played during the tap.
+    if (!warm && a.state !== 'running') {
+      const b = a.createBufferSource();
+      b.buffer = a.createBuffer(1, 1, 22050);
+      b.connect(a.destination);
+      b.start(0);
+    }
+    if (a.state === 'running') warm = true;
+  } catch {}
+};
+for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) addEventListener(ev, wake, { capture: true, passive: true });
+export const soundReady = () => ac?.state === 'running';
+
+/* ---------- ringing ---------- */
+
+// The ringtone, the ringback while calling, and the call-waiting beep are laid
+// out on the sound card's own clock for the next minute, so they keep their
+// rhythm when the browser slows the timers of a page in the background. If
+// sound is still locked, they start with the first tap.
+const LOOPS = {
+  back: [[440, 554.4], { dur: 1.2, gap: 0, vol: 0.03, hold: 0.7 }, 4],
+  wait: [[784, 784], { dur: 0.18, gap: 0.3, vol: 0.08, hold: 0.08 }, 5],
+};
+let loop = null;
+export function startLoop(kind) {
+  stopLoop();
+  try {
+    const a = audioCtx(), bus = a.createGain();
+    bus.connect(a.destination);
+    const [, f, o, every] = kind === 'ring' ? (RINGS[snd.ring] || RINGS.harmonie) : [0, ...LOOPS[kind]];
+    const t0 = a.currentTime + 0.05;
+    for (let k = 0; k * every < 60; k++) tone(f, { ...o, dest: bus, at: t0 + k * every, force: true });
+    loop = { kind, bus };
+  } catch {}
+}
+// Stops the sound that is looping, or only a sound of one kind.
+export function stopLoop(kind) {
+  if (!loop || (kind && loop.kind !== kind)) return;
+  const { bus } = loop;
+  loop = null;
+  try {
+    bus.gain.setTargetAtTime(0, bus.context.currentTime, 0.02);
+    setTimeout(() => bus.disconnect(), 250);
+  } catch {}
+}
+export const looping = () => loop?.kind || '';
 
 /* ---------- system notifications ---------- */
 
-export async function notify(title, body, tag) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const opts = { body, tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { tag } };
+// o: body, tag, icon, silent, sticky (stays until answered), actions, renotify.
+// Returns whether one was shown.
+const shown = new Set();
+export async function showNote(title, o = {}) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const opts = {
+    body: o.body || '', tag: o.tag || '', renotify: !!o.tag && o.renotify !== false, silent: !!o.silent,
+    requireInteraction: !!o.sticky, icon: o.icon || 'icons/icon-192.png', badge: 'icons/badge-96.png',
+    timestamp: Date.now(), data: { tag: o.tag || '' },
+  };
+  if (o.vibrate && !o.silent) opts.vibrate = o.vibrate;
   try {
     const reg = await navigator.serviceWorker?.getRegistration?.();
-    if (reg) return reg.showNotification(title, opts);
+    if (reg?.active) {
+      await reg.showNotification(title, o.actions ? { ...opts, actions: o.actions } : opts);
+      return true;
+    }
   } catch {}
   try {
     const n = new Notification(title, opts);
-    n.onclick = () => { window.focus(); dispatchEvent(new CustomEvent('harmonie:open', { detail: tag })); n.close(); };
+    shown.add(n);
+    n.onclose = () => shown.delete(n);
+    n.onclick = () => { window.focus(); dispatchEvent(new CustomEvent('harmonie:open', { detail: o.tag })); n.close(); };
+    return true;
+  } catch { return false; }
+}
+// Takes away the notifications with this tag (all of harmonie's without one).
+export async function clearNotes(tag) {
+  if (!('Notification' in window)) return;
+  for (const n of shown) if (!tag || n.tag === tag) n.close();
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration?.();
+    for (const n of (await reg?.getNotifications?.(tag ? { tag } : {})) || []) n.close();
   } catch {}
 }

@@ -8,8 +8,8 @@ import * as net from './net.js';
 import * as rtc from './call.js';
 import {
   $, $$, esc, icon, avatar, COLORS, safeColor, safeImg, initials, fmtTime, fmtDay, ago, fmtDur, fmtClock,
-  fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx, notify,
-  audioCtx, setSounds, setSoundSink, RINGS, PINGS, preview, testSpeaker,
+  fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx,
+  showNote, clearNotes, startLoop, stopLoop, audioCtx, setSounds, setSoundSink, RINGS, PINGS, preview, testSpeaker,
 } from './ui.js';
 import qrcode from '../vendor/qrcode.mjs';
 
@@ -26,12 +26,12 @@ const S = {
   typing: {},        // conversation id -> Map(pid -> until)
   reply: null, edit: null, tray: [],
   limit: 120, newFrom: 0, stageFull: false,
-  progress: {}, ring: null, clock: 0, drafts: {},
+  progress: {}, ring: null, dialing: null, clock: 0, drafts: {},
 };
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 8;
+const VERSION = 9;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -412,6 +412,7 @@ const nameHint = q => (q.get('n') || '').replace(/[\u0000-\u001f\u007f]/g, '').t
 // Safari on an iPhone or iPad, rather than harmonie opened from the Home Screen.
 const iosBrowser = () => (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
   && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+const iPad = () => /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function linkFriend() { const id = linkParams().get('add'); return ID_RE.test(id || '') ? id : null; }
 function serverUrl() {
   const s = S.settings.server;
@@ -454,6 +455,8 @@ function handleHash() {
   if (takeServerFromLink(false)) net.boot();
   const id = linkFriend();
   if (id) addFriend(id, nameHint(linkParams()), linkKey(linkParams()));
+  const open = linkParams().get('open');
+  if (open) setTimeout(() => openFromTag(open), 0);
   history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -547,6 +550,7 @@ async function onPacket(pid, d) {
     case 'conv': return gotConv(pid, d);
     case 'call': return gotCall(pid, d);
     case 'decline': return gotDecline(pid, d);
+    case 'ringing': return gotRinging(pid, d);
     case 'creact':
       if (rtc.call.conv === d.conv && reactOk(d.e) && S.calls[d.conv]?.has(pid)) floatEmoji(pid, d.e);
       return;
@@ -689,11 +693,104 @@ async function gotMsg(pid, d) {
 
 function alertMsg(cv, m, looking) {
   if (cv.muted) return;
-  if (S.settings.sounds && !(looking && document.hasFocus() && nearBottom())) sfx.msg();
-  if (!looking || !document.hasFocus()) {
-    const who = nameOf(m.from);
-    notify(cv.kind === 'dm' ? who : `${who} in ${convName(cv)}`, snippet(m), cv.id);
+  const who = nameOf(m.from), title = cv.kind === 'dm' ? who : `${who} in ${convName(cv)}`;
+  // Out of sight: a notification, which comes with the system's own sound.
+  if (!front() && notify(title, S.settings.preview ? snippet(m) : 'New message', cv.id, { icon: photoOf(m.from) })) return;
+  if (S.settings.sounds && !(looking && front() && nearBottom())) sfx.msg();
+  if (!looking && document.visibilityState === 'visible') popMsg(cv, m, title);
+}
+
+/* ---------- notifications and pop-ups ---------- */
+
+const front = () => document.visibilityState === 'visible' && document.hasFocus();
+const notesOn = () => !!S.settings.notify && 'Notification' in window && Notification.permission === 'granted';
+const photoOf = pid => safeImg(contact(pid)?.avatar) || undefined;
+// A system notification, if they are on. Says whether one was shown.
+function notify(title, body, tag, o = {}) {
+  if (!notesOn()) return false;
+  showNote(title, { body, tag, silent: !S.settings.sounds, ...o });
+  return true;
+}
+async function turnOnNotes() {
+  const p = await Promise.resolve(Notification.requestPermission()).catch(() => 'denied');
+  const s = S.settings;
+  s.notify = p === 'granted';
+  if (p !== 'default') s.noteAsked = true;
+  save('settings');
+  paint('home');
+  const sw = $('#sNotify');
+  if (sw) sw.checked = s.notify;
+  if (p === 'granted') toast('Notifications are on. harmonie shows them while it’s open in the background.', { ms: 6000 });
+  else if (p === 'denied') toast('Notifications are blocked for harmonie in your browser settings', { ms: 6000 });
+}
+// On the home screen until they say yes or not now.
+function noteCard() {
+  const s = S.settings;
+  if (s.noteAsked || s.notify) return '';
+  if (!('Notification' in window)) {
+    if (!iosBrowser()) return '';
+    return `<section class="nudge" aria-label="Notifications">
+      <span class="nudge-i">${icon('bell')}</span>
+      <div class="nudge-t"><b>Want notifications on this ${iPad() ? 'iPad' : 'iPhone'}?</b><p>Add harmonie to your Home Screen (Share, then Add to Home Screen) and open it from there. ${iPad() ? 'iPads' : 'iPhones'} only allow notifications for apps on the Home Screen.</p></div>
+      <div class="nudge-b"><button class="btn sm" data-act="notifyno">Got it</button></div>
+    </section>`;
   }
+  if (Notification.permission === 'denied') return '';
+  return `<section class="nudge" aria-label="Notifications">
+    <span class="nudge-i">${icon('bell')}</span>
+    <div class="nudge-t"><b>Know when friends write or call</b><p>Get a notification while harmonie is open in the background.</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="notifyon">Turn on</button><button class="btn sm" data-act="notifyno">Not now</button></div>
+  </section>`;
+}
+
+// A message in a chat that isn't open, while harmonie is in front: a banner at
+// the top for a few seconds. Tap it to open the chat; swipe it up to dismiss.
+let popT = 0;
+function popMsg(cv, m, title) {
+  let el = $('#pop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pop';
+    el.className = 'pop';
+    el.addEventListener('click', e => {
+      const go = !e.target.closest('.pop-x') && el.dataset.for;
+      hidePop();
+      if (go) openConv(go);
+    });
+    el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.pop-in')) { e.preventDefault(); e.target.click(); } });
+    el.addEventListener('pointerenter', () => clearTimeout(popT));
+    el.addEventListener('pointerleave', () => { clearTimeout(popT); popT = setTimeout(hidePop, 2500); });
+    let y0 = null;
+    el.addEventListener('pointerdown', e => { y0 = e.clientY; });
+    el.addEventListener('pointermove', e => {
+      if (y0 === null) return;
+      const dy = Math.min(0, e.clientY - y0);
+      el.style.transform = dy ? `translateY(${dy}px)` : '';
+      if (dy < -36) { y0 = null; el.style.transform = ''; hidePop(); }
+    });
+    for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { y0 = null; el.style.transform = ''; });
+  }
+  const host = $('#toasts');
+  if (el.parentNode !== host) host.prepend(el);
+  el.dataset.for = cv.id;
+  el.innerHTML = `<div class="pop-in" role="button" tabindex="0" aria-label="${esc(title)}: ${esc(snippet(m))}. Open the chat">
+      ${avatar(contact(m.from), 40)}
+      <span class="tx"><b>${esc(title)}</b><small>${esc(snippet(m))}</small></span>
+    </div>
+    <button class="pop-x" aria-label="Dismiss">${icon('x')}</button>`;
+  el.classList.remove('out', 'in');
+  void el.offsetWidth;
+  el.classList.add('in');
+  clearTimeout(popT);
+  popT = setTimeout(hidePop, 5500);
+}
+function hidePop(cid) {
+  const el = $('#pop');
+  if (!el || (cid && el.dataset.for !== cid)) return;
+  clearTimeout(popT);
+  delete el.dataset.for;
+  el.classList.add('out');
+  setTimeout(() => { if (!el.dataset.for) el.remove(); }, 260);
 }
 
 async function gotFile(pid, d) {
@@ -920,6 +1017,7 @@ const markReadSoon = () => { clearTimeout(readT); readT = setTimeout(markRead, 3
 function markRead() {
   const cv = cur();
   if (!cv || document.visibilityState !== 'visible') return;
+  if (S.settings.notify) clearNotes(cv.id);
   let changed = false;
   if (cv.unread) { cv.unread = 0; changed = true; }
   const last = msgsOf(cv.id).filter(m => m.from !== me() && !m.sys).at(-1)?.ts || 0;
@@ -1152,7 +1250,7 @@ function announce(cid, inCall) {
     announced[cid] = inCall;
     if (S.settings.sounds) (inCall ? sfx.join : sfx.leave)();
   }
-  if (!inCall) clearTimeout(noAnswerT);
+  if (!inCall) { clearTimeout(noAnswerT); stopDialing(); }
   callLog(cid, me());
   checkState(true);
 }
@@ -1177,6 +1275,7 @@ function gotCall(pid, d) {
   if (d.in) {
     const isNew = !map.has(pid), wasActive = callActive(cid);
     map.set(pid, { m: cleanMedia(d.m), since: Math.min(num(d.since) || now(), now()) });
+    if (S.dialing?.conv === cid && S.dialing.pid === pid) stopDialing();
     if (isNew && !wasActive) callStarted(cid, pid, num(d.since));
     else if (isNew && rtc.call.conv === cid && S.settings.sounds) sfx.join();
   } else {
@@ -1202,16 +1301,12 @@ function dropFromCall(cid, pid) {
   callLog(cid, pid);
 }
 
+// A call that just started rings. One that has been going on for a while
+// doesn't: the banner above the chat offers to join it.
 function callStarted(cid, pid, since) {
   const cv = S.convs[cid];
   if (!cv || rtc.call.conv === cid || cv.muted) return;
-  const fresh = !since || now() - since < 60000;
-  if (cv.kind === 'dm') { if (fresh) ring(cid, pid); return; }
-  if (!fresh) return;
-  // When this chat is open, the banner above it already offers Join.
-  if (S.conv !== cid) toast(`${nameOf(pid)} started a call in ${convName(cv)}`, { action: 'Join', ms: 12000, onAction: () => joinCall(cid, false) });
-  if (S.settings.sounds) sfx.join();
-  notify(convName(cv), `${nameOf(pid)} started a call`, cid);
+  if (!since || now() - since < 60000) ring(cid, pid);
 }
 
 function gotDecline(pid, d) {
@@ -1223,33 +1318,95 @@ function gotDecline(pid, d) {
   }
 }
 
+/* ---------- ringing ---------- */
+
+// An incoming call fills the screen and rings until it is answered, declined
+// or given up on after 45 seconds. Out of sight, a notification rings too.
+const QUICK = ['Can’t talk right now. I’ll call you back.', 'I’ll call you back in a few minutes.', 'Can you write instead?'];
 function ring(cid, from) {
   if (S.ring) return;
-  const c = contact(from);
-  const el = sheet(`
-    <div class="incoming">
-      <div class="pulse">${avatar(c, 104)}</div>
-      <h2>${esc(nameOf(from))}</h2>
-      <p>is calling you</p>
-      <div class="callrow">
-        <button class="cbig red" data-x="no" aria-label="Decline">${icon('hangup')}</button>
-        <button class="cbig green" data-x="yes" aria-label="Answer">${icon('phone')}</button>
-        <button class="cbig green" data-x="video" aria-label="Answer with video">${icon('video')}</button>
+  const cv = S.convs[cid], c = contact(from), group = cv.kind === 'group';
+  const video = !!S.calls[cid]?.get(from)?.m?.cam, busy = !!rtc.call.conv;
+  const who = nameOf(from), img = safeImg(c?.avatar);
+  const what = group ? `${firstName(who)} started a call` : `harmonie ${video ? 'video' : 'voice'} call`;
+  const el = document.createElement('div');
+  el.className = 'callin';
+  el.style.setProperty('--c', safeColor(c?.color));
+  el.setAttribute('role', 'alertdialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'ciName');
+  el.setAttribute('aria-describedby', 'ciWhat');
+  el.innerHTML = `${img ? `<div class="ci-bg" style="background-image:url('${img}')"></div>` : ''}
+    <div class="ci-in">
+    <div class="ci-body">
+      <p class="ci-what" id="ciWhat">${icon(group ? 'users' : video ? 'video' : 'phone')}${esc(what)}</p>
+      <div class="ci-av"><i></i><i></i><i></i>${group ? convAv(cv, 132) : avatar(c, 132)}</div>
+      <h2 id="ciName">${esc(group ? convName(cv) : who)}</h2>
+      <p class="ci-sub">${busy ? 'Answering ends the call you’re in' : group ? 'Join the call?' : video ? 'wants to see you' : 'is calling you'}</p>
+    </div>
+    <div class="ci-foot">
+      ${group ? '' : `<button class="ci-msg" data-x="msg" aria-expanded="false">${icon('chat')}Reply with a message</button>
+      <div class="ci-quick" hidden>${QUICK.map((q, i) => `<button data-q="${i}">${esc(q)}</button>`).join('')}<button data-q="write">Write your own…</button></div>`}
+      <div class="ci-acts">
+        <span><button class="cbig red" data-x="no" aria-label="${group ? 'Not now' : 'Decline'}">${icon(group ? 'x' : 'hangup')}</button><small aria-hidden="true">${group ? 'Not now' : 'Decline'}</small></span>
+        <span><button class="cbig green" data-x="yes" aria-label="${group ? 'Join' : 'Answer'}">${icon('phone')}</button><small aria-hidden="true">${group ? 'Join' : 'Answer'}</small></span>
+        <span><button class="cbig green" data-x="video" aria-label="${group ? 'Join' : 'Answer'} with video">${icon('video')}</button><small aria-hidden="true">Video</small></span>
       </div>
-    </div>`, { cls: 'ringing', onClose: () => stopRing(false, false) });
+    </div>
+    </div>`;
   el.addEventListener('click', e => {
-    const b = e.target.closest('[data-x]');
-    if (!b) return;
-    if (b.dataset.x === 'no') stopRing(false, true);
-    else joinCall(cid, b.dataset.x === 'video');
+    const q = e.target.closest('[data-q]');
+    if (q) { quickReply(cid, q.dataset.q); return; }
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (x === 'no') stopRing(false, true);
+    else if (x === 'yes' || x === 'video') joinCall(cid, x === 'video');
+    else if (x === 'msg') {
+      const box = el.querySelector('.ci-quick'), b = el.querySelector('.ci-msg');
+      box.hidden = !box.hidden;
+      el.classList.toggle('quick', !box.hidden);
+      b.setAttribute('aria-expanded', !box.hidden);
+      if (!box.hidden) box.querySelector('button').focus();
+    }
   });
+  el.addEventListener('keydown', e => {
+    // Escape only silences it here, without telling the caller no.
+    if (e.key === 'Escape') { e.stopPropagation(); stopRing(false, false); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...el.querySelectorAll('button')].filter(b => b.offsetParent), i = f.indexOf(document.activeElement);
+    if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f.at(e.shiftKey ? -1 : 0).focus(); }
+  });
+  closeMenu();
+  document.body.append(el);
+  for (const id of ['#shell', '#layer']) $(id).inert = true;
+  requestAnimationFrame(() => el.querySelector('[data-x=yes]').focus({ preventScroll: true }));
+  const sound = busy ? 'wait' : 'ring';
   S.ring = {
-    conv: cid, from,
-    timer: setInterval(() => S.settings.sounds && sfx.ring(), 2600),
+    conv: cid, from, el, video, sound, flash: false, n: 0,
+    title: group ? `📞 Call in ${convName(cv)}` : `📞 ${who} is calling…`,
+    timer: setInterval(ringTick, 1300),
     until: setTimeout(() => stopRing(true, false), 45000),
   };
-  if (S.settings.sounds) sfx.ring();
-  notify(`${nameOf(from)} is calling`, 'Open harmonie to answer', cid);
+  if (S.settings.sounds) startLoop(sound);
+  ringTick();
+  // Their screen then says Ringing…
+  if (!group) net.send(from, { t: 'ringing', conv: cid });
+  if (!front()) {
+    notify(group ? convName(cv) : who, group ? `${who} started a call` : `Incoming ${video ? 'video' : 'voice'} call`, 'call:' + cid, {
+      sticky: true, icon: photoOf(from), vibrate: [500, 250, 500, 250, 500],
+      actions: [{ action: 'answer', title: group ? 'Join' : 'Answer' }, { action: 'decline', title: group ? 'Not now' : 'Decline' }],
+    });
+  }
+}
+
+// Flashes the tab title, and buzzes phones that can, in time with the ring.
+function ringTick() {
+  const r = S.ring;
+  if (!r) return;
+  r.flash = !r.flash;
+  updateTitle();
+  if (r.n++ % 2 === 0 && document.visibilityState === 'visible' && navigator.userActivation?.hasBeenActive !== false) {
+    try { navigator.vibrate?.([500, 250, 500]); } catch {}
+  }
 }
 
 function stopRing(missed, declined) {
@@ -1258,13 +1415,60 @@ function stopRing(missed, declined) {
   S.ring = null;
   clearInterval(r.timer);
   clearTimeout(r.until);
-  if (declined) net.send(r.from, { t: 'decline', conv: r.conv });
-  if (missed) {
-    sysMsg(r.conv, `Missed call from ${nameOf(r.from)}`, 'missed');
-    const cv = S.convs[r.conv];
-    if (cv && S.conv !== r.conv) { cv.unread = (cv.unread || 0) + 1; save('convs'); updateTitle(); }
+  stopLoop(r.sound);
+  try { navigator.vibrate?.(0); } catch {}
+  for (const id of ['#shell', '#layer']) $(id).inert = false;
+  r.el.classList.add('out');
+  setTimeout(() => r.el.remove(), 220);
+  clearNotes('call:' + r.conv);
+  const cv = S.convs[r.conv];
+  if (cv?.kind === 'dm') {
+    if (declined) net.send(r.from, { t: 'decline', conv: r.conv });
+    if (missed) {
+      sysMsg(r.conv, `Missed call from ${nameOf(r.from)}`, 'missed');
+      if (S.conv !== r.conv || document.visibilityState !== 'visible') { cv.unread = (cv.unread || 0) + 1; save('convs'); }
+      if (!front()) notify(nameOf(r.from), `Missed ${r.video ? 'video' : 'voice'} call`, r.conv, { icon: photoOf(r.from) });
+    }
   }
-  closeSheet();
+  updateTitle();
+  paint('dock', 'home');
+}
+
+// Declines with a ready-made message, or opens the chat to write one.
+async function quickReply(cid, q) {
+  stopRing(false, true);
+  const cv = S.convs[cid];
+  if (!cv) return;
+  if (q === 'write') { openConv(cid); setTimeout(() => $('#text')?.focus(), 80); return; }
+  await post(cv, { text: QUICK[+q] });
+  toast(`Sent: ${QUICK[+q]}`);
+}
+
+// Answer or decline from the call's notification, or open what one is about.
+function fromNote(d) {
+  const tag = d?.open, act = d?.act;
+  if (typeof tag !== 'string') return;
+  if (!tag.startsWith('call:')) { openFromTag(tag); return; }
+  const cid = tag.slice(5), ringing = S.ring?.conv === cid;
+  if (act === 'decline') { if (ringing) stopRing(false, true); return; }
+  if (act === 'answer' && (ringing || callActive(cid))) { joinCall(cid, false); return; }
+  if (!ringing) openFromTag(cid);
+}
+
+// Calling someone: their tile says Calling… until their harmonie rings, then
+// Ringing…, with a soft ringback, until they answer.
+function gotRinging(pid, d) {
+  const g = S.dialing;
+  if (!g || g.conv !== d.conv || g.pid !== pid || g.ringing || rtc.call.conv !== d.conv) return;
+  g.ringing = true;
+  if (S.settings.sounds) startLoop('back');
+  paint('stage');
+}
+function stopDialing() {
+  if (!S.dialing) return;
+  S.dialing = null;
+  stopLoop('back');
+  paint('stage');
 }
 
 async function startCall(video) {
@@ -1279,7 +1483,9 @@ async function startCall(video) {
   await rtc.join(cv.id, { video });
   deviceLists();
   watchCall(cv.id);
-  if (cv.kind === 'dm') {
+  if (cv.kind === 'dm' && rtc.call.conv === cv.id && !S.calls[cv.id]?.size) {
+    S.dialing = { conv: cv.id, pid: others(cv)[0], ringing: false };
+    paint('stage');
     clearTimeout(noAnswerT);
     noAnswerT = setTimeout(() => {
       if (rtc.call.conv === cv.id && !S.calls[cv.id]?.size) { rtc.leave(); toast('No answer'); }
@@ -1392,7 +1598,7 @@ function doPaint() {
 function updateTitle() {
   const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !c.declined && !S.blocked.includes(c.id)).length;
   const n = Object.values(S.convs).reduce((a, c) => a + (c.unread || 0), 0) + reqs;
-  document.title = (n ? `(${n}) ` : '') + 'harmonie';
+  document.title = S.ring?.flash ? S.ring.title : (n ? `(${n}) ` : '') + 'harmonie';
   try { (n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.())?.catch?.(() => {}); } catch {}
 }
 
@@ -1554,6 +1760,9 @@ function renderStage() {
   const tiles = st.querySelector('.tiles');
   const ids = [me(), ...rtc.call.peers.keys()];
   for (const p of S.calls[cid]?.keys() || []) if (!ids.includes(p)) ids.push(p);
+  // The person being called, until they answer.
+  const dial = S.dialing?.conv === cid && !ids.includes(S.dialing.pid) ? S.dialing.pid : null;
+  if (dial) ids.push(dial);
   for (const t of [...tiles.children]) if (!ids.includes(t.dataset.tile)) t.remove();
   let sharer = null;
   for (const pid of ids) {
@@ -1580,12 +1789,14 @@ function renderStage() {
     t.classList.toggle('scr', !!m.scr);
     t.classList.toggle('mirror', mine && !!m.cam && !m.scr && rtc.call.facing !== 'environment');
     t.classList.toggle('wait', !mine && !stream && !via);
+    t.classList.toggle('dialing', pid === dial);
     if (m.scr && !sharer) sharer = pid;
     const c = contact(pid), key = `${dn(c)}|${c?.color}|${c?.avatar?.length}`;
     const who = t.querySelector('.who');
     if (who.dataset.k !== key) { who.innerHTML = avatar(c, 96); who.dataset.k = key; }
     const stuck = !stream && !via && net.route(pid) === 'relay' && now() - rtc.call.since > 14000;
-    const how = via ? (net.route(pid) === 'relay' ? ' · through the server' : '') : stuck ? ' · no direct connection' : ' · connecting…';
+    const how = pid === dial ? (S.dialing.ringing ? ' · ringing…' : ' · calling…')
+      : via ? (net.route(pid) === 'relay' ? ' · through the server' : '') : stuck ? ' · no direct connection' : ' · connecting…';
     t.querySelector('.name').textContent = mine ? 'You' : nameOf(pid) + (stream ? '' : how);
     t.querySelector('.badges').innerHTML = m.mic === false ? icon('micOff') : '';
   }
@@ -1596,7 +1807,7 @@ function renderStage() {
   const cols = sharer ? Math.max(1, n - 1) : bestCols(n, W, H), rem = sharer ? 0 : n % cols;
   tiles.style.setProperty('--cols', cols * 2);
   [...tiles.children].forEach((t, i) => { t.style.gridColumn = rem && i === n - rem ? `${cols - rem + 1} / span 2` : ''; });
-  st.querySelector('.stage-top').innerHTML = `<span class="dot live"></span><span>${esc(convName(S.convs[cid]))}</span><span class="tm" data-since="${callSince(cid)}"></span><span>· ${n} ${n === 1 ? 'person' : 'people'}</span>`;
+  st.querySelector('.stage-top').innerHTML = `<span class="dot live"></span><span>${esc(convName(S.convs[cid]))}</span><span class="tm" data-since="${callSince(cid)}"></span><span>· ${n - (dial ? 1 : 0)} ${n - (dial ? 1 : 0) === 1 ? 'person' : 'people'}</span>`;
   const md = rtc.media();
   st.querySelector('.controls').innerHTML = `
     <button class="cb ${md.mic ? '' : 'off'}" data-call="mic" aria-label="${md.mic ? 'Mute microphone' : 'Unmute microphone'}">${icon(md.mic ? 'mic' : 'micOff')}</button>
@@ -1661,6 +1872,7 @@ function renderHome() {
       <h1>${greet}, ${esc(firstName(S.me.name))}</h1>
       <p class="sub">${esc(line)}</p>
     </header>
+    ${noteCard()}
     ${friends.length ? '' : invite}
     ${convs.length ? `<section class="recent"><h2>Conversations</h2><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
     ${friends.length ? invite : ''}
@@ -2017,6 +2229,7 @@ player.addEventListener('ended', () => { player.currentTime = 0; playing = null;
 function openConv(cid, focusId) {
   const cv = S.convs[cid];
   if (!cv) return;
+  hidePop(cid);
   if (S.conv !== cid) {
     if (S.conv && !S.edit) { S.drafts[S.conv] = $('#text').value; saveDrafts(); }
     S.conv = cid;
@@ -2834,7 +3047,7 @@ async function lockNow() {
 /* ---------- settings ---------- */
 
 const DEFAULTS = {
-  sounds: true, notify: false, receipts: true, typing: true, server: null, turn: null,
+  sounds: true, notify: false, preview: true, noteAsked: false, receipts: true, typing: true, server: null, turn: null,
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
@@ -2943,7 +3156,11 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="field"><span class="lbl">Ringtone</span>${segHtml('ring', s.ring, Object.entries(RINGS).map(([k, v]) => [k, v[0]]))}</div>
       <div class="field"><span class="lbl">New message</span>${segHtml('ping', s.ping, Object.entries(PINGS).map(([k, v]) => [k, v[0]]))}</div>
       <div class="field"><label for="sVol">Volume</label><div class="range">${icon('speaker')}<input type="range" id="sVol" min="0" max="1" step="0.05" value="${s.vol}"></div></div>
-      ${notifOk ? swHtml('sNotify', 'Notifications while harmonie is in the background', s.notify && Notification.permission === 'granted') : ''}
+      <h3>Notifications</h3>
+      ${notifOk ? swHtml('sNotify', 'Notifications for messages and calls', s.notify && Notification.permission === 'granted',
+        'While harmonie is open in another tab or app. Phones pause harmonie soon after you leave it: then nothing arrives until you open it again.')
+        + swHtml('sPreview', 'Show message text', s.preview, 'When off, a notification only says who wrote.')
+      : `<p class="note">${iosBrowser() ? `${iPad() ? 'iPads' : 'iPhones'} only allow notifications for apps on the Home Screen: in Safari, tap Share, then Add to Home Screen, and open harmonie from there.` : 'This browser can’t show notifications.'}</p>`}
     </div>
 
     <div class="pane" id="pane-look" role="tabpanel" aria-labelledby="tab-look" data-pane="look" hidden>
@@ -3089,13 +3306,13 @@ function settingsSheet(tab = 'profile', part = '') {
   $in('#sVol').addEventListener('input', e => { s.vol = +e.target.value; save('settings'); applySettings(); });
   $in('#sVol').addEventListener('change', () => sfx.msg());
   $in('#sNotify')?.addEventListener('change', async e => {
-    if (!e.target.checked) { s.notify = false; save('settings'); return; }
-    const p = await Notification.requestPermission().catch(() => 'denied');
-    s.notify = p === 'granted';
-    e.target.checked = s.notify;
-    save('settings');
-    if (!s.notify) toast('Notifications are blocked for this site in your browser settings');
+    s.noteAsked = true;
+    if (!e.target.checked) { s.notify = false; save('settings'); clearNotes(); paint('home'); return; }
+    if (Notification.permission === 'granted') { s.notify = true; save('settings'); paint('home'); return; }
+    e.target.checked = false;
+    await turnOnNotes();
   });
+  $in('#sPreview')?.addEventListener('change', e => { s.preview = e.target.checked; save('settings'); });
 
   /* chats & look */
   $in('#sEnter').addEventListener('change', e => { s.enter = e.target.checked; save('settings'); });
@@ -3277,8 +3494,8 @@ function bind() {
   holdable($('#dock'), '.f, .self', holdMenu);
   holdable($('#home'), '.crow[data-conv]', holdMenu);
 
-  addEventListener('harmonie:open', e => openFromTag(e.detail));
-  navigator.serviceWorker?.addEventListener('message', e => openFromTag(e.data?.open));
+  addEventListener('harmonie:open', e => fromNote({ open: e.detail }));
+  navigator.serviceWorker?.addEventListener('message', e => fromNote(e.data));
   setInterval(tickClocks, 1000);
   setInterval(() => paint('top', 'home'), 30000);
   addEventListener('resize', () => paint('stage'));
@@ -3341,6 +3558,8 @@ function act(a, el) {
     case 'call': return startCall(false);
     case 'video': return startCall(true);
     case 'copylink': return copy(myLink(), 'Link copied');
+    case 'notifyon': return turnOnNotes();
+    case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
     case 'sharelink': return navigator.share?.({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: myLink() }).catch(() => {});
     case 'takeover': return net.takeover();
     case 'retry': return net.boot();

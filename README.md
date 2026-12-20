@@ -9,6 +9,10 @@ No accounts, no phone numbers, and no server that keeps your messages.
 | --- | --- |
 | ![Chat on a phone](screenshots/phone-chat.png) | ![A group call that others can join](screenshots/desktop-group-call.png) |
 
+| Incoming call | A message from another chat |
+| --- | --- |
+| ![A call rings full screen, with Decline, Answer and Video buttons, and replies to send instead](screenshots/phone-incoming-call.png) | ![A message from another chat pops up at the top; tap it to open that chat](screenshots/desktop-popup.png) |
+
 | Hold a friend | Sound & video |
 | --- | --- |
 | ![Holding a friend opens a menu to message, call, rename, mute, remove or block them](screenshots/phone-hold-menu.png) | ![Settings for microphone, speaker, camera and sounds](screenshots/desktop-settings-sound.png) |
@@ -29,6 +33,8 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - typing indicators, read receipts, search and unread badges.
 - **Groups**, with names, members and their own calls.
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call.
+- **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
+- **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
 - **Joining a call that is already going:** a banner shows who is in the call, and anyone in the chat can join.
 - **Invites** by link or QR code. Whoever opens your link or scans your code becomes your friend straight away, with no request to accept.
 - **Hold a friend** in the bar or in your chat list (or right-click on a computer) for a quick menu:
@@ -40,13 +46,13 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - **Profile photos.** Upload a photo, then drag and zoom it to fit the circle. Friends who are online see it straight away, and the others the next time you connect.
 - **Settings**, in four tabs:
   - **Profile:** photo, name, status and colour.
-  - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound and volume.
+  - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound, volume, and notifications (with or without the message text).
   - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message.
   - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, and connection settings.
 - **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
 - **A connection check** that tells you, step by step, why a friend can't be reached.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
-- **Installs as an app** from the browser, with notifications while it runs in the background.
+- **Installs as an app** from the browser.
 
 ## How it works
 
@@ -108,6 +114,29 @@ If harmonie can't use your microphone or camera, the call still starts. You can 
 - **Busy:** another app or tab is using it, such as a phone call or another video call. Close that, then try again.
 - **Not found:** no microphone or camera is connected. On a computer, also check **Settings → Sound & video** in harmonie.
 - **Inside another app** (a link opened from Instagram, Snapchat or Messenger, for example): those built-in browsers often can't use the microphone or camera. Open harmonie in Safari or Chrome itself.
+
+## Notifications and ringing
+
+- **Calls ring full screen** with the ringtone chosen in **Settings → Sound & video**, and Android phones vibrate too.
+  - **Answer** or **Video** to pick up.
+  - **Decline** to say no, or **Reply with a message** to decline and send a ready reply, such as *Can’t talk right now. I’ll call you back.*
+  - On a computer, **Esc** only stops the ringing.
+  - After 45 seconds the ringing stops, and the chat shows the missed call.
+- **When you call someone**, their picture in the call says **Calling…** until their harmonie rings, then **Ringing…**, with a soft ringback tone. Both of you need version 9 for this.
+- **Group calls** ring everyone in the group. **Not now** stops the ringing, and the banner above the chat still lets you join later.
+- **A message in another chat** pops up at the top for a few seconds. Tap it to open that chat, or swipe it up to dismiss it.
+- **Notifications:** turn them on with the card on the home screen, or in **Settings → Sound & video → Notifications**.
+  - They come for messages and calls while harmonie is open but not in front: in another tab, minimised, or behind another app.
+  - On computers and Android, a call's notification has **Answer** and **Decline** buttons.
+  - Switch off **Show message text** to keep what people write off your lock screen.
+- **iPhone and iPad** only allow notifications for apps on the Home Screen. In Safari, tap **Share → Add to Home Screen**, open harmonie from there, and turn them on. The silent switch silences the ringtone, as it does for other apps.
+- **Sound needs a tap first.** Browsers only play sound once you've tapped or clicked somewhere in harmonie since opening it. Before that, a call still shows its screen, but may not ring.
+
+### When harmonie is closed
+
+Notifications and ringing only work while harmonie is running. Phones pause web apps soon after you switch away or lock the screen. After that, nothing arrives until you open harmonie again: messages arrive once you're both online, and calls are missed. On a computer, keep harmonie open in a tab, or install it as an app, and it keeps working in the background.
+
+Waking an app that isn't running needs a push service. Apple's, Google's and Microsoft's push services only take requests from a server, not from a web page. harmonie has no server of its own, so it can't wake a closed app. A small push relay, such as a free Cloudflare Worker, could do it, and may come later.
 
 ## Your password
 
@@ -228,6 +257,6 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/call.js` | Voice and video calls |
 | `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
 | `js/store.js` | Encrypted storage, your password and identity keys |
-| `js/ui.js` | Small helpers: icons, toasts, sheets and sounds |
-| `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installing as an app |
+| `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notification buttons, and installing as an app |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |
