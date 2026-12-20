@@ -22,8 +22,17 @@ jobs:
           npm install --no-audit --no-fund ws@8
       - name: Probe the public PeerJS server
         run: node .github/live-check/probe.mjs
+  push-probe:
+    # Whether web pages can send web push messages straight to the push services (CORS).
+    if: ${{ contains(github.event.head_commit.message, '[push-probe]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask the push services
+        run: node .github/live-check/push-probe.mjs
   live:
-    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[push-probe]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
