@@ -683,12 +683,23 @@ const gcmLogs = g => g.error ? '' : `; connection log: ${g.connLog || 'empty'}; 
 // What u's harmonie asked the relay, and what it answered.
 function watchRelay(u) {
   u.relayed = [];
-  u.page.on('response', r => { if (r.url().startsWith(RELAY) && r.request().method() === 'POST') u.relayed.push(r.status()); });
+  u.relayedAt = [];
+  u.page.on('response', r => {
+    if (r.url().startsWith(RELAY) && r.request().method() === 'POST') { u.relayed.push(r.status()); u.relayedAt.push(Date.now()); }
+  });
 }
-async function relayed(u, n, what) {
-  await until(() => u.relayed.length >= n, 20000, `${u.name}'s push for ${what}`);
-  const status = u.relayed[n - 1];
-  if (status !== 201) throw new Error(`${u.name}'s push for ${what}: the relay answered ${status}`);
+// The relay's answers since the i-th, with how long after t each came.
+const answers = (u, i, t) => u.relayed.slice(i).map((s, j) => `${s} at ${((u.relayedAt[i + j] - t) / 1000).toFixed(1)} s`).join(', ') || 'none';
+// The n-th push from u that went through. A friend's address that is brand new
+// can be refused at first (Google: 410 for some seconds): harmonie tries again.
+async function relayed(u, n, what, t = Date.now()) {
+  const i = u.seen || 0; // since the last look
+  const ok = () => u.relayed.filter(s => s === 201).length;
+  await until(() => ok() >= n, 45000, `${u.name}'s push for ${what}`).catch(() => {
+    throw new Error(`${u.name}'s push for ${what}: the relay answered ${answers(u, i, t)}`);
+  });
+  u.seen = u.relayed.length;
+  if (u.relayed.slice(i).some(s => s !== 201)) log(`${u.name}'s push for ${what}: the relay answered ${answers(u, i, t)}`);
 }
 
 async function settingsTab(u, tab) {
@@ -863,15 +874,21 @@ async function wakeByPush(A, B) {
   // Send a test, from Settings: from his page, through the relay and Google, to his Chrome.
   await settingsTab(B, 'av');
   await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
-  // If Google says the brand-new address doesn't exist (410), try again every
-  // 10 s for a while: is it gone, or not there yet?
-  const t0 = Date.now();
-  for (let tries = 1; ; tries++) {
-    t = Date.now();
-    await B.page.click('#pushNote [data-x="pushtest"]');
-    await until(() => B.relayed.length >= tries, 20000, `${B.name}'s push for Send a test`);
-    const st = B.relayed[tries - 1];
-    if (st === 201) { if (tries > 1) log(`${B.name}: Send a test went through on try ${tries}, ${since(t0)} after the first`); break; }
+  // Google refuses a brand-new address (410) for its first seconds: harmonie
+  // says so, and tries again for about half a minute.
+  const r0 = B.relayed.length, heard = new Set();
+  t = Date.now();
+  await B.page.click('#pushNote [data-x="pushtest"]');
+  let failed = '';
+  await until(async () => {
+    for (const x of await toasts(B).catch(() => [])) heard.add(x);
+    failed = [...heard].find(x => /didn’t go through/.test(x)) || '';
+    return failed || B.relayed.slice(r0).includes(201);
+  }, 60000, `${B.name}'s Send a test`).catch(e => { failed = e.message; });
+  const early = B.relayed.slice(r0).filter(s => s !== 201).length;
+  log(`${B.name}: Send a test: the relay answered ${answers(B, r0, t)}; harmonie said: ${[...heard].join(' / ') || 'nothing'}`);
+  if (early && !failed && ![...heard].some(x => /still setting up this device/.test(x))) throw new Error(`${B.name}: refused at first, and harmonie didn't say it was trying again`);
+  if (failed) {
     const sub = await B.page.evaluate(async () => {
       const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
       if (!s) return 'none';
@@ -880,12 +897,8 @@ async function wakeByPush(A, B) {
       return `${u.host}${u.pathname.slice(0, -tok.length)}… (${tok.length} characters, starts ${tok.slice(0, 6)}), ${s.expirationTime ? 'with an expiry' : 'with no expiry'}, ${kept === s.endpoint ? 'the one harmonie keeps' : kept ? 'NOT the one harmonie keeps' : 'harmonie keeps none'}`;
     }).catch(e => `can't tell: ${e.message.split('\n')[0]}`);
     const g = await gcm(B);
-    log(`${B.name}: Send a test, try ${tries}, ${since(t0)} after the first: the relay answered ${st}; push address ${sub}; Chrome: ${gcmSays(g)}; registered apps: ${g.apps || 'none'}; registration log: ${g.reg || 'empty'}`);
-    if (tries >= 9) throw new Error(`${B.name}'s push for Send a test: the relay answered ${st}, ${tries} times over ${since(t0)}`);
-    await B.page.keyboard.press('Escape').catch(() => {});
-    await wait(10000);
-    await settingsTab(B, 'av');
-    await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
+    log(`${B.name}: push address ${sub}; Chrome: ${gcmSays(g)}; registered apps: ${g.apps || 'none'}; registration log: ${g.reg || 'empty'}`);
+    throw new Error(`${B.name}'s Send a test didn't go through (${failed}); the relay answered ${answers(B, r0, t)}`);
   }
   const nt = await waitShown(B, n => n.tag === 'test', 90000, 'the test notification').catch(async e => {
     const g = await gcm(B);
@@ -917,7 +930,7 @@ async function wakeByPush(A, B) {
   t = Date.now();
   await A.page.fill('#text', text);
   await A.page.click('#sendBtn');
-  await relayed(A, 1, 'the message');
+  await relayed(A, 1, 'the message', t);
   const nm = await waitShown(B, n => n.tag === dm && n.body.includes('Are you there'), 60000, 'the message');
   log(`${A.name} → ${B.name}: ${showing(nm)}, ${since(t)} after it was sent`);
   if (nm.title !== A.name) throw new Error(`the notification is titled "${nm.title}"`);
@@ -925,14 +938,14 @@ async function wakeByPush(A, B) {
   // Nina calls, and hangs up after it has rung on his device.
   t = Date.now();
   await A.page.click('#top [data-act="call"]');
-  await relayed(A, 2, 'the call');
+  await relayed(A, 2, 'the call', t);
   const nc = await waitShown(B, n => n.tag === 'call:' + dm, 60000, 'the call');
   log(`${A.name} calls ${B.name}: ${showing(nc)}, ${since(t)} after the call began`);
   if (!/Incoming voice call/.test(nc.body) || nc.actions.length !== 2) throw new Error(`the call notification: ${showing(nc)}`);
   await wait(2000);
   t = Date.now();
   await A.page.click('#stage [data-call="leave"]');
-  await relayed(A, 3, 'the missed call');
+  await relayed(A, 3, 'the missed call', t);
   const nx = await waitShown(B, n => n.tag === dm && /Missed voice call/.test(n.body), 60000, 'the missed call');
   const left = (await shown(B) || []).filter(n => n.tag === 'call:' + dm).length;
   log(`${A.name} hung up: ${B.name}'s Chrome shows ${showing(nx)} ${since(t)} later${left ? `, and the call still (${left})` : ', and the call is gone'}`);
@@ -960,17 +973,23 @@ async function wakeByPush(A, B) {
   // The version this branch was merged with: wait (a few minutes at most) for
   // GitHub Pages to serve it, so a slow deploy doesn't check the previous one.
   const verOf = html => (/harmonie-version" content="(\d+)"/.exec(html) || [])[1];
-  const want = process.env.LIVE_URL ? null : verOf(fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8'));
-  let res, html;
+  const mine = f => process.env.LIVE_URL ? null : fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  const want = process.env.LIVE_URL ? null : verOf(mine('index.html'));
+  // A fix can come without a new version number: the app itself must match too,
+  // as a browser gets it.
+  const wantApp = mine('js/app.js');
+  let res, html, sameApp;
   for (const t = Date.now(); ;) {
     res = await fetch(LIVE + 'index.html?' + Date.now(), { cache: 'no-store' });
     html = await res.text();
-    if (!want || verOf(html) === want || Date.now() - t > 180000) break;
-    log(`the live site still has version ${verOf(html)}; waiting for ${want}`);
+    sameApp = !wantApp || await fetch(LIVE + 'js/app.js', { cache: 'no-store' }).then(r => r.text()).then(x => x === wantApp, () => false);
+    if ((!want || verOf(html) === want) && sameApp || Date.now() - t > 300000) break;
+    log(verOf(html) !== want ? `the live site still has version ${verOf(html)}; waiting for ${want}` : 'the live site still has an older js/app.js; waiting for this branch’s');
     await new Promise(r => setTimeout(r, 15000));
   }
-  log(`live site: HTTP ${res.status}, harmonie version ${verOf(html)}`);
+  log(`live site: HTTP ${res.status}, harmonie version ${verOf(html)}${wantApp ? sameApp ? ', the same js/app.js as this branch' : ', NOT the same js/app.js as this branch' : ''}`);
   if (want && verOf(html) !== want) throw new Error(`the live site has version ${verOf(html)}, not ${want}`);
+  if (!sameApp) throw new Error('the live site’s js/app.js isn’t this branch’s after 5 minutes');
 
   const results = [];
   const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
