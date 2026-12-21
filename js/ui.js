@@ -1,4 +1,5 @@
 // UI helpers: icons, avatars, text formatting, toasts, sheets, menus, sounds.
+import { render as renderBand, SECONDS as BAND_SECONDS } from './ringtone.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -56,6 +57,7 @@ const ICONS = {
   camera: P('M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z') + '<circle cx="12" cy="13" r="4"/>',
   flip: P('M1 4v6h6M23 20v-6h-6M20.5 9A9 9 0 0 0 5.6 5.6L1 10m22 4l-4.6 4.4A9 9 0 0 1 3.5 15'),
   speaker: P('M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14'),
+  speakerOff: P('M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7'),
   settings: '<circle cx="12" cy="12" r="3"/>' + P('M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'),
   sun: '<circle cx="12" cy="12" r="4.5"/>' + P('M12 1.5v2M12 20.5v2M4.6 4.6L6 6M18 18l1.4 1.4M1.5 12h2M20.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4'),
   moon: P('M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'),
@@ -176,6 +178,7 @@ export function sheet(html, opt = {}) {
     wrap.classList.add('out');
     setTimeout(() => wrap.remove(), 160);
     sheetClose = null;
+    stopPreview();
     opt.onClose?.();
   };
   sheetClose = close;
@@ -229,8 +232,12 @@ addEventListener('keydown', e => { if (e.key === 'Escape') { if (menuEl) closeMe
 /* ---------- sound ---------- */
 
 let ac = null, sinkId = '';
-const snd = { vol: 0.8, ring: 'harmonie', ping: 'chime' };
-export const setSounds = p => Object.assign(snd, p);
+const snd = { vol: 0.8, ring: 'harmonie', ping: 'chime', on: true };
+export const setSounds = p => {
+  Object.assign(snd, p);
+  // The band takes a moment to get ready: before the first call, not during it.
+  if (snd.on && RINGS[snd.ring]?.[1] === BAND && !bandPcm) setTimeout(() => bandReady().catch(() => {}), 3000);
+};
 export const audioCtx = () => {
   if (!ac) {
     ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -271,8 +278,10 @@ export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine',
 }
 // A major chord runs through every sound: it is called harmonie, after all.
 // Ringtones: [name, notes, how they sound, seconds from one ring to the next].
+// Harmonie's own is played by a little band (ringtone.js).
+const BAND = 'band';
 export const RINGS = {
-  harmonie: ['Harmonie', [523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.42, hold: 0.08, type: 'triangle' }, 2.6],
+  harmonie: ['Harmonie', BAND],
   bright: ['Bright', [784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.42, hold: 0.05 }, 2.2],
   soft: ['Soft', [392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.42, hold: 0.12 }, 3],
   classic: ['Classic', [1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.25, hold: 0.03, type: 'square' }, 2.4],
@@ -283,15 +292,80 @@ export const PINGS = {
   drop: ['Drop', [1568, 1174.7, 784], { dur: 0.12, gap: 0.06, vol: 0.04 }],
   bell: ['Bell', [1318.5], { dur: 0.6, vol: 0.05 }],
 };
+// Where the band can't play: its chord, as plain tones.
+const BAND_TONES = [[523.3, 659.3, 784, 1046.5, 784, 659.3], { dur: 0.42, gap: 0.14, vol: 0.42, hold: 0.08, type: 'triangle' }, 2.6];
 const play = (set, k) => { const [, f, o] = set[k] || Object.values(set)[0]; tone(f, o); };
 export const sfx = {
   msg: () => play(PINGS, snd.ping),
   join: () => tone([523.3, 659.3, 784], { dur: 0.22, gap: 0.08 }),
   leave: () => tone([784, 659.3, 523.3], { dur: 0.22, gap: 0.08 }),
-  ring: () => play(RINGS, snd.ring),
   out: () => tone([659.3], { dur: 0.08, vol: 0.025 }),
 };
-export const preview = (set, k) => play(set === 'ring' ? RINGS : PINGS, k);
+
+/* ---------- the band ---------- */
+
+// The band plays its eight seconds into memory once, in a worker so the page
+// doesn't stall (here, where there's no worker), and then they go round.
+let bandPcm = null, bandBuf = null;
+export function bandReady() {
+  return bandPcm ||= new Promise((res, rej) => {
+    const here = () => { try { res(renderBand(44100)); } catch (e) { rej(e); } };
+    let w;
+    try { w = new Worker(new URL('./ringtone.js', import.meta.url), { type: 'module' }); } catch { return here(); }
+    const late = setTimeout(() => { w.terminate(); here(); }, 8000);
+    w.onmessage = e => { clearTimeout(late); w.terminate(); if (e.data?.L) res(e.data); else here(); };
+    w.onerror = e => { e.preventDefault?.(); clearTimeout(late); w.terminate(); here(); };
+    w.postMessage(44100);
+  }).catch(e => { bandPcm = null; throw e; });
+}
+// The band from `at` on the sound clock, round and round for `secs`, fading
+// out over the last `fade` seconds.
+function band(a, pcm, dest, at, secs, fade = 1) {
+  if (bandBuf?.ctx !== a) {
+    const b = a.createBuffer(2, pcm.L.length, pcm.sr);
+    b.getChannelData(0).set(pcm.L);
+    b.getChannelData(1).set(pcm.R);
+    bandBuf = { ctx: a, b };
+  }
+  const src = a.createBufferSource(), g = a.createGain(), v = snd.vol * 1.1;
+  src.buffer = bandBuf.b;
+  src.loop = true;
+  g.gain.setValueAtTime(v, at);
+  g.gain.setValueAtTime(v, at + secs - fade);
+  g.gain.linearRampToValueAtTime(0.0001, at + secs);
+  src.connect(g).connect(dest);
+  src.start(at);
+  src.stop(at + secs + 0.05);
+  return src;
+}
+// A ringtone or message sound, once, to hear it. The band's comes back round
+// to its first chord, and fades.
+let pre = null;
+export function preview(set, k) {
+  stopPreview();
+  const [, f, o] = (set === 'ring' ? RINGS : PINGS)[k] || [];
+  if (f !== BAND) return f && tone(f, o);
+  // The tap that asked for it may still be waking the sound up.
+  const me = pre = {}, a = audioCtx();
+  const on = a.state === 'running' || Promise.race([a.resume(), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
+  Promise.all([bandReady(), on]).then(([pcm]) => {
+    if (pre !== me || a.state !== 'running' || !snd.vol) return;
+    me.bus = a.createGain();
+    me.bus.connect(a.destination);
+    me.src = band(a, pcm, me.bus, a.currentTime + 0.03, BAND_SECONDS + 1.5, 1.5);
+  }, () => { if (pre === me) tone(BAND_TONES[0], BAND_TONES[1]); });
+}
+export function stopPreview() {
+  const p = pre;
+  pre = null;
+  if (!p?.bus) return;
+  try {
+    const t = p.bus.context.currentTime;
+    p.bus.gain.setTargetAtTime(0, t, 0.03);
+    p.src.stop(t + 0.25);
+    setTimeout(() => p.bus.disconnect(), 300);
+  } catch {}
+}
 // A short chord through one particular speaker, to check it is the right one.
 export async function testSpeaker(id) {
   const a = audioCtx();
@@ -334,24 +408,30 @@ const LOOPS = {
   wait: [[784, 784], { dur: 0.18, gap: 0.3, vol: 0.08, hold: 0.08 }, 5],
 };
 let loop = null;
+const tones = ([f, o, every], bus, t0) => { for (let k = 0; k * every < 60; k++) tone(f, { ...o, dest: bus, at: t0 + k * every, force: true }); };
 export function startLoop(kind) {
   stopLoop();
+  stopPreview();
   try {
-    const a = audioCtx(), bus = a.createGain();
+    const a = audioCtx(), bus = a.createGain(), t0 = a.currentTime + 0.05;
     bus.connect(a.destination);
-    const [, f, o, every] = kind === 'ring' ? (RINGS[snd.ring] || RINGS.harmonie) : [0, ...LOOPS[kind]];
-    const t0 = a.currentTime + 0.05;
-    for (let k = 0; k * every < 60; k++) tone(f, { ...o, dest: bus, at: t0 + k * every, force: true });
-    loop = { kind, bus };
+    const lp = loop = { kind, bus }, ring = kind === 'ring' ? RINGS[snd.ring] || RINGS.harmonie : null;
+    if (ring?.[1] !== BAND) return tones(ring ? ring.slice(1) : LOOPS[kind], bus, t0);
+    // The band, as soon as it's ready (usually it already is).
+    bandReady().then(pcm => {
+      if (loop === lp && snd.vol) lp.src = band(a, pcm, bus, Math.max(t0, a.currentTime + 0.03), 60);
+    }, () => { if (loop === lp) tones(BAND_TONES, bus, t0); });
   } catch {}
 }
 // Stops the sound that is looping, or only a sound of one kind.
 export function stopLoop(kind) {
   if (!loop || (kind && loop.kind !== kind)) return;
-  const { bus } = loop;
+  const { bus, src } = loop;
   loop = null;
   try {
-    bus.gain.setTargetAtTime(0, bus.context.currentTime, 0.02);
+    const t = bus.context.currentTime;
+    bus.gain.setTargetAtTime(0, t, 0.02);
+    src?.stop(t + 0.25);
     setTimeout(() => bus.disconnect(), 250);
   } catch {}
 }

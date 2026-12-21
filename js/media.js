@@ -346,7 +346,7 @@ export class Player {
   constructor() {
     const ctx = this.ctx = audioCtx();
     this.out = ctx.createGain();
-    this.out.connect(ctx.destination);
+    this.out.connect(this.dest = ctx.destination);
     this.an = ctx.createAnalyser();
     this.an.fftSize = 512;
     this.out.connect(this.an);
@@ -358,6 +358,13 @@ export class Player {
   }
   live() { return Date.now() - this.at < 3000; }
   picture() { return Date.now() - this.picAt < 3000; }
+  // Where the sound goes: straight out, or into the louder chain of a phone call (call.js).
+  to(node) {
+    node ||= this.ctx.destination;
+    if (node === this.dest || this.dead) return;
+    try { this.out.disconnect(this.dest); } catch {}
+    try { this.out.connect(node); this.dest = node; } catch { this.out.connect(this.dest = this.ctx.destination); }
+  }
   push(pkt) {
     if (this.dead) return;
     this.at = Date.now();
@@ -428,11 +435,14 @@ export class Player {
     const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
     if (this.dead || q <= this.picQ || !w || !h || w > 1280 || h > 1280) { img.close?.(); return; }
     this.picQ = q;
+    const turned = this.canvas.width / this.canvas.height !== w / h;
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     this.g.drawImage(img, 0, 0);
     img.close?.();
     this.picAt = Date.now();
     this.stats.pictures++;
+    // A new shape (the first picture, or their phone turned): the call lays out again.
+    if (turned) this.canvas.dispatchEvent(new Event('shape'));
   }
   close() {
     this.dead = true;

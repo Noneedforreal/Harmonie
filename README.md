@@ -15,6 +15,10 @@ No accounts, no phone numbers, and no server that keeps your messages.
 | --- | --- |
 | ![A call rings full screen, with Decline, Answer and Video buttons, and replies to send instead](screenshots/phone-incoming-call.png) | ![A message from another chat pops up at the top; tap it to open that chat](screenshots/desktop-popup.png) |
 
+| Video call on a phone | Show messages |
+| --- | --- |
+| ![A video call on a phone: the other person fills the screen, and you're small in the corner, with a Speaker button among the call buttons](screenshots/phone-video-call.png) | ![The same call made smaller, with the chat and the friends bar back](screenshots/phone-video-call-chat.png) |
+
 | Hold a friend | Sound & video |
 | --- | --- |
 | ![Holding a friend opens a menu to message, call, rename, mute, remove or block them](screenshots/phone-hold-menu.png) | ![Settings for microphone, speaker, camera and sounds](screenshots/desktop-settings-sound.png) |
@@ -34,7 +38,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - photos and files up to 25 MB, and voice messages;
   - typing indicators, read receipts, search and unread badges.
 - **Groups**, with names, members and their own calls.
-- **Voice and video calls**, plus screen sharing on computers and quick reactions during a call.
+- **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
 - **Joining a call that is already going:** a banner shows who is in the call, and anyone in the chat can join.
@@ -119,9 +123,30 @@ If harmonie can't use your microphone or camera, the call still starts. You can 
 - **Not found:** no microphone or camera is connected. On a computer, also check **Settings → Sound & video** in harmonie.
 - **Inside another app** (a link opened from Instagram, Snapchat or Messenger, for example): those built-in browsers often can't use the microphone or camera. Open harmonie in Safari or Chrome itself.
 
+## Calls on phones
+
+Since version 13:
+
+- **Louder sound.** On a phone, harmonie evens out the other person's voice, turns it up, and keeps the loudest moments from distorting. It also leaves out the low rumble a phone's loudspeaker can't play anyway, which leaves more room for the voice.
+  - Most voices already arrive near full volume, so they come out about 3 dB louder: clearly louder, though not twice as loud.
+  - A quiet voice comes out up to 17 dB louder.
+- **Phones have a separate volume for calls.** It's set apart from the volume for music and videos, so it can be low even when videos are loud. Press **volume up** during a call to raise it. harmonie reminds you once, in your first call on a phone.
+- **Speaker button** (phones only): the loudspeaker, louder, or the earpiece, at the voice's own level, for holding the phone to your ear.
+  - **Android:** switches between the loudspeaker and the earpiece. Headphones take the sound while they're plugged in or connected. When you unplug them, it goes back to the loudspeaker.
+  - **iPhone:** Safari keeps calls on the loudspeaker (or your headphones), and harmonie says so when you tap **Speaker**. On iOS versions that let websites choose the earpiece, the button switches to it.
+- **Video fills the screen.** On a phone held upright, the call takes the screen down to the message box (the friends bar steps aside), with the other person big and you small in the corner.
+  - Phones film upright, so a friend on a phone fills your screen.
+  - A computer's wide picture shows whole, with dark bars above and below.
+  - Turned sideways, the call still takes most of the screen.
+  - **Show messages** (the arrows button) makes the call smaller and brings back the chat and the friends bar. **Make the call bigger** goes back.
+  - A message that arrives while the call covers the chat pops up at the top. Tap it to see the chat.
+- **On a computer**, a friend's upright phone picture now shows whole, instead of being cut down to a strip across their face.
+- **Calls through the server on an iPhone** are no longer turned down while the microphone is on.
+
 ## Notifications and ringing
 
 - **Calls ring full screen** with the ringtone chosen in **Settings → Sound & video**, and Android phones vibrate too.
+  - The ringtone **Harmonie**, the one you get unless you pick another, is harmonie's own tune (since version 13): a little band of marimba, glockenspiel and kalimba, with a plucked bass, a soft pad, a shaker, claps and a kick. It's played in your browser rather than from a sound file. Tap a ringtone in the settings to hear it once. **Bright**, **Soft** and **Classic** are still there.
   - **Answer** or **Video** to pick up.
   - **Decline** to say no, or **Reply with a message** to decline and send a ready reply, such as *Can’t talk right now. I’ll call you back.*
   - On a computer, **Esc** only stops the ringing.
@@ -330,12 +355,13 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/app.js` | App state, chats, groups, presence and everything on screen |
 | `js/net.js` | Connections, identity checks, delivery, the outbox and the server route |
 | `js/relay.js` | End-to-end encryption for the server route |
-| `js/call.js` | Voice and video calls |
+| `js/call.js` | Voice and video calls, with the louder sound and Speaker button on phones |
 | `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
 | `js/store.js` | Encrypted storage, your password and identity keys |
 | `js/push.js` | Notifications when harmonie is closed: push addresses, encrypting and signing pushes, and the sealed inbox |
 | `js/move.js` | Signing in on another device: moving your account with a code, and backup files |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
+| `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |
