@@ -153,6 +153,8 @@ What it needs:
 
 **Settings → Sound & video** shows whether it's set up, and **Send a test** checks it. The [connection check](#connection-check) says so too, and its report shows which friends you can wake.
 
+Right after notifications go on, Google's push service can take a few seconds to know your device, and turns pushes away until it does. harmonie waits it out: **Send a test** says so and tries again, and a friend's harmonie keeps your new address and tries again too.
+
 **Privacy.** Each notification is encrypted for the one device it goes to, and signed, so neither the relay nor the push service can read it or make one up, and the message inside is also signed by your friend's harmonie key. Your push address only goes to friends and people in your groups. When you remove or block someone, harmonie makes a new push address, so they can't send to the old one any more.
 
 **The push relay.** Google's, Apple's and Microsoft's push services only take requests from a server, never straight from a web page, so harmonie sends each push through a small relay: a free Cloudflare Worker, in [`push-relay/`](push-relay/). It passes pushes on and keeps nothing. If you put your own copy of harmonie online, see [Put it online](#put-it-online).

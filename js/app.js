@@ -1599,6 +1599,7 @@ function gotPush(pid, d) {
     || !push.isKey(k.x, 32) || !push.isKey(k.y, 32) || !push.isKey(k.d, 32) || !push.isKey(s.b, 65)) return;
   const next = { e: s.e, p: s.p, a: s.a, k: { x: k.x, y: k.y, d: k.d }, b: s.b };
   if (JSON.stringify(next) === JSON.stringify(c.push)) return;
+  if (next.e !== c.push?.e) c.pushAt = now();
   c.push = next;
   save('contacts');
 }
@@ -1617,9 +1618,18 @@ async function pushTo(pid, data, opts = {}, keep = []) {
     if (push.size(d) <= push.MAX) break;
     delete d.b;
   }
-  const res = await push.send(to, d, opts);
+  let res = await push.send(to, d, opts);
+  // Google's push service says a brand-new address doesn't exist (410) for about
+  // ten seconds. One that has never worked yet and arrived in the last two
+  // minutes isn't gone, it's not there yet: try again, and keep it.
+  const fresh = () => c.pushOk !== to.e && now() - (c.pushAt || 0) < 120000;
+  for (let i = 0; res.r === 'gone' && fresh() && c.push === to && i < 3; i++) {
+    await sleep(5000 * (i + 1));
+    res = await push.send(to, d, opts);
+  }
+  if (res.r === 'sent') c.pushOk = to.e;
   c.pushRes = { r: res.r, why: res.why, at: now() };
-  if (res.r === 'gone' && c.push === to) delete c.push;
+  if (res.r === 'gone' && c.push === to && !fresh()) delete c.push;
   save('contacts');
   return res.r;
 }
@@ -1814,8 +1824,17 @@ function paintPushNote() {
 }
 async function pushTest() {
   if (!pushOn()) return;
-  const r = await push.send({ ...S.push.sub, k: S.push.vapid }, { h: 1, t: 'test', s: now() }, { ttl: 60, urgency: 'high' });
+  const send = () => push.send({ ...S.push.sub, k: S.push.vapid }, { h: 1, t: 'test', s: now() }, { ttl: 60, urgency: 'high' });
+  let r = await send();
+  // Google's push service doesn't know a brand-new address for about ten seconds.
+  for (let i = 0; r.r === 'gone' && i < 4; i++) {
+    if (!i) toast('The push service is still setting up this device. Trying again in a few seconds…', { ms: 6000 });
+    await sleep(i < 2 ? 5000 : 10000);
+    if (!pushOn()) return;
+    r = await send();
+  }
   if (r.r === 'sent') toast('Test sent. A notification should appear in a moment.');
+  else if (r.r === 'gone') toast('The test didn’t go through: the push service doesn’t know this device. Turn notifications off and on again.', { ms: 8000 });
   else toast(`The test didn’t go through: ${r.why || r.r}`, { ms: 8000 });
 }
 
