@@ -15,6 +15,44 @@ const T0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now() - T0) / 1000).toFixed(1).padStart(6)}s]`, ...a);
 const since = t => ((Date.now() - t) / 1000).toFixed(1) + ' s';
 
+// What the browsers' microphones send: Chrome's own test sound is a beep at
+// full scale, a square wave that nothing can make louder, and version 13's
+// louder chain lifts a voice by evening it out. So this is voice-like
+// instead: a hum with a voice's overtones and two moving resonances, in
+// syllables that rise and fall, with pauses. 6 seconds, played in a loop.
+function testVoice() {
+  const sr = 48000, n = sr * 6, x = new Float32Array(n);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0.1; t < 5.8;) {
+    const len = 0.14 + rnd() * 0.18, amp = 0.45 + rnd() * 0.55, f1 = 450 + rnd() * 400, f2 = 1100 + rnd() * 1000, lift = rnd() * 40 - 20;
+    const a = Math.floor(t * sr), b = Math.min(n, Math.floor((t + len) * sr));
+    let ph = 0;
+    for (let i = a; i < b; i++) {
+      const s = (i - a) / (b - a), f0 = 125 + lift + 25 * Math.sin(2 * Math.PI * 0.6 * i / sr) - 15 * s;
+      ph += 2 * Math.PI * f0 / sr;
+      let v = 0;
+      for (let k = 1; k * f0 < 4000; k++) {
+        const f = k * f0;
+        v += Math.sin(k * ph) / k ** 0.6 * (0.4 + 3 * Math.exp(-(((f - f1) / 160) ** 2)) + 2 * Math.exp(-(((f - f2) / 260) ** 2)));
+      }
+      x[i] = v * amp * Math.sin(Math.PI * s) ** 2;
+    }
+    t += len + 0.04 + rnd() * 0.08 + (rnd() < 0.2 ? 0.35 : 0);
+  }
+  let top = 0;
+  for (const v of x) top = Math.max(top, Math.abs(v));
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(x[i] / top * 0.5 * 32767), 44 + i * 2);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harmonie-voice-')), 'voice.wav');
+  fs.writeFileSync(file, buf);
+  return file;
+}
+
 // No direct connection can be made: no STUN/TURN, and only relay candidates allowed.
 const BLOCK = () => {
   const Orig = window.RTCPeerConnection;
@@ -65,11 +103,19 @@ const WATCH = () => {
 // Since version 12, harmonie in an iPhone's browser first asks to be added to the
 // Home Screen. These people chose to use it in the browser, as that screen offers.
 const STAY = () => { try { localStorage.setItem('harmonie.here', '1'); } catch {} };
+// Every audio element the page makes, to find where a phone's louder call sound comes out.
+const AUDIOS = () => {
+  const A0 = window.Audio;
+  window.__audios = [];
+  window.Audio = function (...a) { const e = new A0(...a); window.__audios.push(e); return e; };
+  window.Audio.prototype = A0.prototype;
+};
 
 async function user(browser, name, opts, { block = true, grant = false } = {}) {
   const ctx = await browser.newContext({ ...opts });
   await ctx.addInitScript(WATCH);
   await ctx.addInitScript(STAY);
+  await ctx.addInitScript(AUDIOS);
   if (block) await ctx.addInitScript(BLOCK);
   // WebKit asks for microphone and camera access (Chromium here allows it by
   // its flags), and then uses its mock devices.
@@ -263,6 +309,72 @@ async function hearing(u, pid, ms) {
     return { ...r.stats, loudest: +top.toFixed(3), sound: r.stats.sound, ctx: r.ctx.state, clock: +(r.ctx.currentTime - t0).toFixed(2), rate: r.ctx.sampleRate };
   }, [pid, ms]);
 }
+// On a phone (version 13), what pid says plays through the louder chain, both
+// through the server and over a direct connection: its level going in and
+// coming out (dB, the louder half of 40 ms stretches).
+async function louder(u, pid, ms) {
+  return u.page.evaluate(async ([pid, ms]) => {
+    const m = await import('./js/call.js'), ui = await import('./js/ui.js'), h = m.hearing();
+    if (!h) return { none: true };
+    const rx = m.call.relayed.get(pid), p = m.call.peers.get(pid), a = ui.audioCtx();
+    const out = (window.__audios || []).find(e => e.srcObject && !e.paused && ![...m.call.peers.values()].some(q => q.stream === e.srcObject));
+    const res = {
+      phone: h.phone, chain: h.chain, louder: h.louder, sound: h.sound, element: h.out, via: rx ? 'server' : p?.up ? 'direct' : 'none',
+      toDestination: rx ? rx.dest === a.destination : null, theirElementMuted: p?.audio ? p.audio.muted : null,
+    };
+    const input = rx ? rx.out : p?.src;
+    if (!input || !out || a.state !== 'running') return res;
+    const tap = node => { const an = a.createAnalyser(); an.fftSize = 2048; node.connect(an); return an; };
+    let anIn, anOut;
+    try { anIn = tap(input); anOut = tap(a.createMediaStreamSource(out.srcObject)); } catch (e) { return { ...res, tap: String(e?.message || e) }; }
+    const buf = new Float32Array(2048), fr = { in: [], out: [] };
+    const take = (an, k) => { an.getFloatTimeDomainData(buf); let sq = 0; for (const x of buf) sq += x * x; fr[k].push(Math.sqrt(sq / buf.length)); };
+    for (const end = Date.now() + ms; Date.now() < end;) { take(anIn, 'in'); take(anOut, 'out'); await new Promise(r => setTimeout(r, 40)); }
+    const lvl = v => { const top = [...v].sort((x, y) => y - x).slice(0, Math.max(1, v.length >> 1)); return +(20 * Math.log10(Math.max(1e-6, Math.sqrt(top.reduce((t, x) => t + x * x, 0) / top.length)))).toFixed(1); };
+    return { ...res, in: lvl(fr.in), out: lvl(fr.out) };
+  }, [pid, ms]);
+}
+function chainProblems(u, e, problems) {
+  if (!e.phone) return;
+  if (e.sound !== 'running') { log(`  NOTE ${u.name}: the sound output is ${e.sound} here, so the louder chain can't play`); return; }
+  if (!e.chain || (e.via === 'server' && e.toDestination) || (e.via === 'direct' && !e.theirElementMuted)) problems.push(`${u.name}: a phone should hear the call through the louder chain (${JSON.stringify(e)})`);
+  else if (e.in !== undefined && e.in <= -90) problems.push(`${u.name}: the call's sound doesn't reach the louder chain (${e.in} dB going in)`);
+  else if (e.in > -50 && !(e.out - e.in >= 1.5)) problems.push(`${u.name}: the louder chain doesn't make the call louder (${e.in} → ${e.out} dB)`);
+}
+
+// A calls B with a direct connection allowed. On a phone, the other's voice
+// plays through the louder chain, so the browser has to hand the direct
+// connection's sound to it (Web Audio).
+async function callDirect(A, B) {
+  const { idA, idB } = await befriend(A, B);
+  const routes = [await route(A, idB), await route(B, idA)];
+  if (routes.some(r => r !== 'direct')) { log(`  NOTE no direct connection here (${routes.join(', ')}), so nothing to check`); return; }
+  await A.page.click(`#dock .f[data-open="${idB}"]`);
+  await B.page.click(`#dock .f[data-open="${idA}"]`);
+  await A.page.click('#top [data-act="call"]');
+  await B.page.waitForSelector('.callin', { timeout: 30000 });
+  await B.page.click('.callin [data-x="yes"]');
+  const up = (u, id) => u.page.waitForFunction(async id => (await import('./js/call.js')).streamOf(id) !== null, id, { timeout: 30000, polling: 500 }).then(() => true, () => false);
+  const ok = await Promise.all([up(A, idB), up(B, idA)]);
+  if (!ok.every(Boolean)) {
+    const shows = await B.page.evaluate(id => document.querySelector(`#stage [data-tile="${id}"] .name`)?.textContent || '', idA);
+    log(`  NOTE the call didn't connect directly here (${B.name}'s tile for ${A.name} says "${shows}"), so nothing to check`);
+    return;
+  }
+  log('the call is up, directly');
+  await A.page.waitForTimeout(4000);
+  const problems = [];
+  for (const [u, id] of [[A, idB], [B, idA]]) {
+    const e = await louder(u, id, 3000);
+    log(`${u.name}'s louder chain: ${JSON.stringify(e)}`);
+    chainProblems(u, e, problems);
+  }
+  await A.page.click('#stage [data-call="leave"]');
+  await B.page.waitForFunction(() => document.querySelector('#stage').hidden, null, { timeout: 30000 });
+  log('call ended on both sides');
+  if (problems.length) throw new Error(problems.join('; '));
+}
+
 // How much of pid's picture (drawn from what came through the server) isn't dark.
 async function lit(u, pid) {
   return u.page.evaluate(async pid => {
@@ -375,6 +487,18 @@ async function ringing(A, B, idB, t, problems) {
     };
   });
   log(`  ${B.name}'s call screen: ${JSON.stringify(s)}`);
+  // The Harmonie ringtone (version 13): eight seconds of the band, played into memory.
+  const band = await B.page.evaluate(async () => {
+    const ui = await import('./js/ui.js'), t = performance.now();
+    try {
+      const pcm = await Promise.race([ui.bandReady(), new Promise((_, no) => setTimeout(() => no(new Error('not ready after 15 s')), 15000))]);
+      let sq = 0, pk = 0;
+      for (const x of pcm.L) { sq += x * x; pk = Math.max(pk, Math.abs(x)); }
+      return { seconds: +(pcm.L.length / pcm.sr).toFixed(2), rms: +Math.sqrt(sq / pcm.L.length).toFixed(3), peak: +pk.toFixed(3), waited: Math.round(performance.now() - t) };
+    } catch (e) { return { error: String(e?.message || e) }; }
+  });
+  log(`  ${B.name}'s Harmonie ringtone: ${JSON.stringify(band)}`);
+  if (band.error || !(band.seconds > 7.5) || !(band.rms > 0.02) || !(band.peak <= 1)) problems.push(`${B.name}'s Harmonie ringtone isn't right: ${JSON.stringify(band)}`);
   await shot(B, 'ringing');
   if (s.offScreen.length) problems.push(`${B.name}'s call screen has buttons off the screen: ${s.offScreen.join(', ')}`);
   if (s.sound !== 'ring') problems.push(`${B.name}'s harmonie doesn't ring (sound: ${s.sound})`);
@@ -425,6 +549,11 @@ async function callThroughServer(A, B) {
   };
   heard(ha, `${A.name} hearing ${B.name}`);
   heard(hb, `${B.name} hearing ${A.name}`);
+  for (const [u, id] of [[A, idB], [B, idA]]) {
+    const e = await louder(u, id, 3000);
+    log(`${u.name}'s louder chain: ${JSON.stringify(e)}`);
+    chainProblems(u, e, problems);
+  }
 
   // Cameras, one after the other.
   for (const [from, to, idFrom] of [[A, B, idA], [B, A, idB]]) {
@@ -992,8 +1121,11 @@ async function wakeByPush(A, B) {
   if (!sameApp) throw new Error('the live site’s js/app.js isn’t this branch’s after 5 minutes');
 
   const results = [];
-  const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+  const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${testVoice()}`, '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+  // ONLY=<part of a title> runs just the matching checks (to try one out).
+  const skip = title => process.env.ONLY && !title.includes(process.env.ONLY);
   async function run(title, make, fn) {
+    if (skip(title)) return;
     log(`=== ${title}`);
     let users;
     try { users = await make(); } catch (e) {
@@ -1013,6 +1145,7 @@ async function wakeByPush(A, B) {
     for (const u of users) await u.ctx.close().catch(() => {});
   }
   async function step(title, fn) {
+    if (skip(title)) return;
     log(`=== ${title}`);
     const t = Date.now();
     try {
@@ -1032,7 +1165,7 @@ async function wakeByPush(A, B) {
 
   const pushOnly = process.env.PUSH_ONLY === 'true';
   await step('the push relay on Cloudflare', relayCheck);
-  if (relayStale) results.push('SKIP waking a closed harmonie by push: the relay doesn’t let this address send yet (see above)');
+  if (relayStale && !process.env.ONLY) results.push('SKIP waking a closed harmonie by push: the relay doesn’t let this address send yet (see above)');
   else {
     await run('waking a closed harmonie by push (Chrome, Google’s push service, the relay)',
       async () => [await ownBrowser('Nina', desk), await ownBrowser('Omar', android, { stay: false })], wakeByPush);
@@ -1050,6 +1183,8 @@ async function wakeByPush(A, B) {
     async () => [await user(chrome, 'Rae', desk, { block: false }), await user(chrome, 'Sol', phone, { block: false }), await user(chrome, 'Rae (new phone)', android, { block: false })], signInMove);
   await run('invite link, direct connection allowed',
     async () => [await user(chrome, 'Eve', desk, { block: false }), await user(chrome, 'Finn', phone, { block: false })], (a, b) => inviteLink(a, b, 'direct'));
+  await run('call between a computer and an Android phone, direct connection allowed: the louder sound',
+    async () => [await user(chrome, 'Pia', desk, { block: false }), await user(chrome, 'Quin', android, { block: false })], callDirect);
 
   // Safari's engine, as on an iPhone.
   let wk = null;
@@ -1059,6 +1194,8 @@ async function wakeByPush(A, B) {
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
     await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
       async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { grant: true })], callThroughServer);
+    await run('call between a computer and the iPhone engine (WebKit), direct connection allowed: the louder sound',
+      async () => [await user(chrome, 'Mae', desk, { block: false }), await user(wk, 'Ned', { ...devices['iPhone 13'] }, { block: false, grant: true })], callDirect);
     for (const [who, dev] of [['Wes', 'iPhone SE'], ['Xan', 'iPhone 13']]) {
       await step(`text fits its boxes on an iPhone (WebKit, ${devices[dev].viewport.width} px)`, () => iphoneScreens(wk, who, { ...devices[dev] }));
     }
