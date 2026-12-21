@@ -289,6 +289,69 @@ async function inviteLink(A, B, wantRoute) {
   log(`${B.name} → ${A.name}: a ${(png.length / 1024).toFixed(0)} kB photo arrived in ${since(t2)}`);
 }
 
+// Since version 14: Posts. A posts a photo. A's friend B gets it, and with C,
+// B's friend C too, as a friend of a friend. C's (or B's) like and comment get
+// back to A.
+async function homeOf(u) {
+  if (await u.page.$('#home:not([hidden])')) return;
+  await u.page.locator('#top [data-home]:visible').first().click();
+  await u.page.waitForSelector('#home:not([hidden])');
+}
+async function postsOf(u) {
+  if (await u.page.$('#posts:not([hidden])')) return;
+  await homeOf(u);
+  await u.page.click('#top .postsbtn');
+  await u.page.waitForSelector('#posts:not([hidden])');
+}
+async function postsCheck(A, B, C, wantRoute = 'relay') {
+  const { idB } = await befriend(A, B, wantRoute);
+  if (C) {
+    await homeOf(B);
+    const t = Date.now();
+    await onboard(C, await myLink(B));
+    await friends(C, idB);
+    log(`${C.name} and ${B.name} are friends after ${since(t)}; ${C.name} doesn't know ${A.name}`);
+  }
+  // Three taps: New post, write and add a photo, Post.
+  await homeOf(A);
+  const png = await photo(A);
+  const text = `Live check: a post from ${A.name}, ${new Date().toISOString().slice(11, 19)}`;
+  const t = Date.now();
+  await A.page.click('[data-act="newpost"]');
+  await A.page.waitForSelector('.sheet.compose');
+  await A.page.fill('#pcText', text);
+  await A.page.setInputFiles('#pcFile', { name: 'colours.png', mimeType: 'image/png', buffer: Buffer.from(png) });
+  await A.page.waitForSelector('#pcPics .pc-pic', { timeout: 20000 });
+  await A.page.click('#pcGo');
+  await A.page.waitForSelector('.sheet.compose', { state: 'detached', timeout: 30000 });
+  const id = await A.page.waitForFunction(x => [...document.querySelectorAll('#posts .post')].find(e => e.textContent.includes(x))?.dataset.post, text, { timeout: 15000 }).then(h => h.jsonValue());
+  const card = `#posts .post[data-post="${id}"]`;
+  log(`${A.name} posted with a ${(png.length / 1024).toFixed(0)} kB photo`);
+  const photoIn = (u, ms) => u.page.waitForFunction(s => { const i = document.querySelector(`${s} .ppic img`); return i && i.complete && i.naturalWidth > 0; }, card, { timeout: ms });
+  await postsOf(B);
+  await B.page.waitForSelector(card, { timeout: 60000 });
+  log(`${B.name} got the post ${since(t)} later`);
+  await photoIn(B, 90000);
+  log(`${B.name} got its photo ${since(t)} later`);
+  let fan = B;
+  if (C) {
+    await postsOf(C);
+    await C.page.waitForSelector(card, { timeout: 90000 });
+    const meta = (await C.page.$eval(`${card} .pwho`, e => e.textContent)).replace(/\s+/g, ' ').trim();
+    if (!meta.includes(`Friend of ${B.name}`)) throw new Error(`${C.name} sees "${meta}", not "Friend of ${B.name}"`);
+    log(`${C.name}, a friend of a friend, got it ${since(t)} later: "${meta}"`);
+    await photoIn(C, 120000);
+    log(`${C.name} got its photo ${since(t)} later`);
+    fan = C;
+  }
+  const t2 = Date.now();
+  await fan.page.click(`${card} [data-plike]`);
+  await fan.page.fill(`${card} .pcin`, 'Lovely colours!');
+  await fan.page.press(`${card} .pcin`, 'Enter');
+  await A.page.waitForFunction(s => { const x = document.querySelector(s)?.textContent || ''; return x.includes('Lovely colours!') && x.includes('Liked by'); }, card, { timeout: 90000 });
+  log(`${fan.name}'s like and comment reached ${A.name} ${since(t2)} later`);
+}
+
 // What u gets of pid's call through the server: packets, pieces of sound and
 // pictures, how loud it is (over ms), and whether u's sound output runs.
 async function hearing(u, pid, ms) {
@@ -1173,6 +1236,8 @@ async function wakeByPush(A, B) {
   if (!pushOnly) {
   await run('invite link, no direct connection possible (two phones on mobile data)',
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
+  await run('posts: a photo post to a friend and a friend of a friend, likes and comments back, no direct connection possible',
+    async () => [await user(chrome, 'Zoe', android), await user(chrome, 'Ari', phone), await user(chrome, 'Bea', desk)], postsCheck);
   await run('crossed friend requests, no direct connection possible',
     async () => [await user(chrome, 'Ana', android), await user(chrome, 'Ben', phone)], crossedRequests);
   await run('call with no direct connection possible (two computers)',
@@ -1192,6 +1257,8 @@ async function wakeByPush(A, B) {
   if (wk) {
     await run('invite link, iPhone engine (WebKit) and a computer, no direct connection possible',
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
+    await run('posts: a photo post from the iPhone engine (WebKit) to a computer, no direct connection possible',
+      async () => [await user(wk, 'Ida', { ...devices['iPhone 13'] }), await user(chrome, 'Jay', desk)], (a, b) => postsCheck(a, b, null));
     await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
       async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { grant: true })], callThroughServer);
     await run('call between a computer and the iPhone engine (WebKit), direct connection allowed: the louder sound',
