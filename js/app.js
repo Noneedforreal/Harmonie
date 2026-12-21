@@ -14,6 +14,9 @@ import {
 } from './ui.js';
 import qrcode from '../vendor/qrcode.mjs';
 import * as move from './move.js';
+import * as posts from './posts.js';
+import * as wall from './wall.js';
+import { NEWS } from './news.js';
 
 /* ---------- state ---------- */
 
@@ -23,6 +26,7 @@ const S = {
   settings: { sounds: true, notify: false, receipts: true, server: null, turn: null },
   index: new Map(),  // message id -> message
   conv: null,        // the open conversation (null = home)
+  page: null,        // with no conversation open: 'posts', or null for home
   pres: {},          // pid -> 'active' | 'away'
   calls: {},         // conversation id -> Map(pid -> { m, since })
   typing: {},        // conversation id -> Map(pid -> until)
@@ -37,7 +41,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 13;
+const VERSION = 14;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -133,7 +137,7 @@ function flushSave() {
   const keys = [...dirty];
   dirty.clear();
   if (keys.includes('settings') || keys.includes('convs')) mirrorPrefs();
-  return Promise.all(keys.map(k => db.put('kv', S[k], k))).catch(e => console.error(e));
+  return Promise.all([...keys.map(k => db.put('kv', S[k], k)), posts.flush()]).catch(e => console.error(e));
 }
 
 function insert(list, m) {
@@ -176,6 +180,8 @@ async function main() {
   staySignedIn = await isRemembered();
   const saved = (await db.get('kv', 'settings')) || {};
   S.settings = { ...DEFAULTS, ...saved, dev: { ...DEFAULTS.dev, ...saved.dev } };
+  // A new account has no news to catch up on.
+  if (joined && S.settings.newsSeen === undefined) { S.settings.newsSeen = newsLatest(); save('settings'); }
   applySettings();
   deviceLists();
   // A new account made from a friend's link uses the server that friend is on.
@@ -193,10 +199,12 @@ async function main() {
   for (const k in S.msgs) S.msgs[k].sort((a, b) => a.ts - b.ts);
   for (const l of Object.values(S.msgs)) S.clock = Math.max(S.clock, l.at(-1)?.ts || 0);
   pruneStrangers();
+  await posts.load(postHooks);
 
   $('#shell').hidden = false;
   for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
   bind();
+  wall.init(wallHooks);
   rtc.init(callHooks);
   net.setHandler(onPacket);
   net.on('status', () => { paint('top', 'dock', 'home'); checkState(true); });
@@ -216,6 +224,44 @@ async function main() {
   addEventListener('hashchange', handleHash);
   registerSW();
   pushStart().catch(e => console.warn('harmonie: push', e));
+  newsWatch();
+}
+
+/* ---------- what's new ---------- */
+
+// The list is in js/news.js. An entry for a later version waits until it is out.
+const newsOut = () => NEWS.filter(n => n.v <= VERSION).sort((a, b) => b.v - a.v);
+const newsLatest = () => newsOut()[0]?.v || 0;
+
+// since: the version they had before, after an update. What came after it is new.
+function newsSheet(since = null) {
+  const list = newsOut();
+  if (!list.length) return;
+  if (!(S.settings.newsSeen >= list[0].v)) { S.settings.newsSeen = list[0].v; save('settings'); }
+  const fresh = since === null ? [] : list.filter(n => n.v > since).slice(0, 3);
+  const top = fresh.length ? fresh : list.slice(0, 1), rest = list.filter(n => !top.includes(n));
+  const entry = n => `<section class="nv"><h3>Version ${n.v}${n.date ? `<small>${esc(n.date)}</small>` : ''}</h3><ul>${(n.items || []).map(it =>
+    `<li><span class="ni">${icon(it.icon || 'check')}</span><div><b>${esc(it.title || '')}</b>${it.text ? `<p>${esc(it.text)}</p>` : ''}</div></li>`).join('')}</ul></section>`;
+  sheet(`<h2>What’s new</h2>
+    <p class="sub">${fresh.length ? `harmonie has been updated to version ${VERSION}.` : `You’re on harmonie ${VERSION}.`}</p>
+    <div class="news">${top.map(entry).join('')}
+      ${rest.length ? `<details class="nold"><summary>Earlier updates</summary>${rest.map(entry).join('')}</details>` : ''}
+    </div>
+    <div class="actions"><button class="btn primary" data-close>Got it</button></div>`, { cls: 'newsheet' });
+}
+
+// Once after an update, when nothing else is going on: on the home screen, with
+// harmonie in front, and no dialog, menu, call or ringing.
+function newsWatch() {
+  const seen = S.settings.newsSeen ?? newsLatest() - 1;
+  if (newsLatest() <= seen) return;
+  const t = setInterval(() => {
+    if (document.hidden || $('#shell').hidden || S.conv || S.page || sheetOpen() || S.ring || rtc.call.conv || $('.menu')) return;
+    const a = document.activeElement;
+    if (a?.matches?.('input, textarea') && a.value) return;
+    clearInterval(t);
+    newsSheet(seen);
+  }, 1500);
 }
 
 // Right after an update a browser can, for a few minutes, pair a cached page from
@@ -229,7 +275,8 @@ async function stalePage() {
   if (html === VERSION && css === VERSION) { sessionStorage.removeItem('harmonie.refreshed'); return false; }
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
-  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/push.js', 'js/move.js'];
+  const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
+    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -731,6 +778,7 @@ function onReady(pid, pub) {
     if (rtc.call.conv === cv.id) net.send(pid, callPkt(cv.id, true));
   }
   net.flush(pid);
+  posts.connected(pid);
   const ans = S.answer?.conv;
   if (ans && S.convs[ans]?.kind === 'dm' && others(S.convs[ans])[0] === pid) {
     setTimeout(() => { if (S.answer?.conv === ans && !callActive(ans)) { answered(); toast('The call has ended'); } }, 5000);
@@ -741,6 +789,7 @@ function onReady(pid, pub) {
 function gone(pid) {
   const c = S.contacts[pid];
   if (c) { c.seen = now(); save('contacts'); }
+  posts.disconnected(pid);
   delete S.pres[pid];
   for (const cid of Object.keys(S.calls)) dropFromCall(cid, pid);
   for (const m of Object.values(S.typing)) m.delete(pid);
@@ -789,6 +838,7 @@ async function onPacket(pid, d) {
       return;
     case 'mfp': return rtc.checkFp(pid, d);
     case 'push': return gotPush(pid, d);
+    case 'post': case 'pacts': case 'psync': case 'pget': case 'ppic': return posts.got(pid, d);
   }
 }
 
@@ -862,6 +912,8 @@ function gotRel(pid, d) {
       }
     }
   }
+  if (mutual(pid)) posts.connected(pid);
+  posts.prefsChanged();
   paint('dock', 'top', 'composer', 'feed', 'home');
   updateTitle();
 }
@@ -1043,6 +1095,7 @@ function hidePop(cid) {
 }
 
 async function gotFile(pid, d) {
+  if (await posts.gotPhoto(pid, d)) return ack(pid, d);
   const m = [...S.index.values()].find(x => x.file?.id === d.id);
   if (!m || m.from !== pid) return;
   if (!(await db.get('files', d.id))) {
@@ -1333,6 +1386,8 @@ function acceptFriend(pid) {
   introduce(pid);
   net.send(pid, relPkt(c));
   net.send(pid, pushPktFor(pid));
+  posts.prefsChanged();
+  posts.connected(pid);
   closeSheet();
   openConv(ensureDm(pid).id);
   updateTitle();
@@ -1383,6 +1438,8 @@ function blockPerson(pid) {
   if (!S.blocked.includes(pid)) S.blocked.push(pid);
   save('contacts', 'blocked');
   net.hangUp(pid);
+  posts.tidy();
+  posts.prefsChanged();
   pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
@@ -1396,6 +1453,7 @@ function unblockPerson(pid) {
   if (c?.wasFriend) { c.friend = true; delete c.declined; }
   if (c) delete c.wasFriend;
   save('blocked', 'contacts');
+  posts.prefsChanged();
   if (net.isOnline(pid) && c) net.send(pid, relPkt(c)); else net.dial(pid);
   paint('all');
   updateTitle();
@@ -1409,6 +1467,7 @@ function removeFriend(pid) {
   delete c.ask;
   save('contacts');
   net.send(pid, relPkt(c));
+  posts.prefsChanged();
   pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
@@ -2113,7 +2172,7 @@ function activity() {
   document.addEventListener('visibilitychange', () => {
     checkState();
     if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); }
-    else if (dirty.size) flushSave(); // the page may be closing
+    else { if (dirty.size) flushSave(); posts.flush(); } // the page may be closing
   });
   addEventListener('focus', () => { checkState(); markReadSoon(); });
   addEventListener('blur', () => checkState());
@@ -2260,8 +2319,19 @@ function subtitle(cv) {
 function renderTop() {
   const t = $('#top'), cv = cur();
   renderConn();
+  if (!cv && S.page === 'posts') {
+    t.innerHTML = `<button class="ib back" data-home aria-label="Back">${icon('back')}</button>
+      <button class="brand wide-only" data-home>harmonie<i>.</i></button>
+      <span class="vr wide-only"></span>
+      <h1 class="ptitle">Posts</h1><span class="grow"></span>
+      <button class="ib" data-act="postprefs" aria-label="What your feed shows" title="What your feed shows">${icon('sliders')}</button>
+      <button class="btn primary sm pnewbtn" data-act="newpost">${icon('plus')}New post</button>`;
+    return;
+  }
   if (!cv) {
+    const n = posts.unseen();
     t.innerHTML = `<button class="brand" data-home>harmonie<i>.</i></button><span class="grow"></span>
+      <button class="postsbtn" data-act="posts" aria-label="Posts${n ? `, ${n} new` : ''}">${icon('posts')}<span>Posts</span>${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</button>
       <button class="ib" data-act="search" aria-label="Search messages">${icon('search')}</button>
       <button class="ib" data-act="add" aria-label="Add friends">${icon('userPlus')}</button>`;
     return;
@@ -2454,11 +2524,16 @@ function renderStage() {
 }
 
 function renderView() {
-  const cv = cur();
-  $('#home').hidden = !!cv;
+  const cv = cur(), onPosts = !cv && S.page === 'posts';
+  $('#home').hidden = !!cv || onPosts;
+  $('#posts').hidden = !onPosts;
   $('#feed').hidden = !cv;
   $('#main').classList.toggle('chat', !!cv);
-  if (cv) renderFeed(true); else { renderHome(); $('#jump').hidden = true; }
+  if (cv) renderFeed(true);
+  else {
+    if (onPosts) { if (!$('#posts').childElementCount) wall.show(); } else renderHome();
+    $('#jump').hidden = true;
+  }
 }
 
 function qrSvg(text) {
@@ -2472,6 +2547,7 @@ function qrSvg(text) {
 }
 
 function renderHome() {
+  if (S.page === 'posts') return; // behind the Posts page: drawn when you come back
   const h = $('#home');
   const hr = new Date().getHours();
   const greet = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
@@ -2507,6 +2583,7 @@ function renderHome() {
     </header>
     ${noteCard()}
     ${friends.length ? '' : invite}
+    ${wall.homeHtml()}
     ${convs.length ? `<section class="recent"><h2>Conversations</h2><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
     ${friends.length ? invite : ''}
     <section class="legend" aria-label="What the glows mean">
@@ -2515,6 +2592,7 @@ function renderHome() {
       <span><i class="g off"></i>No glow: offline</span>
     </section>
     <p class="fine">${icon('lock')}Messages, files and calls travel directly between devices, encrypted, and are kept only on the devices in the conversation.</p>
+    <p class="fine hver">harmonie ${VERSION}<span aria-hidden="true">·</span><button class="link" data-act="news">What’s new</button></p>
   </div>`;
 }
 
@@ -2863,6 +2941,7 @@ function openConv(cid, focusId) {
   const cv = S.convs[cid];
   if (!cv) return;
   hidePop(cid);
+  if (S.page === 'posts') { wall.hidden(); S.page = null; }
   if (S.conv !== cid) {
     if (S.conv && !S.edit) { S.drafts[S.conv] = $('#text').value; saveDrafts(); }
     S.conv = cid;
@@ -2894,8 +2973,89 @@ function goHome() {
   if (S.conv && !S.edit) { S.drafts[S.conv] = $('#text').value; saveDrafts(); }
   S.conv = null;
   S.reply = S.edit = null;
+  if (S.page === 'posts') wall.hidden();
+  S.page = null;
   paint('all');
 }
+
+/* ---------- posts (js/posts.js, js/wall.js) ---------- */
+
+// The Posts page (from the top bar or the home screen). focus: a post to scroll
+// to; first: one to put first (yours, just posted).
+function openPosts(focus, first) {
+  if (S.conv) goHome();
+  S.page = 'posts';
+  renderView();
+  wall.show({ focus, first });
+  renderTop();
+  wall.shown();
+}
+
+const isFriend = pid => mutual(pid) && !S.blocked.includes(pid);
+const friendIds = () => Object.keys(S.contacts).filter(isFriend);
+
+// How much you have talked with a friend lately, 0 to 1: their posts come higher.
+function closeness(pid) {
+  const list = S.msgs[dmId(pid)];
+  if (!list?.length) return 0;
+  const since = now() - 21 * 864e5;
+  let n = 0;
+  for (let i = list.length - 1; i >= 0 && list[i].ts > since; i--) if (!list[i].sys) n++;
+  return Math.min(1, Math.log1p(n) / Math.log1p(80));
+}
+
+// Likes and comments on your posts, while harmonie is in front.
+function heardPosts(acts) {
+  if (document.hidden) return;
+  const who = a => firstName(dn(S.contacts[a.by]) || a.name || 'Someone');
+  const a = acts[0];
+  const text = acts.length > 1 ? `${acts.length} new likes and comments on your posts`
+    : a.k === 'like' ? `${who(a)} liked your post` : `${who(a)} commented: ${a.text.replace(/\s+/g, ' ').slice(0, 80)}`;
+  toast(text, { key: 'posts', action: S.page === 'posts' && !S.conv ? '' : 'See', onAction: () => openPosts(a.p) });
+}
+
+const postHooks = {
+  me: () => S.me.id,
+  pub: () => S.keys.pub,
+  name: () => S.me.name,
+  color: () => S.me.color,
+  isFriend,
+  blocked: pid => S.blocked.includes(pid),
+  friends: friendIds,
+  online: pid => net.isOnline(pid),
+  send: (pid, p) => net.send(pid, p),
+  durable: (pid, k, p) => net.durable(pid, k, p),
+  chat: closeness,
+  pref: k => (k === 'ai' ? !!S.settings.aiPosts : k === 'fof' ? S.settings.fofPosts !== false : false),
+  changed: (what, ids, extra) => { wall.changed(what, ids, extra); paint('top', 'home'); },
+  heard: heardPosts,
+  unpic: fid => wall.unpic(fid),
+};
+
+const wallHooks = {
+  me: () => S.me.id,
+  meC: () => S.me,
+  first: () => firstName(S.me.name),
+  // How to show someone: your name for them if they are your contact, otherwise
+  // the name they signed with (and no photo: harmonie only has friends' photos).
+  who: (pid, name = '', color = '') => {
+    if (pid === me()) return { name: S.me.name || 'You', first: firstName(S.me.name), friend: false, c: S.me };
+    const c = S.contacts[pid], known = dn(c), nm = known || String(name).trim() || 'Someone';
+    return { name: nm, first: firstName(nm), friend: isFriend(pid), c: known ? c : { id: pid, name: nm, color: safeColor(color), avatar: '' } };
+  },
+  isFriend,
+  hasFriends: () => friendIds().length > 0,
+  pref: k => S.settings[k],
+  setPref: (k, v) => { S.settings[k] = v; save('settings'); },
+  openChat: pid => openFriend(pid),
+  confirm: (title, body, ok, fn) => confirmSheet(title, body, ok, fn),
+  settings: () => settingsSheet('look', 'posts'),
+  showing: () => S.page === 'posts' && !S.conv,
+  posted: id => {
+    if (S.page !== 'posts' || S.conv) openPosts(null, id);
+    toast(friendIds().some(net.isOnline) ? 'Posted' : 'Posted. Your friends get it when they’re online.');
+  },
+};
 
 function flashMsg(id) {
   const m = S.index.get(id);
@@ -2980,7 +3140,7 @@ async function connCheck() {
     const h = rtc.hearing();
     if (h) {
       const sound = h.chain
-        ? (h.louder ? 'louder (speaker)' : 'as it comes (earpiece or headset)') + (h.direct ? `, ${h.viaChain} of ${h.direct} direct through it` : '')
+        ? (h.louder ? 'levelled (speaker)' : h.speaker ? 'straight (the leveller didn\'t load)' : 'as it comes (earpiece or headset)') + (h.direct ? `, ${h.viaChain} of ${h.direct} direct through it` : '')
         : `played straight${h.phone ? ` (sound ${h.sound}, output ${h.out})` : ''}`;
       out.push(`In a call: ${h.direct} direct, ${h.relayed} through the server; sound ${sound}`);
     }
@@ -3829,6 +3989,7 @@ const DEFAULTS = {
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
+  aiPosts: false, fofPosts: true, postAud: 'fof', postTip: false,
 };
 
 // Puts the saved choices to work: look, sounds and devices.
@@ -3914,6 +4075,8 @@ function settingsSheet(tab = 'profile', part = '') {
       <h3>Your link</h3>
       <div class="linkbox"><input class="input" readonly value="${esc(myLink())}" aria-label="Your link"><button class="btn" data-x="copy">${icon('copy')}Copy</button></div>
       <p class="fine mono">Your ID ${esc(me())}</p>
+      <h3>harmonie ${VERSION}</h3>
+      <div class="rowx sec"><button class="btn" data-x="news">${icon('gift')}What’s new</button></div>
     </div>
 
     <div class="pane" id="pane-av" role="tabpanel" aria-labelledby="tab-av" data-pane="av" hidden>
@@ -3951,6 +4114,12 @@ function settingsSheet(tab = 'profile', part = '') {
       <h3>Writing</h3>
       ${swHtml('sEnter', 'Enter sends the message', s.enter, coarse() ? 'On this device the send button sends, and Enter adds a new line.' : 'Shift + Enter adds a new line. When off, Ctrl + Enter sends.')}
       ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
+      <h3 id="postsSet">Posts</h3>
+      ${swHtml('sAiPosts', 'Show posts made with AI', !!s.aiPosts, 'Off: posts marked Made with AI stay hidden.')}
+      ${swHtml('sFofPosts', 'Show posts from friends of friends', s.fofPosts !== false, 'Off: only your friends’ posts.')}
+      ${posts.muted().length ? `<h3>Hidden from your feed</h3><div class="plist" id="mutedList">${posts.muted().map(pid => person(S.contacts[pid]?.name ? S.contacts[pid] : { id: pid, name: posts.nameOf(pid) }, `<button class="btn sm" data-unmute="${pid}">Show</button>`)).join('')}</div>` : ''}
+      <p class="sub">Your feed learns what you like from what you do, here on this device. Nothing it learns leaves it.</p>
+      <div class="rowx sec"><button class="btn" data-x="feedover">${icon('flip')}Start the feed over</button></div>
     </div>
 
     <div class="pane" id="pane-privacy" role="tabpanel" aria-labelledby="tab-privacy" data-pane="privacy" hidden>
@@ -4099,6 +4268,9 @@ function settingsSheet(tab = 'profile', part = '') {
 
   /* chats & look */
   $in('#sEnter').addEventListener('change', e => { s.enter = e.target.checked; save('settings'); });
+  const feedPrefs = () => { save('settings'); posts.prefsChanged(); paint('top', 'home'); if (S.page === 'posts') wall.show({ keep: true }); };
+  $in('#sAiPosts').addEventListener('change', e => { s.aiPosts = e.target.checked; feedPrefs(); });
+  $in('#sFofPosts').addEventListener('change', e => { s.fofPosts = e.target.checked; feedPrefs(); });
 
   /* privacy */
   $in('#sReceipts').addEventListener('change', e => { s.receipts = e.target.checked; save('settings'); });
@@ -4141,6 +4313,13 @@ function settingsSheet(tab = 'profile', part = '') {
     }
     const ab = e.target.closest('[data-accept]');
     if (ab) { acceptFriend(ab.dataset.accept); return; }
+    const um = e.target.closest('[data-unmute]');
+    if (um) {
+      posts.mute(um.dataset.unmute, false);
+      um.closest('.pick').remove();
+      if (S.page === 'posts') wall.show({ keep: true });
+      return;
+    }
     const x = e.target.closest('[data-x]')?.dataset.x;
     if (x === 'photo') pickPhoto(setMyPhoto, () => settingsSheet('profile'));
     else if (x === 'nophoto') { setMyPhoto(''); redrawAv(); }
@@ -4157,6 +4336,13 @@ function settingsSheet(tab = 'profile', part = '') {
       fillDevices();
     }
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
+    else if (x === 'news') newsSheet();
+    else if (x === 'feedover') {
+      confirmSheet('Start the feed over?', 'It forgets what it learned about what you like. Your posts, likes and comments stay.', 'Start over', () => {
+        posts.forget();
+        toast('Your feed starts fresh');
+      });
+    }
     else if (x === 'pw') passwordSheet();
     else if (x === 'move') moveSheet();
     else if (x === 'backup') backupSheet();
@@ -4182,6 +4368,7 @@ function settingsSheet(tab = 'profile', part = '') {
     }
   });
   show(tab);
+  if (part === 'posts') setTimeout(() => $in('#postsSet')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
   if (part === 'connection') {
     const box = $in('#connBox');
     box.open = true;
@@ -4366,6 +4553,10 @@ function act(a, el) {
     case 'recSend': return stopRec(true);
     case 'cancelcx': return cancelCx();
     case 'conncheck': return connCheck();
+    case 'posts': return openPosts(el?.dataset.post);
+    case 'newpost': return wall.compose();
+    case 'postprefs': return settingsSheet('look', 'posts');
+    case 'news': return newsSheet();
     case 'resend': case 'cancelreq': case 'acceptreq': case 'declinereq': case 'addback': case 'unblock': {
       const cv = cur(), pid = cv?.kind === 'dm' && others(cv)[0];
       if (!pid) return;

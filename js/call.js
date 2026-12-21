@@ -281,59 +281,51 @@ function stopScreen() {
 }
 
 /* ---------- what you hear ----------
-   On a phone, everyone's voice goes through one chain that makes it louder: a
-   cut below 220 Hz (a phone's loudspeaker can't play that rumble, and it uses
-   up room the voice could have), a compressor that evens it out, 10 dB more,
-   and a limiter that keeps the loudest moments from distorting. A voice that
-   already arrives at full scale (most do) comes out about 3 dB louder; a
-   quieter one 10 to 17 dB. It plays from a single audio element fed by a
-   MediaStream, the way phones expect call sound: an iPhone plays that with the
-   call's echo cancellation, and turns down sound played any other way while
-   the microphone is on (which made calls through the server faint there). The
-   Speaker button switches between the loudspeaker, louder, and the earpiece
-   (or a headset), at the voice's own level. Computers play as before. */
+   On a phone, everyone's voice plays through a leveller (worklet.js). It
+   raises a quiet voice slowly, up to 17 dB, and leaves a voice that's already
+   loud almost as it is (about 2 dB more), so shouting doesn't come out choppy.
+   It only listens while someone talks, so the room between words isn't turned
+   up, and a limiter that looks 5 ms ahead keeps the loudest moments from
+   distorting. (Version 13 used the browser's compressors here: they pumped a
+   loud voice up and down by 20 dB, which sounded choppy.) It plays from a
+   single audio element fed by a MediaStream, the way phones expect call
+   sound: an iPhone plays that with the call's echo cancellation, and turns
+   down sound played any other way while the microphone is on (which made calls
+   through the server faint there). The Speaker button switches between the
+   loudspeaker, with the leveller, and the earpiece (or a headset), with the
+   voice as it comes. Computers play as before. */
 
-const ear = { ctx: null, hp: null, comp: null, gain: null, lim: null, in: null, el: null };
+const ear = { ctx: null, in: null, node: null, el: null };
 
-// Straight up to 0.7, then easing into 1: catches what the limiter lets through.
-function softClip() {
-  const n = 2049, c = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 4 - 2, a = Math.abs(x); // the shaper gets half the signal: -2..2
-    c[i] = Math.sign(x) * (a <= 0.7 ? a : 0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
-  }
-  return c;
-}
 function earChain() {
   if (!isPhone()) return null;
   let a;
   try { a = audioCtx(); } catch { return null; }
   if (ear.ctx !== a) {
     try {
-      const hp = a.createBiquadFilter(), comp = a.createDynamicsCompressor(), gain = a.createGain(), lim = a.createDynamicsCompressor();
-      const half = a.createGain(), shape = a.createWaveShaper(), dest = a.createMediaStreamDestination();
-      hp.type = 'highpass';
-      hp.Q.value = Math.SQRT1_2;
-      comp.knee.value = 6;
-      comp.attack.value = 0.002;
-      comp.release.value = 0.1;
-      lim.knee.value = 0;
-      lim.attack.value = 0.001;
-      lim.release.value = 0.06;
-      half.gain.value = 0.5;
-      shape.curve = softClip();
-      hp.connect(comp);
-      comp.connect(gain);
-      gain.connect(lim);
-      lim.connect(half);
-      half.connect(shape);
-      shape.connect(dest);
+      // Everyone's voice in one channel, straight out until the leveller has loaded.
+      const mix = a.createGain(), dest = a.createMediaStreamDestination();
+      mix.channelCount = 1;
+      mix.channelCountMode = 'explicit';
+      mix.connect(dest);
       const el = new Audio();
       el.srcObject = dest.stream;
       for (const e of ['play', 'pause']) el.addEventListener(e, reroute);
       a.addEventListener?.('statechange', reroute);
-      Object.assign(ear, { ctx: a, hp, comp, gain, lim, in: hp, el });
-      loudness();
+      Object.assign(ear, { ctx: a, in: mix, node: null, el });
+      if (a.audioWorklet && window.AudioWorkletNode) {
+        M.loadWorklet(a).then(() => {
+          if (ear.ctx !== a || ear.node) return;
+          const node = new AudioWorkletNode(a, 'harmonie-louder', {
+            numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit',
+            processorOptions: { on: call.speaker },
+          });
+          mix.disconnect(dest);
+          mix.connect(node);
+          node.connect(dest);
+          ear.node = node;
+        }).catch(() => {});
+      }
     } catch { ear.ctx = null; return null; }
   }
   return ear;
@@ -361,16 +353,9 @@ function wire(p, on = earLive()) {
   }
   p.audio.muted = via;
 }
-// The loudspeaker gets it louder; the earpiece and headsets at the voice's own level.
+// The loudspeaker gets the leveller; the earpiece and headsets the voice as it comes.
 function loudness() {
-  if (!ear.comp) return;
-  const loud = call.speaker;
-  ear.hp.frequency.value = loud ? 220 : 20;
-  ear.comp.threshold.value = loud ? -24 : 0;
-  ear.comp.ratio.value = loud ? 8 : 1;
-  ear.gain.gain.value = loud ? 10 ** (10 / 20) : 1;
-  ear.lim.threshold.value = loud ? -2 : 0;
-  ear.lim.ratio.value = loud ? 20 : 1;
+  ear.node?.port.postMessage({ on: call.speaker });
 }
 
 /* The ways a phone's call sound can go. Chrome on Android lists them as
@@ -397,7 +382,7 @@ export function hearing() {
   if (!call.conv) return null;
   const on = earLive(), up = [...call.peers.values()].filter(p => p.up);
   return {
-    phone: isPhone(), chain: on, speaker: call.speaker, louder: on && call.speaker,
+    phone: isPhone(), chain: on, speaker: call.speaker, leveller: !!ear.node, louder: on && call.speaker && !!ear.node,
     sound: ear.ctx?.state || 'none', out: ear.el ? (ear.el.paused ? 'paused' : 'playing') : 'none',
     direct: up.length, viaChain: up.filter(p => p.viaEar).length, relayed: call.relayed.size,
   };
@@ -530,7 +515,7 @@ function release(p) {
 }
 // Their sound plays from an audio element of its own; on a phone, that one is
 // kept muted (Chrome only hands a call's sound to the page's audio while an
-// element plays it) and the sound goes through the louder chain instead.
+// element plays it) and the sound goes through the leveller instead.
 function play(p) {
   const s = p.stream;
   if (!s || !p.verified) return;

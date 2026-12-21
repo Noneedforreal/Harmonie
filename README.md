@@ -19,6 +19,10 @@ No accounts, no phone numbers, and no server that keeps your messages.
 | --- | --- |
 | ![A video call on a phone: the other person fills the screen, and you're small in the corner, with a Speaker button among the call buttons](screenshots/phone-video-call.png) | ![The same call made smaller, with the chat and the friends bar back](screenshots/phone-video-call-chat.png) |
 
+| Posts | Writing a post |
+| --- | --- |
+| ![Posts from friends and friends of friends, with photos, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it, the words, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
+
 | Hold a friend | Sound & video |
 | --- | --- |
 | ![Holding a friend opens a menu to message, call, rename, mute, remove or block them](screenshots/phone-hold-menu.png) | ![Settings for microphone, speaker, camera and sounds](screenshots/desktop-settings-sound.png) |
@@ -38,6 +42,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - photos and files up to 25 MB, and voice messages;
   - typing indicators, read receipts, search and unread badges.
 - **Groups**, with names, members and their own calls.
+- **Posts** for photos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. See [Posts](#posts).
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
@@ -51,15 +56,16 @@ No accounts, no phone numbers, and no server that keeps your messages.
   Hold your own photo to change it, or to go to your settings or lock harmonie.
 - **Profile photos.** Upload a photo, then drag and zoom it to fit the circle. Friends who are online see it straight away, and the others the next time you connect.
 - **Settings**, in four tabs:
-  - **Profile:** photo, name, status and colour.
+  - **Profile:** photo, name, status and colour, and **What's new**.
   - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound, volume, and notifications (with or without the message text).
-  - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message.
+  - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message; and what your Posts feed shows.
   - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, moving to another device, backups, and connection settings.
 - **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
 - **A connection check** that tells you, step by step, why a friend can't be reached.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
 - **Sign in on another device**, from your other device with a code, or from a backup file.
 - **Installs as an app** from the browser.
+- **What's new** shows what changed, once, the first time you open a new version. See [What's new](#whats-new).
 
 ## How it works
 
@@ -127,9 +133,10 @@ If harmonie can't use your microphone or camera, the call still starts. You can 
 
 Since version 13:
 
-- **Louder sound.** On a phone, harmonie evens out the other person's voice, turns it up, and keeps the loudest moments from distorting. It also leaves out the low rumble a phone's loudspeaker can't play anyway, which leaves more room for the voice.
-  - Most voices already arrive near full volume, so they come out about 3 dB louder: clearly louder, though not twice as loud.
-  - A quiet voice comes out up to 17 dB louder.
+- **Louder sound.** On a phone, harmonie raises a quiet voice and keeps the loudest moments from distorting (since version 14, without making loud voices choppy).
+  - A quiet voice comes out up to 17 dB louder, a medium one about 8 dB.
+  - A voice that already arrives near full volume comes out about 2 dB louder. It's left almost as it is, so shouting stays clear instead of going choppy.
+  - It turns up the voice slowly and only while someone talks, so the room between words isn't turned up with it.
 - **Phones have a separate volume for calls.** It's set apart from the volume for music and videos, so it can be low even when videos are loud. Press **volume up** during a call to raise it. harmonie reminds you once, in your first call on a phone.
 - **Speaker button** (phones only): the loudspeaker, louder, or the earpiece, at the voice's own level, for holding the phone to your ear.
   - **Android:** switches between the loudspeaker and the earpiece. Headphones take the sound while they're plugged in or connected. When you unplug them, it goes back to the loudspeaker.
@@ -278,9 +285,68 @@ To fix it, **both of you close harmonie completely and open it again**, so you b
 
 If one of you tapped **Decline** in an earlier version, that blocked the other person. Unblock them in **Settings → Privacy**, or open their link and choose **Add friend**: that unblocks them too.
 
+## Posts
+
+Share photos and what you're up to with your friends. Tap **Posts** at the top of the home screen. The newest posts also show on the home screen.
+
+**To post, in three taps:**
+
+1. Tap **New post**.
+2. Write something, or add a photo (up to 4).
+3. Tap **Post**.
+
+**Who sees your posts:**
+
+- **Friends of friends** (chosen at first): your friends, and their friends. A friend of a friend sees who they know you through, such as "Friend of Ben".
+- **Only friends:** just your friends.
+- Nobody else. There's no public page and no search: posts only go from friend to friend. harmonie remembers which one you chose last.
+- Like anything you send, a friend could still pass a post on, for example with a screenshot.
+
+**Likes and comments.** Tap **Like**, or write a comment under a post. You can delete your own comments, and any comment on your posts. Deleting a post takes it, its photos, likes and comments off your friends' devices too, the next time they connect. Tap **⋯** on someone else's post to message them, hide the post, or hide everything from them (**Settings → Chats & look** brings them back).
+
+**A feed that learns what you like.** The posts you're most likely to care about come first. harmonie learns from what you do:
+
+- whose posts you like, comment on and stop to read, and who you message the most;
+- the words and #tags in the posts you like;
+- whether you go more for photos or for words;
+- what your friends like and comment on;
+- and how new a post is.
+
+Posts you've seen move down under **You're all caught up**, so new ones are always on top. Now and then it mixes in a post from a friend of a friend, and it doesn't show many posts from one person in a row. All of this happens on your device, and what it learns stays there. **Settings → Chats & look → Start the feed over** makes it forget.
+
+**No AI unless you want it.** Posts made with AI are hidden, and the feed says how many it hid. To see them, turn on **Settings → Chats & look → Show posts made with AI**: they show with a **Made with AI** label.
+
+- When you post, turn on **Made with AI** if AI made the pictures or the words.
+- harmonie also looks inside each photo you add for the marks that AI tools leave (such as Midjourney, DALL·E, Stable Diffusion, Adobe Firefly or Google's), and then marks the post itself. A picture whose marks were removed, such as a screenshot of one, can't be caught this way.
+
+**How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. With **Friends of friends**, your friends pass it on to their friends. Each post, like and comment is signed by whoever made it, so nobody passing it on can change it or pretend to be someone else, and a friend only gets a post they're allowed to see. Posts are kept encrypted on each device, like messages.
+
+**Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, friends of friends' for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by friends of theirs: past that, their oldest posts make way.
+
 ## Updates
 
 harmonie checks for a new version when you open it, every 30 minutes, when you come back to it, and when a friend's harmonie is newer than yours. When there is one, a notice says **A new version of harmonie is ready**: tap **Update**. If a friend request seems stuck because your friend is still on an older version, your chat with them says so.
+
+### What's new
+
+The first time you open a new version, **What's new** lists what changed. It shows once. Open it again from **Settings → Profile → What's new**, or from **What's new** at the bottom of the home screen. A brand-new account doesn't get it.
+
+**To write it for a new version**, open [`js/news.js`](js/news.js) and add an entry at the top of the list:
+
+```js
+{
+  v: 15,
+  date: 'January 2027',
+  items: [
+    { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
+  ],
+},
+```
+
+- `v` is the version it's for: the same number as `VERSION` in `js/app.js`. An entry for a version that isn't out yet waits until it is, so you can write it when you start on the update.
+- `date` is optional.
+- `icon` is optional: any name from `ICONS` in `js/ui.js`, such as `posts`, `heart`, `phone`, `video`, `bell`, `lock` or `speaker`.
+- Someone who skipped versions sees each one they missed (up to three). Older ones are under **Earlier updates**.
 
 ## Try it on one computer
 
@@ -356,12 +422,15 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/net.js` | Connections, identity checks, delivery, the outbox and the server route |
 | `js/relay.js` | End-to-end encryption for the server route |
 | `js/call.js` | Voice and video calls, with the louder sound and Speaker button on phones |
-| `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server |
+| `js/media.js`, `js/worklet.js` | Sound and pictures for calls through the server; the leveller that makes calls louder on phones |
 | `js/store.js` | Encrypted storage, your password and identity keys |
 | `js/push.js` | Notifications when harmonie is closed: push addresses, encrypting and signing pushes, and the sealed inbox |
 | `js/move.js` | Signing in on another device: moving your account with a code, and backup files |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
 | `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer |
+| `js/posts.js` | Posts: signing, sharing with friends and friends of friends, likes and comments, the feed's ranking, and spotting AI pictures |
+| `js/wall.js` | The Posts screen: the feed, writing a post, photos, and the posts on the home screen |
+| `js/news.js` | The What's new list: add an entry at the top for each new version |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |

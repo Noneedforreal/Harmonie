@@ -48,13 +48,15 @@ const unlock = (key, what, box) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: 
 
 /* ---------- the account, as bytes ---------- */
 
-const KV = ['me', 'keys', 'contacts', 'convs', 'blocked', 'settings', 'drafts'];
+const KV = ['me', 'keys', 'contacts', 'convs', 'blocked', 'settings', 'drafts', 'posts', 'taste'];
 const BLOB = '\u0000blob';
 
 export async function pack() {
   const kv = {};
   for (const k of KV) kv[k] = await db.get('kv', k);
-  const bundle = { v: 1, at: Date.now(), kv, msgs: await db.all('msgs'), files: await db.all('files'), outbox: await db.all('outbox') };
+  // Photos of friends' posts stay behind: friends send them again. Your own come along.
+  const files = (await db.all('files')).filter(f => !f.post || f.own);
+  const bundle = { v: 1, at: Date.now(), kv, msgs: await db.all('msgs'), files, outbox: await db.all('outbox') };
   const blobs = [];
   const json = JSON.stringify(bundle, (k, x) => (x instanceof Blob ? { [BLOB]: blobs.push(x) - 1, t: x.type } : x));
   const parts = [te.encode(json), ...(await Promise.all(blobs.map(async b => new Uint8Array(await b.arrayBuffer()))))];

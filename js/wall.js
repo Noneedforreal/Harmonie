@@ -1,0 +1,460 @@
+// The Posts screen: the feed, each post's card, writing a post, and the
+// preview on the home screen. What posts are and how they travel: js/posts.js.
+
+import { $, $$, esc, icon, avatar, markup, ago, toast, sheet, closeSheet, menu } from './ui.js';
+import * as posts from './posts.js';
+
+let A = null; // what the app lends this screen (see app.js)
+const W = { list: null, shown: 0, pending: 0, ai: 0, open: new Set(), more: new Set(), draft: '' };
+const urls = new Map(), loading = new Set(); // photo id -> object URL
+let io = null, more = null, ticks = 0;
+const vis = new Map(); // post id -> since when it has been on screen
+
+export function init(hooks) {
+  A = hooks;
+  const root = $('#posts');
+  root.addEventListener('click', onClick);
+  root.addEventListener('submit', onSubmit);
+  root.addEventListener('input', e => {
+    const inp = e.target.closest('.pcin');
+    if (inp) inp.parentElement.querySelector('button').hidden = !inp.value.trim();
+  });
+  io = new IntersectionObserver(onSee, { root, threshold: [0, 0.3, 0.6, 1] });
+  more = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) grow(); }, { root, rootMargin: '0px 0px 900px 0px' });
+  setInterval(tick, 1000);
+  document.addEventListener('visibilitychange', () => (document.hidden ? stopAll() : resume()));
+}
+
+/* ---------- the page ---------- */
+
+const steps = () => `<ol class="steps3">
+    <li><b>Tap New post</b></li>
+    <li><b>Write something or add a photo</b></li>
+    <li><b>Tap Post</b></li>
+  </ol>`;
+// Who can see a post, as a small icon (words don't fit next to a name on phones).
+const audIcon = aud => { const t = aud === 'friends' ? 'Only friends can see it' : 'Friends of friends can see it'; return `<span class="paud" role="img" aria-label="${t}" title="${t}">${icon(aud === 'friends' ? 'user' : 'users')}</span>`; };
+const whoSees = 'Your friends see it, and their friends too, unless you choose Only friends.';
+
+// Opens the page, or starts it over: the feed in a new order, from the top.
+// o.first: a post to put first (yours, just posted). o.keep: stay where you were.
+export function show(o = {}) {
+  const root = $('#posts'), y = root.scrollTop, had = W.shown;
+  stopAll();
+  io.disconnect();
+  const f = posts.feed();
+  let list = [...f.top, ...(f.top.length && f.earlier.length ? ['|'] : []), ...f.earlier];
+  if (o.first) list = [o.first, ...list.filter(x => x !== o.first)];
+  Object.assign(W, { list, shown: 0, pending: 0, ai: f.ai });
+  const tip = !A.pref('postTip');
+  root.innerHTML = `<div class="posts-in">
+    <button type="button" class="pnew" data-pnew>${avatar(A.meC(), 38)}<span>What’s new, ${esc(A.first())}?</span><span class="pnew-i">${icon('image')}</span></button>
+    ${tip && list.length ? `<section class="howto"><div><b>How to post</b>${steps()}<p>${esc(whoSees)}</p></div><button type="button" class="ib sm" data-ptip aria-label="Got it, hide these steps">${icon('x')}</button></section>` : ''}
+    <button type="button" class="ppill" id="ppill" data-prefresh hidden></button>
+    <div class="pl" id="pl">${list.length ? '' : empty()}</div>
+    <div class="pend" id="pend"></div>
+  </div>`;
+  grow(o.keep ? Math.max(12, had) : 12);
+  root.scrollTop = o.keep ? y : 0;
+  if (o.focus) requestAnimationFrame(() => $(`#posts .post[data-post="${o.focus}"]`)?.scrollIntoView({ block: 'start' }));
+}
+
+function empty() {
+  if (!A.hasFriends()) return `<div class="pempty"><h2>Posts from your friends show up here</h2>
+    <p>Only your friends and their friends can see what you post. Add a friend to get started.</p>
+    <button type="button" class="btn primary" data-act="add">${icon('userPlus')}Add a friend</button></div>`;
+  return `<div class="pempty"><h2>No posts yet</h2><p>Be the first! It takes three taps:</p>${steps()}
+    <p class="fine">${esc(whoSees)}</p>
+    <button type="button" class="btn primary" data-pnew>${icon('plus')}New post</button></div>`;
+}
+
+// The next few cards, as you scroll.
+function grow(n = 10) {
+  const pl = $('#pl');
+  if (!pl || !W.list) return;
+  const end = Math.min(W.list.length, W.shown + n), html = [];
+  for (; W.shown < end; W.shown++) {
+    const id = W.list[W.shown];
+    if (id === '|') { html.push(`<div class="pdiv"><span>${icon('check')}You’re all caught up</span><small>Earlier posts</small></div>`); continue; }
+    const rec = posts.get(id);
+    if (rec && posts.visible(id)) html.push(card(rec));
+  }
+  pl.insertAdjacentHTML('beforeend', html.join(''));
+  for (const el of pl.querySelectorAll('.post:not([data-w])')) { el.dataset.w = '1'; io.observe(el); }
+  more.disconnect();
+  const pend = $('#pend');
+  if (W.shown < W.list.length) { pend.innerHTML = ''; more.observe(pend); }
+  else pend.innerHTML = W.ai ? `<p class="fine">${icon('sparkle')}${W.ai} post${W.ai > 1 ? 's' : ''} made with AI ${W.ai > 1 ? 'are' : 'is'} hidden. <button type="button" class="link" data-pai>Change</button></p>` : '';
+}
+
+/* ---------- a post ---------- */
+
+function card(rec) {
+  const p = rec.p, mine = p.by === A.me(), w = A.who(p.by, p.name, p.color);
+  const via = !mine && !w.friend ? posts.via(rec) : '';
+  const long = p.text.length > 360 || (p.text.match(/\n/g) || []).length > 6, clip = long && !W.more.has(p.id);
+  return `<article class="post" data-post="${p.id}">
+    <header class="ph">
+      ${avatar(w.c, 42)}
+      <div class="pwho"><b>${esc(w.name)}</b>
+        <small>${via ? `Friend of ${esc(A.who(via).first)} · ` : ''}<time data-at="${p.at}">${esc(ago(p.at))}</time> · ${audIcon(p.aud)}</small></div>
+      ${p.ai ? `<span class="aitag" title="Made with AI">${icon('sparkle')}AI</span>` : ''}
+      <button type="button" class="ib sm" data-pm="${p.id}" aria-label="More for this post">${icon('more')}</button>
+    </header>
+    ${p.text ? `<div class="ptext${clip ? ' clip' : ''}">${markup(p.text)}</div>${clip ? `<button type="button" class="link pmore" data-pmore="${p.id}">See more</button>` : ''}` : ''}
+    ${p.pics.length ? `<div class="ppics n${p.pics.length}">${pics(rec)}</div>` : ''}
+    <div class="pfoot">${foot(rec)}</div>
+    <form class="pcbox" data-pc="${p.id}" autocomplete="off">
+      ${avatar(A.meC(), 30)}
+      <input class="input pcin" maxlength="${posts.LIMITS.comment}" placeholder="Write a comment…" aria-label="Write a comment" enterkeyhint="send">
+      <button class="ib sm go" aria-label="Send comment" hidden>${icon('send')}</button>
+    </form>
+  </article>`;
+}
+
+function pics(rec) {
+  const list = rec.p.pics, n = list.length;
+  return list.map((x, i) => {
+    const url = picUrl(rec, x);
+    const ar = n === 1 && x.w && x.h ? ` style="aspect-ratio:${Math.min(1.9, Math.max(0.62, x.w / x.h)).toFixed(3)}"` : '';
+    return `<button type="button" class="ppic" data-pic="${rec.p.id}" data-i="${i}" data-fid="${x.id}"${ar} aria-label="Photo ${i + 1} of ${n}">${url ? `<img src="${url}" alt="" decoding="async">` : `<span class="ppend">${icon('image')}</span>`}</button>`;
+  }).join('');
+}
+
+function picUrl(rec, x) {
+  const u = urls.get(x.id);
+  if (u || !rec.pics[x.id] || loading.has(x.id)) return u || '';
+  loading.add(x.id);
+  posts.photo(rec, x).then(b => {
+    if (!b) return;
+    const url = URL.createObjectURL(b);
+    urls.set(x.id, url);
+    for (const el of $$(`[data-fid="${x.id}"]`)) el.innerHTML = `<img src="${url}" alt="" decoding="async">`;
+  }).catch(() => {}).finally(() => loading.delete(x.id));
+  return '';
+}
+export function unpic(fid) {
+  const u = urls.get(fid);
+  if (u) URL.revokeObjectURL(u);
+  urls.delete(fid);
+}
+
+function likedBy(v) {
+  const others = v.likers.filter(a => a.by !== A.me()), n = others.length;
+  if (v.liked) return !n ? 'Liked by you' : n === 1 ? `Liked by you and ${A.who(others[0].by, others[0].name).first}` : `Liked by you and ${n} others`;
+  const top = others.find(a => A.isFriend(a.by)) || others[0];
+  const name = A.who(top.by, top.name).first;
+  return n === 1 ? `Liked by ${name}` : `Liked by ${name} and ${n - 1} other${n > 2 ? 's' : ''}`;
+}
+
+function foot(rec) {
+  const v = posts.view(rec), id = rec.p.id, n = posts.news(rec);
+  const list = W.open.has(id) ? v.comments : v.comments.slice(-2);
+  return `<div class="pbar">
+      <button type="button" class="pbtn like${v.liked ? ' on' : ''}" data-plike="${id}" aria-pressed="${v.liked}">${icon(v.liked ? 'heartFill' : 'heart')}<span>${v.likes || 'Like'}</span></button>
+      <button type="button" class="pbtn" data-pcom="${id}">${icon('chat')}<span>${v.comments.length || 'Comment'}</span></button>
+      ${n ? `<span class="pnews">${n} new</span>` : ''}
+      <span class="grow"></span>
+      ${v.likes ? `<button type="button" class="link plikers" data-plikers="${id}">${esc(likedBy(v))}</button>` : ''}
+    </div>
+    ${v.comments.length > list.length ? `<button type="button" class="link pall" data-pall="${id}">View all ${v.comments.length} comments</button>` : ''}
+    ${list.length ? `<ul class="pcoms">${list.map(c => comment(rec, c)).join('')}</ul>` : ''}`;
+}
+
+function comment(rec, c) {
+  const w = A.who(c.by, c.name), mine = c.by === A.me(), close = mine || w.friend;
+  return `<li><b class="${close ? '' : 'fof'}"${close ? '' : ' title="A friend of a friend"'}>${esc(w.name)}</b> <span class="ct">${markup(c.text)}</span>
+    <small><time data-at="${c.at}">${esc(ago(c.at))}</time>${mine || rec.p.by === A.me() ? ` · <button type="button" class="link" data-pcdel="${rec.p.id}" data-c="${c.id}">Delete</button>` : ''}</small></li>`;
+}
+
+/* ---------- what you do on the page ---------- */
+
+function onClick(e) {
+  const el = e.target.closest('button');
+  if (!el) return;
+  const d = el.dataset;
+  if ('pnew' in d) return compose();
+  if ('prefresh' in d) return show();
+  if ('ptip' in d) { A.setPref('postTip', true); el.closest('.howto')?.remove(); return; }
+  if ('pai' in d) return A.settings();
+  if (d.pm) return postMenu(d.pm, el);
+  if (d.plike) {
+    const rec = posts.get(d.plike);
+    if (rec && !posts.view(rec).liked) { el.classList.add('pop'); navigator.vibrate?.(6); }
+    return posts.like(d.plike);
+  }
+  if (d.pcom) {
+    const inp = el.closest('.post')?.querySelector('.pcin');
+    inp?.focus();
+    inp?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return;
+  }
+  if (d.plikers) return likers(d.plikers);
+  if (d.pall) { W.open.add(d.pall); return update(d.pall); }
+  if (d.pmore) {
+    W.more.add(d.pmore);
+    posts.learn(d.pmore, 'open');
+    el.closest('.post')?.querySelector('.ptext')?.classList.remove('clip');
+    el.remove();
+    return;
+  }
+  if (d.pic) return viewer(d.pic, +d.i || 0);
+  if (d.pcdel) return A.confirm('Delete this comment?', 'It goes from everyone’s copy of the post.', 'Delete', () => posts.uncomment(d.pcdel, d.c));
+}
+
+function onSubmit(e) {
+  const f = e.target.closest('form[data-pc]');
+  if (!f) return;
+  e.preventDefault();
+  const inp = f.querySelector('.pcin'), text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  f.querySelector('button').hidden = true;
+  posts.comment(f.dataset.pc, text);
+}
+
+function postMenu(id, anchor) {
+  const rec = posts.get(id);
+  if (!rec) return;
+  const by = rec.p.by, w = A.who(by, rec.p.name);
+  if (by === A.me()) {
+    return menu(anchor, [{
+      label: 'Delete post', icon: 'trash', danger: true,
+      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it.', 'Delete', () => posts.remove(id)),
+    }], { align: 'right' });
+  }
+  menu(anchor, [
+    w.friend && { label: `Message ${w.first}`, icon: 'chat', on: () => A.openChat(by) },
+    { label: 'Hide this post', icon: 'eyeOff', on: () => { posts.hide(id); toast('Post hidden', { action: 'Undo', onAction: () => { posts.hide(id, false); show({ keep: true }); } }); } },
+    { label: `Hide posts from ${w.first}`, icon: 'bellOff', on: () => { posts.mute(by); toast(`You won’t see posts from ${w.first}`, { action: 'Undo', onAction: () => { posts.mute(by, false); show({ keep: true }); } }); } },
+  ], { align: 'right' });
+}
+
+function likers(id) {
+  const rec = posts.get(id);
+  if (!rec) return;
+  const v = posts.view(rec);
+  sheet(`<h2>Liked by</h2><div class="plikes">${v.likers.map(a => {
+    const w = A.who(a.by, a.name);
+    return `<div class="pick">${avatar(w.c, 38)}<span class="tx"><b>${esc(w.name)}</b><small>${a.by === A.me() ? 'You' : w.friend ? 'Your friend' : 'A friend of a friend'}</small></span></div>`;
+  }).join('')}</div><div class="actions"><button class="btn" data-close>Close</button></div>`, { cls: 'likers' });
+}
+
+function viewer(id, i) {
+  const rec = posts.get(id);
+  if (!rec) return;
+  posts.learn(id, 'open');
+  const list = rec.p.pics, n = list.length;
+  const el = sheet(`<img alt="" id="pvImg">
+    <div class="rowx">${n > 1 ? `<button class="btn" data-v="-1" aria-label="Previous photo">${icon('back')}</button><span class="grow name" id="pvN"></span><button class="btn" data-v="1" aria-label="Next photo">${icon('fwd')}</button>` : '<span class="grow"></span>'}<button class="btn" data-close>Close</button></div>`, { cls: 'viewer' });
+  const go = async k => {
+    i = (k + n) % n;
+    const x = list[i], at = i;
+    const nEl = el.querySelector('#pvN');
+    if (nEl) nEl.textContent = `${i + 1} of ${n}`;
+    let url = urls.get(x.id);
+    if (!url) {
+      const b = await posts.photo(rec, x);
+      if (b && !urls.get(x.id)) urls.set(x.id, URL.createObjectURL(b));
+      url = urls.get(x.id);
+    }
+    if (at === i) el.querySelector('#pvImg').src = url || '';
+  };
+  el.addEventListener('click', e => { const v = e.target.closest('[data-v]')?.dataset.v; if (v) go(i + +v); });
+  el.addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); else if (e.key === 'ArrowLeft') go(i - 1); });
+  go(i);
+}
+
+/* ---------- keeping the page current ---------- */
+
+function update(id) {
+  const el = $(`#posts .post[data-post="${id}"]`);
+  if (!el) return;
+  const rec = posts.get(id);
+  if (!rec || !posts.visible(id)) return away(el);
+  el.querySelector('.pfoot').innerHTML = foot(rec);
+}
+function away(el) {
+  io.unobserve(el);
+  vis.delete(el.dataset.post);
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 200);
+}
+
+// What changed (from js/posts.js): new posts, likes and comments, a photo
+// arriving, posts hidden or gone.
+export function changed(what, ids = [], extra) {
+  if (what === 'pic') {
+    for (const id of ids) { const rec = posts.get(id), x = rec?.p.pics.find(q => q.id === extra); if (x) picUrl(rec, x); }
+    return;
+  }
+  if (!A.showing()) return;
+  if (what === 'acts') ids.forEach(update);
+  else if (what === 'hide' || what === 'mute' || what === 'tidy') { for (const el of $$('#posts .post')) if (!posts.visible(el.dataset.post)) away(el); }
+  else if (what === 'new') {
+    if (extra === 'mine') return show({ first: ids[0] });
+    const fresh = ids.filter(id => posts.visible(id) && !W.list?.includes(id));
+    if (!fresh.length) return;
+    const root = $('#posts');
+    if (!W.list?.length || (root.scrollTop < 40 && !root.contains(document.activeElement))) return show();
+    W.pending += fresh.length;
+    const b = $('#ppill');
+    b.hidden = false;
+    b.innerHTML = `${icon('down', 'up')}${W.pending} new post${W.pending > 1 ? 's' : ''}`;
+  }
+}
+
+/* ---------- what you look at ---------- */
+
+// A post counts as seen after a second on screen; a few seconds, or a long
+// look, teaches the feed what you like.
+function onSee(entries) {
+  const t = performance.now();
+  for (const e of entries) {
+    const id = e.target.dataset.post, rb = e.rootBounds;
+    const on = e.isIntersecting && !document.hidden && (e.intersectionRatio >= 0.6 || (!!rb && e.intersectionRect.height >= rb.height * 0.5));
+    if (on && !vis.has(id)) vis.set(id, t);
+    else if (!on && vis.has(id)) { leave(id, t - vis.get(id)); vis.delete(id); }
+  }
+}
+function leave(id, ms) {
+  if (ms >= 10000) posts.learn(id, 'long');
+  else if (ms >= 2500) posts.learn(id, 'dwell');
+}
+function stopAll() {
+  const t = performance.now();
+  for (const [id, since] of vis) leave(id, t - since);
+  vis.clear();
+}
+// Looking again (back in the app, or back on the page): start the clocks again.
+function resume() {
+  if (!A?.showing()) return;
+  io.disconnect();
+  for (const el of $$('#posts .post')) io.observe(el);
+}
+export function hidden() { stopAll(); }
+export function shown() { resume(); }
+
+function tick() {
+  if (!A?.showing() || document.hidden) return;
+  const t = performance.now();
+  for (const [id, since] of vis) if (t - since >= 1000) posts.seen(id);
+  if (++ticks % 30 === 0) for (const el of $$('#posts time[data-at]')) el.textContent = ago(+el.dataset.at);
+}
+
+/* ---------- writing a post ---------- */
+
+const swHtml = (id, label, note) => `<label class="sw"><span>${label}<small>${esc(note)}</small></span><input type="checkbox" id="${id}"><i></i></label>`;
+
+export function compose() {
+  const st = { pics: [], aud: A.pref('postAud') === 'friends' ? 'friends' : 'fof', busy: false, done: false };
+  const el = sheet(`
+    <h2>New post</h2>
+    <div class="pc-who">${avatar(A.meC(), 40)}
+      <div class="seg" role="radiogroup" aria-label="Who can see it" data-seg="aud">
+        <button type="button" role="radio" data-v="fof" aria-checked="${st.aud === 'fof'}">${icon('users')}Friends of friends</button>
+        <button type="button" role="radio" data-v="friends" aria-checked="${st.aud === 'friends'}">${icon('user')}Only friends</button>
+      </div>
+    </div>
+    <textarea class="input pc-text" id="pcText" maxlength="${posts.LIMITS.text}" rows="4" placeholder="What’s new? Write something, or add a photo." aria-label="Your post">${esc(W.draft)}</textarea>
+    <div class="pc-pics" id="pcPics" hidden></div>
+    <div class="pc-tools" id="pcTools"><button type="button" class="btn sm" data-x="pic" id="pcAddPics">${icon('image')}Add photos</button><span class="grow"></span><small id="pcCount" class="pc-count"></small></div>
+    ${swHtml('pcAi', `${icon('sparkle')}Made with AI`, 'Turn this on if AI made the pictures or the words.')}
+    <p class="note" id="pcAiNote" hidden></p>
+    <p class="fine pc-aud" id="pcAud"></p>
+    <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-x="post" id="pcGo" disabled>Post</button></div>
+    <input type="file" id="pcFile" accept="image/*" multiple hidden>`,
+  { cls: 'compose', onClose: () => { W.draft = st.done ? '' : ta.value; for (const x of st.pics) URL.revokeObjectURL(x.url); } });
+  const $in = q => el.querySelector(q), ta = $in('#pcText'), ai = $in('#pcAi');
+
+  const sync = () => {
+    const text = ta.value.trim();
+    $in('#pcGo').disabled = st.busy || (!text && !st.pics.length);
+    const left = ta.value.length > posts.LIMITS.text - 200 ? `${posts.LIMITS.text - ta.value.length} left` : '';
+    $in('#pcCount').textContent = left;
+    // With photos in, the + tile adds more.
+    $in('#pcAddPics').hidden = st.pics.length > 0;
+    $in('#pcTools').hidden = st.pics.length > 0 && !left;
+    $in('#pcAud').innerHTML = `${icon(st.aud === 'friends' ? 'user' : 'users')}${st.aud === 'friends' ? 'Only your friends can see this post.' : 'Your friends and their friends can see this post.'}`;
+    const marked = st.pics.find(x => x.ai);
+    if (marked) ai.checked = true;
+    ai.disabled = !!marked;
+    $in('#pcAiNote').hidden = !marked;
+    $in('#pcAiNote').textContent = marked ? `This photo says it was made with ${marked.ai}, so the post is marked Made with AI.` : '';
+    const box = $in('#pcPics');
+    box.hidden = !st.pics.length;
+    box.innerHTML = st.pics.map((x, i) => `<div class="pc-pic"><img src="${x.url}" alt=""><button type="button" class="ib sm" data-rm="${i}" aria-label="Remove photo">${icon('x')}</button></div>`).join('')
+      + (st.pics.length && st.pics.length < posts.LIMITS.pics ? `<button type="button" class="pc-add" data-x="pic" aria-label="Add another photo">${icon('plus')}</button>` : '');
+  };
+  const add = async files => {
+    for (const f of files) {
+      if (st.pics.length >= posts.LIMITS.pics) { toast(`Up to ${posts.LIMITS.pics} photos in a post`); break; }
+      if (!/^image\//.test(f.type)) { toast('Posts can have photos and words'); continue; }
+      try {
+        const x = await posts.prepPic(f);
+        st.pics.push({ ...x, url: URL.createObjectURL(x.blob) });
+      } catch { toast('That picture couldn’t be opened'); }
+      sync();
+    }
+  };
+  ta.addEventListener('input', sync);
+  ta.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); add(f); } });
+  $in('#pcFile').addEventListener('change', e => { add([...e.target.files]); e.target.value = ''; });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.v) {
+      st.aud = b.dataset.v;
+      for (const r of el.querySelectorAll('[data-seg="aud"] button')) r.setAttribute('aria-checked', r === b);
+      return sync();
+    }
+    if (b.dataset.rm) { const [x] = st.pics.splice(+b.dataset.rm, 1); URL.revokeObjectURL(x.url); return sync(); }
+    if (b.dataset.x === 'pic') return $in('#pcFile').click();
+    if (b.dataset.x === 'post') {
+      st.busy = true;
+      b.textContent = 'Posting…';
+      sync();
+      try {
+        const rec = await posts.create({ text: ta.value.trim(), pics: st.pics, aud: st.aud, ai: ai.checked });
+        st.done = true;
+        A.setPref('postAud', st.aud);
+        A.setPref('postTip', true);
+        closeSheet();
+        A.posted(rec.p.id);
+      } catch (err) {
+        console.error(err);
+        st.busy = false;
+        b.textContent = 'Post';
+        sync();
+        toast('That didn’t work. Try again?');
+      }
+    }
+  });
+  sync();
+  setTimeout(() => ta.focus({ preventScroll: true }), 60);
+}
+
+/* ---------- on the home screen ---------- */
+
+const mini = rec => {
+  const p = rec.p, w = A.who(p.by, p.name, p.color), v = posts.view(rec), x = p.pics[0];
+  const url = x ? picUrl(rec, x) : '';
+  return `<button type="button" class="hp-post" data-act="posts" data-post="${p.id}">
+    ${avatar(w.c, 36)}
+    <span class="tx"><span class="hp-who"><b>${esc(w.name)}</b><small>${esc(ago(p.at))}</small>${p.ai ? `<span class="aitag">${icon('sparkle')}AI</span>` : ''}</span>
+      <span class="hp-text">${esc(p.text.slice(0, 200) || (p.pics.length > 1 ? `${p.pics.length} photos` : 'A photo'))}</span>
+      <span class="hp-stats">${icon('heart')}${v.likes} ${icon('chat')}${v.comments.length}</span></span>
+    ${x ? `<span class="hp-thumb" data-fid="${x.id}">${url ? `<img src="${url}" alt="">` : icon('image')}</span>` : ''}
+  </button>`;
+};
+
+export function homeHtml() {
+  const f = posts.feed(), n = posts.unseen(), ids = [...f.top, ...f.earlier].slice(0, 2);
+  if (!ids.length && !A.hasFriends()) return '';
+  return `<section class="hposts" aria-label="Posts">
+    <div class="hp-h"><h2>Posts</h2>${n ? `<span class="hp-n">${n} new</span>` : ''}<span class="grow"></span>${ids.length ? `<button type="button" class="link" data-act="posts">See all</button>` : ''}</div>
+    ${ids.length ? `<div class="hp-list">${ids.map(id => mini(posts.get(id))).join('')}</div>`
+      : `<div class="hp-empty"><p>Share a moment with your friends. It takes three taps:</p>${steps()}</div>`}
+    <button type="button" class="btn sm hp-new" data-act="newpost">${icon('plus')}New post</button>
+  </section>`;
+}

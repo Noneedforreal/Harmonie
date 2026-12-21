@@ -161,8 +161,8 @@ export function adpcmDecode(b) {
 
 /* ---------- your side: microphone and camera ---------- */
 
-let worklet = null; // the audio context the capture worklet is loaded into
-function loadWorklet(ctx) {
+let worklet = null; // the audio context harmonie's worklets are loaded into
+export function loadWorklet(ctx) {
   if (worklet?.ctx !== ctx) worklet = { ctx, ready: ctx.audioWorklet.addModule(new URL('./worklet.js', import.meta.url).href) };
   return worklet.ready;
 }
