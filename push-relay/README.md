@@ -7,7 +7,7 @@ Phones pause web apps soon after you switch away. The only way to wake one is th
 ## What it does
 
 - It passes each push on to the push service and returns the answer. Nothing else.
-- It only sends to the browsers' push services, and only for harmonie's page (`https://pinkbingojam-hub.github.io`, plus `localhost` for testing).
+- It only sends to the browsers' push services, and only for harmonie's page (`https://noneedforreal.github.io`, plus `localhost` for testing).
 - It keeps nothing, and needs no keys, settings or storage.
 - It can't read what it passes on. harmonie encrypts each push for the device it goes to.
 - Cloudflare can see that a push went from one internet address to a push address, and when, but not what it says.

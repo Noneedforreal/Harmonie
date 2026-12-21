@@ -37,7 +37,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 11;
+const VERSION = 12;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -279,13 +279,14 @@ function welcome() {
         `<button type="button" role="radio" aria-checked="${c === color}" aria-label="Colour" style="--c:${c}" data-c="${c}"></button>`).join('');
     };
     draw();
+    const gated = gate(w);
     if (linkFriend()) {
       const who = nameHint(linkParams()) || 'A friend';
       $('#hello .lede').textContent = linkKey(linkParams())
         ? `${who} invited you. Set up harmonie and you are friends straight away.`
         : `${who} invited you. Set up harmonie to send them a friend request.`;
       // On iPhone a scanned code opens Safari, which keeps its own separate harmonie.
-      if (iosBrowser()) {
+      if (iosBrowser() && !gated) {
         const link = location.href;
         const tip = document.createElement('div');
         tip.className = 'tip';
@@ -333,6 +334,49 @@ function welcome() {
     // Unless they already went to a field.
     setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) nameIn.focus(); }, 60);
   });
+}
+
+// Before an account is made where it would be stuck: in an iPhone's browser (its
+// Home Screen keeps a separate harmonie, the only one that can notify), or in
+// another app's own browser. Until they choose to stay.
+function gate(w) {
+  try { if (localStorage.getItem('harmonie.here')) return false; } catch {}
+  const app = inAppBrowser();
+  if (!app && !iosBrowser()) return false;
+  const q = linkParams(), friend = linkFriend(q), sc = move.cleanCode(q.get('signin') || '');
+  const android = /Android/.test(navigator.userAgent), br = browserName();
+  const el = document.createElement('div');
+  el.className = 'hello gate';
+  el.innerHTML = `<div class="logo big">harmonie<i>.</i></div>` + (app ? `
+    <h1 class="auth-t">Open harmonie in your browser</h1>
+    <p class="lede">This is ${esc(app)}’s own browser. harmonie set up here would stay inside ${esc(app)}, apart from ${android ? 'Chrome' : 'Safari'} and your Home Screen.</p>
+    <ol class="steps">
+      <li><span>Tap <b>${android ? '⋮' : '⋯'}</b> (in a top or bottom corner) and choose <b>Open in browser</b>${android ? '' : ' or <b>Open in Safari</b>'}.</span></li>
+      <li><span>Or copy the link, and paste it in ${android ? 'Chrome' : 'Safari'}.</span></li>
+    </ol>
+    <button type="button" class="btn primary wide" data-g="copy">${icon('copy')}Copy link</button>
+    <button type="button" class="link" data-g="here">Use harmonie here anyway</button>` : `
+    <h1 class="auth-t">First, add harmonie to your Home Screen</h1>
+    <p class="lede">On ${phoneName()}, harmonie on the Home Screen keeps its own account, apart from ${br}’s. Only there can it notify you of messages and calls.</p>
+    <ol class="steps">
+      <li><span>Tap <b>Share</b> <span class="sh">${icon('share')}</span>. Don’t see it? Tap <b>⋯</b> first.</span></li>
+      <li><span>Choose <b>Add to Home Screen</b>. You may need to scroll down to it.</span></li>
+      <li><span>Open harmonie from your Home Screen${sc ? ', choose <b>Sign in</b>, and type this code there:' : friend ? ', set it up, and paste your invite under <b>Add friends</b>.' : ' and set it up there.'}</span></li>
+    </ol>
+    ${sc ? `<p class="movecode">${move.fmtCode(sc)}</p>` : ''}
+    ${friend && !sc ? `<button type="button" class="btn primary wide" data-g="copy">${icon('copy')}Copy your invite first</button>` : ''}
+    <button type="button" class="link" data-g="here">Use harmonie in ${esc(br)} instead</button>`);
+  el.addEventListener('click', e => {
+    const x = e.target.closest('[data-g]')?.dataset.g;
+    if (x === 'copy') copy(location.href, app ? `Link copied. Paste it in ${android ? 'Chrome' : 'Safari'}.` : 'Invite copied. Now add harmonie to your Home Screen.');
+    if (x !== 'here') return;
+    try { localStorage.setItem('harmonie.here', '1'); } catch {}
+    el.remove();
+    w.classList.remove('gated');
+  });
+  w.prepend(el);
+  w.classList.add('gated');
+  return true;
 }
 
 // Signing in on this device: your account comes from your other device (with
@@ -399,7 +443,10 @@ function signInForm(done) {
         if (!account) throw new Error('password');
       } else {
         step('Looking for your other device…');
-        const t = await move.take(c, server(), (s, p) => step(s === 'ask' ? 'Now confirm on your other device.' : `Bringing your account over… ${Math.round(p * 100)}%`), move.deviceName());
+        const t = await move.take(c, server(), (s, p, viaServer) => step(
+          s === 'find' ? 'Looking for your other device…'
+            : s === 'ask' ? 'Found it. On your other device, press Move my account.'
+              : `Bringing your account over… ${Math.round(p * 100)}%${viaServer ? ' (through the server, which can take a minute)' : ''}`), move.deviceName());
         account = t.account;
         ok = t.ok;
       }
@@ -417,8 +464,9 @@ function signInForm(done) {
       step('');
       showErr(err, {
         password: 'That password doesn’t open this backup.',
-        reach: 'Your two devices found each other but couldn’t connect. Some networks block that: put both on the same Wi‑Fi and try again, or use a backup file.',
+        reach: 'Your other device didn’t answer. Keep harmonie open there, showing the code, with its screen on, and try again. If it still doesn’t answer, close harmonie on it and open it again to update it.',
         'peer-unavailable': 'Couldn’t find your other device. Check the code, and that your other device still shows it.',
+        slow: 'Your other device stopped before the end. Keep harmonie open on both devices, with their screens on, and try again.',
         no: 'Your other device said no.',
         server: 'Couldn’t reach the connection server. Check your internet connection and try again.',
         bad: file ? 'This backup can’t be read. It may be damaged.' : 'Your account didn’t come over in one piece. Try again.',
@@ -429,6 +477,19 @@ function signInForm(done) {
       for (const el of [code, pw, pw2]) el.readOnly = false;
     }
   });
+  // On one phone the code can't work: only one of two harmonies runs at a time.
+  const same = $('#siSame');
+  if (iOS() || /Android/.test(navigator.userAgent)) {
+    const home = iOS() && standalone();
+    same.querySelector('summary').textContent = home ? `Is your account in ${browserName() === 'your browser' ? 'Safari' : browserName()} on this ${phoneName()}?` : 'Is your account on this same phone?';
+    same.querySelector('div').innerHTML = `<p>The code needs harmonie running in two places at once, which one phone doesn’t allow. Use a backup file instead:</p>
+      <ol class="steps">
+        <li><span>${home ? 'In Safari, open harmonie' : 'Open harmonie where your account is'} and go to <b>Settings › Privacy › Save a backup</b>.</span></li>
+        <li><span>Come back here, tap <b>Use a backup file instead</b>, and choose that file.</span></li>
+      </ol>`;
+    same.open = home;
+    same.hidden = false;
+  }
   // Opened from the QR code your other device shows.
   const sc = move.cleanCode(q.get('signin') || '');
   if (move.codeOk(sc)) { code.value = move.fmtCode(sc); show(true); setTimeout(() => pw.focus(), 80); }
@@ -530,6 +591,25 @@ const nameHint = q => (q.get('n') || '').replace(/[\u0000-\u001f\u007f]/g, '').t
 const iosBrowser = () => (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
   && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
 const iPad = () => /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const iOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || iPad();
+const standalone = () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const phoneName = () => (iPad() ? 'iPad' : 'iPhone');
+const browserName = () => {
+  const ua = navigator.userAgent;
+  return /CriOS|Chrome\//.test(ua) && !/EdgA?\/|EdgiOS/.test(ua) ? 'Chrome' : /FxiOS|Firefox/.test(ua) ? 'Firefox' : /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : iOS() ? 'Safari' : 'your browser';
+};
+// Another app's own browser (Instagram, Facebook, Snapchat, TikTok…) keeps its
+// own harmonie, apart from the phone's browser and Home Screen. Its name, or ''.
+function inAppBrowser() {
+  const ua = navigator.userAgent;
+  for (const [re, name] of [[/Instagram/, 'Instagram'], [/Messenger/, 'Messenger'], [/FBAN|FBAV|FB_IAB|FBIOS/, 'Facebook'], [/Snapchat/, 'Snapchat'],
+    [/musical_ly|BytedanceWebview|TikTok/i, 'TikTok'], [/LinkedInApp/, 'LinkedIn'], [/MicroMessenger/, 'WeChat'], [/\bLine\//, 'LINE'], [/Pinterest/, 'Pinterest'], [/KAKAOTALK/, 'KakaoTalk']]) {
+    if (re.test(ua)) return name;
+  }
+  if (/Android/.test(ua) && /; wv\)/.test(ua)) return 'this app';
+  if (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua) && !standalone()) return 'this app';
+  return '';
+}
 function linkFriend(q = linkParams()) { const id = q.get('add'); return ID_RE.test(id || '') ? id : null; }
 function serverUrl() {
   const s = S.settings.server;
@@ -897,8 +977,8 @@ function noteCard() {
     if (!iosBrowser()) return '';
     return `<section class="nudge" aria-label="Notifications">
       <span class="nudge-i">${icon('bell')}</span>
-      <div class="nudge-t"><b>Want notifications on this ${iPad() ? 'iPad' : 'iPhone'}?</b><p>Add harmonie to your Home Screen (Share, then Add to Home Screen) and open it from there. ${iPad() ? 'iPads' : 'iPhones'} only allow notifications for apps on the Home Screen.</p></div>
-      <div class="nudge-b"><button class="btn sm" data-act="notifyno">Got it</button></div>
+      <div class="nudge-t"><b>Want notifications on this ${phoneName()}?</b><p>${phoneName()}s only allow them for apps on the Home Screen. harmonie there starts empty, so bring your account along with a backup.</p></div>
+      <div class="nudge-b"><button class="btn primary sm" data-act="homescreen">Show me how</button><button class="btn sm" data-act="notifyno">Not now</button></div>
     </section>`;
   }
   if (Notification.permission === 'denied') return '';
@@ -2113,13 +2193,24 @@ function connText() {
   }[net.status] || net.status;
 }
 
-function connPill() {
+// Not connected: a strip under the top bar says so, and what to do. Not during
+// the moment it takes to connect, so it doesn't flash each time harmonie opens.
+function connNote() {
   const s = net.status;
-  if (s === 'online' || s === 'off') return '';
-  if (s === 'elsewhere') return `<button class="conn" data-act="takeover">Open in another tab · <b>Use here</b></button>`;
-  if (s === 'taken') return `<button class="conn" data-act="retry">Could not connect · <b>Retry</b></button>`;
-  if (s === 'unsupported') return `<span class="conn">This browser cannot connect directly</span>`;
-  return `<span class="conn">${s === 'offline' ? 'Offline' : 'Connecting…'}</span>`;
+  if (s === 'elsewhere') return `harmonie is open in another tab or window. <button class="link" data-act="takeover">Use it here</button>`;
+  if (s === 'taken') return `harmonie couldn’t connect. <button class="link" data-act="retry">Try again</button>`;
+  if (s === 'unsupported') return 'This browser can’t connect to your friends. Try another one, like Chrome, Safari or Firefox.';
+  return s === 'offline' ? 'You’re offline. harmonie reconnects when your internet is back.' : 'Connecting…';
+}
+let connSince = 0, connLater = 0;
+function renderConn() {
+  const el = $('#connbar'), s = net.status;
+  if (s === 'online' || s === 'off') { connSince = 0; clearTimeout(connLater); el.hidden = true; el.innerHTML = ''; return; }
+  connSince ||= Date.now();
+  const wait = ['elsewhere', 'taken', 'unsupported'].includes(s) ? 0 : 1500 - (Date.now() - connSince);
+  if (wait > 0) { clearTimeout(connLater); connLater = setTimeout(() => paint('top'), wait); el.hidden = true; return; }
+  el.innerHTML = connNote();
+  el.hidden = false;
 }
 
 function subtitle(cv) {
@@ -2138,8 +2229,9 @@ function subtitle(cv) {
 
 function renderTop() {
   const t = $('#top'), cv = cur();
+  renderConn();
   if (!cv) {
-    t.innerHTML = `<button class="brand" data-home>harmonie<i>.</i></button><span class="grow"></span>${connPill()}
+    t.innerHTML = `<button class="brand" data-home>harmonie<i>.</i></button><span class="grow"></span>
       <button class="ib" data-act="search" aria-label="Search messages">${icon('search')}</button>
       <button class="ib" data-act="add" aria-label="Add friends">${icon('userPlus')}</button>`;
     return;
@@ -2155,7 +2247,6 @@ function renderTop() {
       <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${esc(sub.t)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span>
     </button>
     <span class="grow"></span>
-    ${connPill()}
     <button class="ib wide-only" data-act="search" aria-label="Search messages">${icon('search')}</button>
     ${callable ? `<button class="ib" data-act="call" aria-label="Voice call">${icon('phone')}</button>
     <button class="ib" data-act="video" aria-label="Video call">${icon('video')}</button>` : ''}
@@ -2980,7 +3071,7 @@ function contactSheet(pid) {
       ${c.status && !blocked ? `<p class="status-q">${esc(c.status)}</p>` : ''}
       ${!blocked && routeNote(pid) ? `<p class="fine route">${esc(routeNote(pid))}</p>` : ''}
     </div>
-    <div class="actions">${
+    <div class="actions${friends && !blocked ? ' cardacts' : ''}">${
       blocked ? `<button class="btn primary" data-x="unblock">Unblock</button>` :
       friends ? `${S.conv !== dmId(pid) ? `<button class="btn" data-x="msg">${icon('send')}Message</button>` : ''}<button class="btn" data-x="call">${icon('phone')}Call</button><button class="btn" data-x="video">${icon('video')}Video</button>` :
       asked ? `<button class="btn" data-x="decline">Decline</button><button class="btn primary" data-x="accept">Accept</button>` :
@@ -3207,7 +3298,7 @@ function addSheet() {
       ${navigator.share ? `<button class="btn" data-x="share">${icon('share')}Share link</button>` : ''}
       <button class="link reset" data-x="reset">Shared it with the wrong person? Get a new link</button></div></div>
     <div class="field"><label for="code">Got a friend's link?</label><div class="rowx"><input class="input" id="code" placeholder="Paste it here" autocomplete="off"><button class="btn primary" data-x="addcode">Add</button></div></div>
-    <button class="crow" data-x="group"><span class="av sq ico" style="--s:44px;--c:#2a2c31">${icon('users')}</span><span class="tx"><b>Start a group</b><small>Chat and call with several friends at once</small></span></button>`);
+    <button class="crow" data-x="group"><span class="av sq ico" style="--s:44px;--c:#2a2c31">${icon('users')}</span><span class="tx"><b>Start a group</b><small class="wrap">Chat and call with several friends at once</small></span></button>`);
   const addCode = () => {
     const v = el.querySelector('#code').value.trim();
     const id = (/h[a-z2-7]{25}/.exec(v) || [])[0];
@@ -3523,8 +3614,17 @@ function moveSheet() {
     <p class="movecode" id="mvCode">${move.fmtCode(code)}</p>
     <p class="sub" id="mvStep">Getting ready…</p>
     <div class="ask" id="mvAsk" hidden></div>
-    <p class="fine">Your account, friends and chats move to the new device, and harmonie signs out here. Never give this code to anyone else: whoever has it can ask for your account.</p>`,
-  { cls: 'move', onClose: () => g?.stop() });
+    ${srv ? `<p class="sub">This harmonie uses its own connection server, so scan the QR code on the new device rather than typing the code: the QR code tells it which server.</p>` : ''}
+    <p class="fine">Keep this open, with the screen on, until your new device has your account. Your account, friends and chats move there, and harmonie signs out here. Never give this code to anyone else: whoever has it can ask for your account.</p>`,
+  { cls: 'move', onClose: () => { g?.stop(); awake?.release().catch(() => {}); awake = null; document.removeEventListener('visibilitychange', keepAwake); } });
+  // A phone that dims and sleeps stops answering, so the screen stays on while this is open.
+  let awake = null;
+  const keepAwake = async () => {
+    if (!el.isConnected || document.visibilityState !== 'visible' || (awake && !awake.released)) return;
+    try { awake = await navigator.wakeLock?.request('screen'); } catch {}
+  };
+  keepAwake();
+  document.addEventListener('visibilitychange', keepAwake);
   const say = t => { const x = el.querySelector('#mvStep'); if (x) x.textContent = t; };
   const ask = dev => new Promise(res => {
     const a = el.querySelector('#mvAsk');
@@ -3539,7 +3639,7 @@ function moveSheet() {
       res(x === 'mvyes');
     };
   });
-  g = move.give(code, serverOpts(), { ask, step: (s, p) => say(s === 'wait' ? 'Waiting for your new device…' : s === 'pack' ? 'Getting your account ready…' : `Sending… ${Math.round(p * 100)}%`) });
+  g = move.give(code, serverOpts(), { ask, step: (s, p) => say(s === 'wait' ? 'Waiting for your new device…' : s === 'pack' ? 'Getting your account ready…' : p < 1 ? `Sending… ${Math.round(p * 100)}%` : 'Sent. Waiting for your new device to say it has everything…') });
   g.done.then(async moved => {
     if (moved) { say('Your account is on your new device. Signing out here…'); await movedAway(); }
     else if (el.isConnected) { closeSheet(); toast('Your account stays on this device'); }
@@ -3555,13 +3655,14 @@ async function movedAway() {
   location.reload();
 }
 
-function backupSheet() {
+function backupSheet(then) {
   const el = sheet(`<h2>Save a backup</h2>
     <p class="sub">A file with your account, friends and chats, locked with your password. With it you can sign in on a new device, even if you lose this one.</p>
     <form id="bkF"><div class="field"><label for="bkPw">Your password</label><input class="input" type="password" id="bkPw" autocomplete="current-password" required autofocus></div>
       <p class="err" id="bkErr" hidden></p>
       <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="bkGo">Save backup</button></div></form>
     <p class="fine">Whoever has the file and your password can be you on harmonie, so keep both safe. Use your account on one device at a time.</p>`);
+  const saved = () => { closeSheet(); if (then) then(); else toast('Backup saved. Keep it somewhere safe.'); };
   el.querySelector('#bkF').addEventListener('submit', async e => {
     e.preventDefault();
     const pw = el.querySelector('#bkPw').value, go = el.querySelector('#bkGo');
@@ -3577,17 +3678,43 @@ function backupSheet() {
     }
     await flushSave();
     const blob = await move.backup(pw, S.me.name);
-    const a = Object.assign(document.createElement('a'), {
-      href: URL.createObjectURL(blob),
-      download: `harmonie-${S.me.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 24) || 'backup'}-${new Date().toISOString().slice(0, 10)}.harmonie`,
+    const name = `harmonie-${S.me.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 24) || 'backup'}-${new Date().toISOString().slice(0, 10)}.harmonie`;
+    const file = new File([blob], name, { type: 'application/octet-stream' });
+    if (!(iOS() && navigator.canShare?.({ files: [file] }))) { download(blob, name); saved(); return; }
+    el.innerHTML = `<h2>Your backup is ready</h2>
+      <p class="sub">Tap <b>Save</b>, then choose <b>Save to Files</b>, and remember where you put it.</p>
+      <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-x="save">${icon('download')}Save</button></div>`;
+    el.querySelector('[data-x="save"]').addEventListener('click', async () => {
+      try { await navigator.share({ files: [file] }); } catch (err) {
+        if (err?.name === 'AbortError') return; // closed the share sheet: still here to try again
+        download(blob, name);
+      }
+      saved();
     });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    closeSheet();
-    toast('Backup saved. Keep it somewhere safe.');
   });
+}
+function download(blob, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// harmonie in an iPhone's browser, moving to the Home Screen: the two keep
+// separate accounts, so it goes along in a backup file.
+function homeScreenSheet() {
+  const dev = phoneName(), br = browserName();
+  const el = sheet(`<h2>harmonie on your Home Screen</h2>
+    <p class="sub">On ${dev}, harmonie on the Home Screen keeps its own account, apart from ${esc(br)}’s, and only there can it notify you. Your account goes along in a backup file:</p>
+    <ol class="steps">
+      <li><span><b>Save a backup</b> of your account here.</span> <button type="button" class="btn sm" data-x="backup">${icon('download')}Save a backup</button></li>
+      <li><span>Tap <b>Share</b> <span class="sh">${icon('share')}</span> (under <b>⋯</b> if you don’t see it), then <b>Add to Home Screen</b>.</span></li>
+      <li><span>Open harmonie from your Home Screen. Choose <b>Sign in</b>, then <b>Use a backup file instead</b>, and pick your backup.</span></li>
+      <li><span>Once it works there, erase harmonie from ${esc(br)}, so your account is in one place: <b>Settings › Privacy › Erase harmonie from this device</b>.</span></li>
+    </ol>
+    <div class="actions"><button type="button" class="btn" data-close>Done</button></div>`, { cls: 'homescreen' });
+  el.querySelector('[data-x="backup"]').addEventListener('click', () => backupSheet(() => { homeScreenSheet(); toast('Backup saved. Next: add harmonie to your Home Screen.'); }));
 }
 
 async function lockNow() {
@@ -3714,12 +3841,12 @@ function settingsSheet(tab = 'profile', part = '') {
         push.supported() ? 'When harmonie is in another tab or app, or closed.' : 'While harmonie is open in another tab or app. Phones pause harmonie soon after you leave it: then nothing arrives until you open it again.')
         + swHtml('sPreview', 'Show message text', s.preview, 'When off, a notification only says who wrote.')
         + (push.supported() ? `<p class="note" id="pushNote">${pushNoteHtml()}</p>` : '')
-      : `<p class="note">${iosBrowser() ? `${iPad() ? 'iPads' : 'iPhones'} only allow notifications for apps on the Home Screen: in Safari, tap Share, then Add to Home Screen, and open harmonie from there.` : 'This browser can’t show notifications.'}</p>`}
+      : `<p class="note">${iosBrowser() ? `${phoneName()}s only allow notifications for apps on the Home Screen. harmonie there starts empty, so bring your account along: <button type="button" class="link" data-x="homescreen">show me how</button>.` : 'This browser can’t show notifications.'}</p>`}
     </div>
 
     <div class="pane" id="pane-look" role="tabpanel" aria-labelledby="tab-look" data-pane="look" hidden>
       <h3>Theme</h3>
-      ${segHtml('theme', s.theme, [['system', 'Automatic', 'screen'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']])}
+      ${segHtml('theme', s.theme, [['system', 'Auto', 'screen'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']])}
       <h3>Message text size</h3>
       ${segHtml('text', s.text, [['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Huge']])}
       <div class="tprev" aria-hidden="true"><div class="msg them first last"><div class="line"><div class="bub">Dinner at 8? I’ll bring dessert 🍰</div></div></div><div class="msg me first last"><div class="line"><div class="bub">Perfect, see you then!</div></div></div></div>
@@ -3742,6 +3869,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <h3>Your account on another device</h3>
       <p class="sub">There’s no server with your account: it lives on this device. Move it to a new one, or keep a backup in case you lose this one.</p>
       <div class="rowx sec"><button class="btn" data-x="move">${icon('qr')}Move to another device</button><button class="btn" data-x="backup">${icon('download')}Save a backup</button></div>
+      ${iosBrowser() ? `<p class="note">Using harmonie from your Home Screen too? It keeps its own account, apart from ${esc(browserName())}’s: <button type="button" class="link" data-x="homescreen">bring yours there</button>.</p>` : ''}
       <details class="adv" id="connBox"><summary>Connection</summary>
         <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly. Where a network doesn’t allow that, messages go through the server instead, still end-to-end encrypted.</p>
         <p class="sub">Calls are best over a direct connection. On networks that block one (often phone networks), calls go through the server at lower quality, unless you enter a relay (TURN) server you have an account with.</p>
@@ -3934,6 +4062,7 @@ function settingsSheet(tab = 'profile', part = '') {
     else if (x === 'pw') passwordSheet();
     else if (x === 'move') moveSheet();
     else if (x === 'backup') backupSheet();
+    else if (x === 'homescreen') homeScreenSheet();
     else if (x === 'lock') lockNow();
     else if (x === 'check') connCheck();
     else if (x === 'reconnect') {
@@ -4120,6 +4249,7 @@ function act(a, el) {
     case 'copylink': return copy(myLink(), 'Link copied');
     case 'notifyon': return turnOnNotes();
     case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
+    case 'homescreen': return homeScreenSheet();
     case 'sharelink': return navigator.share?.({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: myLink() }).catch(() => {});
     case 'takeover': return net.takeover();
     case 'retry': return net.boot();

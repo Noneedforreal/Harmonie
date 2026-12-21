@@ -12,7 +12,7 @@
 // service worker stores it unread and only the unlocked app opens it.
 
 export const RELAY = 'https://harmonie-push.pinkbingojam.workers.dev/';
-const SUB = 'https://pinkbingojam-hub.github.io/harmonie/'; // who sends, for the push services
+const SUB = 'https://noneedforreal.github.io/Harmonie/'; // who sends, for the push services
 // The push services harmonie sends to. The relay allows the same.
 export const SERVICE = /^https:\/\/(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)+notify\.windows\.com)\//;
 export const MAX = 3993; // the most a push can carry: 4096 bytes, less the encryption's own

@@ -15,7 +15,7 @@
 
 // Pages that may use the relay: harmonie on GitHub Pages, and copies running
 // on your own computer for testing.
-const PAGES = ['https://pinkbingojam-hub.github.io'];
+const PAGES = ['https://noneedforreal.github.io'];
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 // Where it may send: the browsers' push services, and nowhere else.

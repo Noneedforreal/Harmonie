@@ -3,6 +3,8 @@
 Messages and calls that go straight from your device to your friends' devices.
 No accounts, no phone numbers, and no server that keeps your messages.
 
+**Use it at <https://noneedforreal.github.io/Harmonie/>.** On iPhone or iPad, add it to your Home Screen before you set it up (see [Signing in on another device](#signing-in-on-another-device)).
+
 ![harmonie on a laptop](screenshots/desktop-chat.png)
 
 | Phone | Group call |
@@ -132,7 +134,7 @@ If harmonie can't use your microphone or camera, the call still starts. You can 
   - On computers and Android, a call's notification has **Answer** and **Decline** buttons.
   - Switch off **Show message text** to keep what people write off your lock screen.
   - **Send a test**, under the switches, sends you a notification the way a friend's would come while harmonie is closed.
-- **iPhone and iPad** only allow notifications for apps on the Home Screen. In Safari, tap **Share → Add to Home Screen**, open harmonie from there, and turn them on. The silent switch silences the ringtone, as it does for other apps.
+- **iPhone and iPad** only allow notifications for apps on the Home Screen. In Safari, tap **Share → Add to Home Screen**, open harmonie from there, and turn them on. harmonie on the Home Screen starts empty, so if you set it up in Safari first, bring your account along with a backup: in Safari, **Settings → Privacy → bring yours there** shows the steps. The silent switch silences the ringtone, as it does for other apps.
 - **Sound needs a tap first.** Browsers only play sound once you've tapped or clicked somewhere in harmonie since opening it. Before that, a call still shows its screen, but may not ring.
 
 ### When harmonie is closed
@@ -171,14 +173,16 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 
 harmonie has no account server: your account (your identity key, your friends and your chats) lives on your device. **Sign in**, on the welcome screen, brings it to a new device:
 
-- **From your other device.** There, open **Settings → Privacy → Move to another device**. It shows a code and a QR code. On the new device, choose **Sign in**, type the code (or scan the QR code with the new device's camera) and choose a password for the new device. Your other device asks you before it sends anything. Your account then travels end-to-end encrypted, and harmonie signs out on the old device, keeping nothing.
-- **From a backup file.** **Settings → Privacy → Save a backup** saves your account in a file locked with your password. On the new device, choose **Sign in → Use a backup file instead** and enter that password. A backup also gets you back in if you lose your device.
+- **From your other device.** There, open **Settings → Privacy → Move to another device**. It shows a code and a QR code. On the new device, choose **Sign in**, type the code (or scan the QR code with the new device's camera) and choose a password for the new device. Your other device asks you before it sends anything. Your account then travels end-to-end encrypted, and harmonie signs out on the old device, keeping nothing. Keep harmonie open on the old device, with its screen on, until it's done.
+- **From a backup file.** **Settings → Privacy → Save a backup** saves your account in a file locked with your password (on iPhone and iPad, tap **Save**, then **Save to Files**). On the new device, choose **Sign in → Use a backup file instead** and enter that password. A backup also gets you back in if you lose your device.
+- **On the same phone, use a backup file.** Safari and harmonie on the Home Screen are two separate copies on an iPhone, as are two browsers, or an app's own browser (Instagram's, for example) and the phone's. The code needs both copies running at once, which one phone doesn't allow. So in the copy with your account, save a backup; in the other, choose **Sign in → Use a backup file instead**. The sign-in screen explains this too.
+- **On iPhone and iPad, add harmonie to your Home Screen first**, then set it up there: only the Home Screen copy can notify you. Opened in Safari, harmonie shows how before you set it up (or choose **Use harmonie in Safari instead**). Opened in another app's own browser, it asks you to open it in your browser first.
 - **One device at a time.** Two devices with the same account can't both be online.
 - **Never give anyone your code, or your backup file with its password.** With them, someone can take your account.
 - **"Couldn't find your other device"** means the code is wrong or your other device stopped showing it: check both and try again.
-- **"Your two devices found each other but couldn't connect"** means your networks don't allow a direct connection between them, which moving an account needs. Put both on the same Wi-Fi, or use a backup file.
+- **"Your other device didn't answer"** means it isn't showing the code any more, or its screen went off, or it still runs version 11 on a network without direct connections. Open harmonie there again (which updates it) and try again.
 
-How it works: the code is 16 letters and digits (80 bits). Both devices turn it into a meeting address on the introduction server and an encryption key (HKDF-SHA-256), so the server only passes on a sealed box (AES-256-GCM), and nobody without the code can even ask for your account. A backup is sealed like harmonie's own storage: PBKDF2 (SHA-256, 600,000 rounds), then AES-256-GCM.
+How it works: the code is 16 letters and digits (80 bits). Both devices turn it into a meeting address on the introduction server and an encryption key (HKDF-SHA-256), so the server only passes on sealed boxes (AES-256-GCM), and nobody without the code can even ask for your account. Since version 12 the account travels through the introduction server whenever the two devices can't connect directly (on phone networks, for example), in pieces, still sealed, so the code works on any network. The new device's "I have it" is sealed too, with a hash of what arrived, so the server can't make your old device sign out early. A backup is sealed like harmonie's own storage: PBKDF2 (SHA-256, 600,000 rounds), then AES-256-GCM.
 
 ## How harmonie keeps you safe
 
@@ -304,7 +308,8 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 
 - **No server holds messages for you.** A message waits on the sender's device until you are both online. With notifications on, the newest ones also come inside the notification that wakes the other device (see [When harmonie is closed](#when-harmonie-is-closed)).
 - **An account is on one device at a time.** To change devices, use **Sign in** (see [Signing in on another device](#signing-in-on-another-device)). History doesn't sync between two devices, so to use both at once, give each its own account and add one as a friend of the other.
-- **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you.
+- **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you. To move an account between Safari and the Home Screen, use a backup file (see [Signing in on another device](#signing-in-on-another-device)).
+- **When harmonie can't reach the server**, a strip under the top bar says so (**Connecting…** or **You're offline**), after a moment, so it doesn't flash each time harmonie opens.
 - **There are no usernames, and no server with your account.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key. Signing in on another device moves your account from your other device or from a backup file.
 - **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
 - **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds. With notifications on, messages and calls still reach you as notifications.
