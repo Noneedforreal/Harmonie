@@ -6,7 +6,7 @@
 <title>harmonie</title>
 <meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
 <meta name="theme-color" content="#111214">
-<meta name="harmonie-version" content="11">
+<meta name="harmonie-version" content="12">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -49,7 +49,7 @@
       <p class="lede" id="siLede">Your account lives on your devices, not on a server, so you bring it here from a device where you use harmonie.</p>
       <div class="si-code">
         <label for="siCode">On your other device, open <b>Settings › Privacy › Move to another device</b>. Type the code it shows, or scan its QR code with this device’s camera.</label>
-        <input id="siCode" placeholder="xxxx-xxxx-xxxx-xxxx" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="24">
+        <input id="siCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" maxlength="24">
       </div>
       <p class="si-file" hidden><b id="siFileName"></b> <button type="button" class="link" id="siUseCode">Use a code instead</button></p>
       <input type="text" id="siUser" autocomplete="username" hidden>
@@ -62,6 +62,7 @@
       <button class="btn primary wide" id="siGo">Sign in</button>
       <label class="btn wide" id="siFileBtn" for="siFile">Use a backup file instead</label>
       <input type="file" id="siFile" hidden>
+      <details class="same" id="siSame" hidden><summary></summary><div></div></details>
       <button type="button" class="link" id="siBack">Create a new account instead</button>
     </form>
   </section>
@@ -85,6 +86,7 @@
   <div id="shell" class="shell" hidden>
     <main id="main" class="main">
       <header id="top" class="top"></header>
+      <div id="connbar" class="connbar" role="status" hidden></div>
       <div id="banner" class="banner"></div>
       <section id="stage" class="stage" hidden aria-label="Call"></section>
       <div id="view" class="view">

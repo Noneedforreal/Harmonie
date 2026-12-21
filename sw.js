@@ -1,7 +1,7 @@
 // Keeps harmonie installable and opening offline. Always asks the network
 // first (checking with the server, never trusting the browser cache), so a new
 // version is picked up on the next load and its files always match.
-const CACHE = 'harmonie-v11';
+const CACHE = 'harmonie-v12';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/store.js', 'js/push.js', 'js/move.js',
@@ -26,12 +26,15 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(fresh)
       .then(res => {
-        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(r, copy)); }
-        return res;
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(r, copy)); return res; }
+        // Not there (if this address ever stops serving harmonie) or failing (while
+        // GitHub has trouble): the copy from last time, so harmonie still opens.
+        return kept(r).then(m => m || res);
       })
-      .catch(() => caches.match(r, { ignoreSearch: true }).then(m => m || caches.match('index.html'))),
+      .catch(() => kept(r).then(m => m || caches.match('index.html'))),
   );
 });
+const kept = r => caches.match(r, { ignoreSearch: true }).then(m => m || (r.mode === 'navigate' ? caches.match('index.html') : undefined));
 
 // harmonie's own windows (other sites can share the address on GitHub Pages).
 const windows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true })
