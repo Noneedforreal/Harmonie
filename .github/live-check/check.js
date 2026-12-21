@@ -624,6 +624,7 @@ async function gcm(u) {
     return {
       connection: get('Connection State') || 'none', client: get('GCM Client State') || '?', checkin: get('Last Checkin') || 'none',
       connLog: part('Connection Log', 'Registration Log'), received: part('Receive Message Log', 'Message Decryption Failure Log'), failed: part('Message Decryption Failure Log', 'Send Message Log'),
+      reg: part('Registration Log', 'Receive Message Log'), apps: get('Registered App Ids'),
     };
   } catch (e) { return { error: e.message.split('\n')[0] }; }
 }
@@ -813,9 +814,30 @@ async function wakeByPush(A, B) {
   // Send a test, from Settings: from his page, through the relay and Google, to his Chrome.
   await settingsTab(B, 'av');
   await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
-  t = Date.now();
-  await B.page.click('#pushNote [data-x="pushtest"]');
-  await relayed(B, 1, 'Send a test');
+  // If Google says the brand-new address doesn't exist (410), try again every
+  // 10 s for a while: is it gone, or not there yet?
+  const t0 = Date.now();
+  for (let tries = 1; ; tries++) {
+    t = Date.now();
+    await B.page.click('#pushNote [data-x="pushtest"]');
+    await until(() => B.relayed.length >= tries, 20000, `${B.name}'s push for Send a test`);
+    const st = B.relayed[tries - 1];
+    if (st === 201) { if (tries > 1) log(`${B.name}: Send a test went through on try ${tries}, ${since(t0)} after the first`); break; }
+    const sub = await B.page.evaluate(async () => {
+      const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+      if (!s) return 'none';
+      const u = new URL(s.endpoint), tok = u.pathname.split('/').pop();
+      const kept = (await (await import('./js/store.js')).db.get('kv', 'push').catch(() => null))?.sub?.e;
+      return `${u.host}${u.pathname.slice(0, -tok.length)}… (${tok.length} characters, starts ${tok.slice(0, 6)}), ${s.expirationTime ? 'with an expiry' : 'with no expiry'}, ${kept === s.endpoint ? 'the one harmonie keeps' : kept ? 'NOT the one harmonie keeps' : 'harmonie keeps none'}`;
+    }).catch(e => `can't tell: ${e.message.split('\n')[0]}`);
+    const g = await gcm(B);
+    log(`${B.name}: Send a test, try ${tries}, ${since(t0)} after the first: the relay answered ${st}; push address ${sub}; Chrome: ${gcmSays(g)}; registered apps: ${g.apps || 'none'}; registration log: ${g.reg || 'empty'}`);
+    if (tries >= 9) throw new Error(`${B.name}'s push for Send a test: the relay answered ${st}, ${tries} times over ${since(t0)}`);
+    await B.page.keyboard.press('Escape').catch(() => {});
+    await wait(10000);
+    await settingsTab(B, 'av');
+    await B.page.waitForSelector('#pushNote [data-x="pushtest"]', { timeout: 15000 });
+  }
   const nt = await waitShown(B, n => n.tag === 'test', 90000, 'the test notification').catch(async e => {
     const g = await gcm(B);
     throw new Error(`${e.message}; Chrome: ${gcmSays(g)}${gcmLogs(g)}`);
