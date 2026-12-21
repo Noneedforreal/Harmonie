@@ -23,7 +23,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 12; /* the release; app.js checks it matches */
+  --harmonie: 13; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -305,6 +305,24 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .tile.vid canvas.rv { opacity: 1; }
 .tile.scr canvas.rv { object-fit: contain; background: #000; }
 .tile.via video { display: none; }
+/* A picture whose shape is far from its tile's is shown whole. */
+.tile.fit video, .tile.fit canvas.rv { object-fit: contain; }
+/* A phone held upright: a taller call while there's video. With two people,
+   the other one fills it, under the buttons, and you're small in the corner. */
+.main.tall > .stage { flex: 1 1 0; height: auto; }
+.main.tall .view, .main.tall .typing, .main.tall + .dock { display: none !important; }
+.main.tall .composer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.stage.pip { padding: 0; }
+.stage.pip .stage-top { z-index: 3; text-shadow: 0 1px 4px rgba(0, 0, 0, .9); }
+.stage.pip .controls { z-index: 3; }
+.tiles.pip { position: relative; display: block; }
+.tiles.pip > .tile { position: absolute; inset: 0; border-radius: 0; }
+.tiles.pip > .tile:not(.mini) .name { top: 42px; bottom: auto; left: 14px; }
+.tiles.pip > .tile:not(.mini) .badges { top: 72px; bottom: auto; left: 14px; right: auto; }
+.tiles.pip > .tile.mini { inset: 44px 12px auto auto; z-index: 2; border-radius: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .55); }
+.tile.mini .name { left: 6px; bottom: 6px; max-width: calc(100% - 12px); font-size: 11px; padding: 2px 7px; }
+.tile.mini .badges { right: 6px; top: 6px; bottom: auto; }
+.tile.mini .badges .i { width: 22px; height: 22px; padding: 4px; }
 .tile .who { transition: opacity .3s; }
 .tile.vid .who { opacity: 0; }
 .tile .who .av { --s: min(96px, 34cqmin) !important; transition: box-shadow .12s; }
@@ -334,6 +352,19 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   .controls { gap: 6px; padding: 6px; bottom: 10px; }
   .cb { width: 46px; height: 46px; }
   .cb.end { width: 58px; }
+}
+/* Phones have one more button (Speaker): seven fit across 360 px, and 320.
+   A phone on its side has little height: smaller buttons there too. */
+@media (max-width: 420px), (max-height: 420px) {
+  .controls { gap: 5px; padding: 5px; }
+  .cb { width: 42px; height: 42px; }
+  .cb.end { width: 52px; }
+}
+@media (max-height: 420px) { .controls { bottom: 8px; } }
+@media (max-width: 360px) {
+  .controls { gap: 4px; padding: 4px; }
+  .cb { width: 38px; height: 38px; }
+  .cb.end { width: 46px; }
 }
 
 /* ---------- home ---------- */

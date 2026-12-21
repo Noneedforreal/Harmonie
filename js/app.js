@@ -27,7 +27,7 @@ const S = {
   calls: {},         // conversation id -> Map(pid -> { m, since })
   typing: {},        // conversation id -> Map(pid -> until)
   reply: null, edit: null, tray: [],
-  limit: 120, newFrom: 0, stageFull: false,
+  limit: 120, newFrom: 0, stageFull: false, stageSmall: false,
   progress: {}, ring: null, dialing: null, clock: 0, drafts: {},
   push: null,        // this device's push address and keys (js/push.js)
   answer: null,      // a call answered on its notification before harmonie knew of it
@@ -37,7 +37,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 12;
+const VERSION = 13;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -935,6 +935,8 @@ async function gotMsg(pid, d, quiet) {
 
 function alertMsg(cv, m, looking) {
   if (cv.muted) return;
+  // A big call can hide the messages of the chat that's open.
+  looking &&= !$('#main').matches('.full, .tall');
   const who = nameOf(m.from), title = cv.kind === 'dm' ? who : `${who} in ${convName(cv)}`;
   // Out of sight: a notification, which comes with the system's own sound.
   if (!front() && notify(title, S.settings.preview ? snippet(m) : 'New message', cv.id, { icon: photoOf(m.from) })) return;
@@ -1001,6 +1003,7 @@ function popMsg(cv, m, title) {
     el.addEventListener('click', e => {
       const go = !e.target.closest('.pop-x') && el.dataset.for;
       hidePop();
+      if (go === S.conv && $('#main').matches('.full, .tall')) { S.stageFull = false; S.stageSmall = phoneCall; }
       if (go) openConv(go);
     });
     el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.pop-in')) { e.preventDefault(); e.target.click(); } });
@@ -1467,6 +1470,14 @@ const callHooks = {
     { key: 'nomedia', ms: 15000, ...(retry ? { action: 'Try again', onAction: retry } : {}) }),
   talk: map => { for (const [pid, on] of Object.entries(map)) $(`#stage [data-tile="${pid}"]`)?.classList.toggle('talk', on); },
   needsTap: () => toast('Tap anywhere to turn on call sound', { action: 'Turn on', onAction: () => {} }),
+  // Once per phone: calls have their own volume, set with the buttons during a call.
+  phoneCall() {
+    try {
+      if (localStorage.getItem('harmonie.callVol')) return;
+      localStorage.setItem('harmonie.callVol', '1');
+    } catch { return; }
+    setTimeout(() => toast('Phones keep a separate volume for calls: press volume up during a call to make it louder', { ms: 9000 }), 1500);
+  },
 };
 
 // Why the microphone or camera can't be used, and what to do about it.
@@ -2302,21 +2313,78 @@ function renderBanner() {
   tickClocks();
 }
 
-function bestCols(n, W, H) {
+// The number of columns that shows pictures of this shape (width / height) biggest.
+function bestCols(n, W, H, ar = 16 / 9) {
   let best = 1, score = 0;
   for (let c = 1; c <= n; c++) {
     const r = Math.ceil(n / c), w = W / c, h = H / r;
-    const s = Math.min(w, (h * 16) / 9);
+    const s = Math.min(w, h * ar);
     if (s > score + 0.5) { score = s; best = c; }
   }
   return best;
+}
+
+// The shape of a tile's picture (width / height), or 0 without one. Phones
+// film upright, computers wide.
+function picShape(t) {
+  if (!t.classList.contains('vid')) return 0;
+  const c = t.classList.contains('via') && t.querySelector('canvas.rv'), v = t.querySelector('video');
+  const w = c ? c.width : v.videoWidth, h = c ? c.height : v.videoHeight;
+  return w > 0 && h > 0 ? w / h : 0;
+}
+// A picture fills its tile, unless that would cut off too much of it.
+const fitTo = (t, ar, box) => t.classList.toggle('fit', !!ar && Math.abs(Math.log(box / ar)) > Math.log(1.35));
+
+let phoneCall = false;
+function layoutTiles(st, tiles, sharer) {
+  const all = [...tiles.children], n = all.length, shape = new Map(all.map(t => [t, picShape(t)]));
+  const vids = all.filter(t => shape.get(t));
+  // A phone, upright or sideways (or a small window), with video: the call
+  // takes the screen down to the message box (the friends bar steps aside),
+  // until "Show messages".
+  const phone = Math.min(innerWidth, innerHeight) <= 520 || (innerWidth <= 720 && innerHeight > innerWidth);
+  phoneCall = phone && !sharer && vids.length > 0;
+  const tall = phoneCall && (S.stageFull || !S.stageSmall);
+  // Two people: the other one big, and you small in the corner, like on a phone call.
+  const mine = tall && n === 2 ? all.find(t => t.dataset.tile === me()) : null;
+  st.classList.toggle('tall', tall);
+  st.parentElement.classList.toggle('tall', tall);
+  st.classList.toggle('pip', !!mine);
+  tiles.classList.toggle('pip', !!mine);
+  const W = tiles.clientWidth || 600, H = tiles.clientHeight || 300;
+  for (const t of all) {
+    t.classList.toggle('mini', t === mine);
+    if (t !== mine) t.style.width = t.style.height = '';
+  }
+  if (mine) {
+    // In the top corner (44px down, under the call's title), clear of the buttons.
+    const ar = shape.get(mine) || 3 / 4, ctl = st.querySelector('.controls');
+    const room = Math.min(H * 0.46, (ctl?.childElementCount ? ctl.offsetTop : H - 90) - 52);
+    let w = Math.min(W * 0.34, 160), h = w / ar;
+    if (h > room) { h = Math.max(40, room); w = h * ar; }
+    Object.assign(mine.style, { width: `${Math.round(w)}px`, height: `${Math.round(h)}px`, gridColumn: '' });
+    mine.classList.remove('fit');
+    const big = all.find(t => t !== mine);
+    big.style.gridColumn = '';
+    fitTo(big, shape.get(big), W / H);
+    return;
+  }
+  // Each tile spans two half-columns, so a short last row can sit centred.
+  const shapes = vids.map(t => shape.get(t)).sort((a, b) => a - b);
+  const ar = shapes.length ? shapes[shapes.length >> 1] : 16 / 9;
+  const cols = sharer ? Math.max(1, n - 1) : bestCols(n, W, H, ar), rem = sharer ? 0 : n % cols;
+  tiles.style.setProperty('--cols', cols * 2);
+  all.forEach((t, i) => { t.style.gridColumn = rem && i === n - rem ? `${cols - rem + 1} / span 2` : ''; });
+  const rows = Math.ceil(n / cols), gap = parseFloat(getComputedStyle(tiles).columnGap) || 10;
+  const box = ((W - gap * (cols - 1)) / cols) / Math.max(1, (H - gap * (rows - 1)) / rows);
+  for (const t of all) fitTo(t, sharer ? 0 : shape.get(t), box);
 }
 
 function renderStage() {
   const st = $('#stage'), cid = rtc.call.conv, show = !!cid && cid === S.conv;
   st.hidden = !show;
   $('#main').classList.toggle('full', show && S.stageFull);
-  if (!show) { if (st.firstChild) st.innerHTML = ''; return; }
+  if (!show) { $('#main').classList.remove('tall'); if (st.firstChild) st.innerHTML = ''; return; }
   if (!st.querySelector('.tiles')) st.innerHTML = '<div class="stage-top"></div><div class="tiles"></div><div class="controls"></div>';
   const tiles = st.querySelector('.tiles');
   const ids = [me(), ...rtc.call.peers.keys()];
@@ -2333,6 +2401,8 @@ function renderStage() {
       t.className = 'tile';
       t.dataset.tile = pid;
       t.innerHTML = '<video autoplay playsinline muted></video><div class="who"></div><div class="name"></div><div class="badges"></div>';
+      // The picture's shape is known once it plays, and changes when a phone turns.
+      t.querySelector('video').addEventListener('resize', () => paint('stage'));
       tiles.append(t);
     }
     const mine = pid === me();
@@ -2344,7 +2414,11 @@ function renderStage() {
     if (stream && vid && v.paused) v.play().catch(() => {});
     // Through the server, their picture comes as pictures drawn on a canvas.
     const rv = t.querySelector('canvas.rv');
-    if (via && rv !== via.canvas) { rv?.remove(); t.prepend(via.canvas); } else if (!via && rv) rv.remove();
+    if (via && rv !== via.canvas) {
+      rv?.remove();
+      t.prepend(via.canvas);
+      if (!via.canvas.dataset.shaped) { via.canvas.dataset.shaped = 1; via.canvas.addEventListener('shape', () => paint('stage')); }
+    } else if (!via && rv) rv.remove();
     t.classList.toggle('via', !!via);
     t.classList.toggle('vid', vid);
     t.classList.toggle('scr', !!m.scr);
@@ -2363,20 +2437,18 @@ function renderStage() {
   }
   tiles.classList.toggle('spot', !!sharer);
   for (const t of tiles.children) t.classList.toggle('lead', t.dataset.tile === sharer);
-  const W = tiles.clientWidth || 600, H = tiles.clientHeight || 300, n = ids.length;
-  // Each tile spans two half-columns, so a short last row can sit centred.
-  const cols = sharer ? Math.max(1, n - 1) : bestCols(n, W, H), rem = sharer ? 0 : n % cols;
-  tiles.style.setProperty('--cols', cols * 2);
-  [...tiles.children].forEach((t, i) => { t.style.gridColumn = rem && i === n - rem ? `${cols - rem + 1} / span 2` : ''; });
+  layoutTiles(st, tiles, sharer);
+  const n = ids.length;
   st.querySelector('.stage-top').innerHTML = `<span class="dot live"></span><span>${esc(convName(S.convs[cid]))}</span><span class="tm" data-since="${callSince(cid)}"></span><span>· ${n - (dial ? 1 : 0)} ${n - (dial ? 1 : 0) === 1 ? 'person' : 'people'}</span>`;
-  const md = rtc.media();
+  const md = rtc.media(), sp = rtc.speaker(), big = S.stageFull || st.classList.contains('tall');
   st.querySelector('.controls').innerHTML = `
     <button class="cb ${md.mic ? '' : 'off'}" data-call="mic" aria-label="${md.mic ? 'Mute microphone' : 'Unmute microphone'}">${icon(md.mic ? 'mic' : 'micOff')}</button>
+    ${sp.show ? `<button class="cb ${sp.on ? 'on' : ''}" data-call="speaker" aria-pressed="${sp.on}" aria-label="Speaker" title="${sp.on ? 'Speaker on' : 'Speaker off'}">${icon(sp.on ? 'speaker' : 'speakerOff')}</button>` : ''}
     <button class="cb ${md.cam ? 'on' : ''}" data-call="cam" aria-label="${md.cam ? 'Turn camera off' : 'Turn camera on'}">${icon(md.cam ? 'video' : 'videoOff')}</button>
     ${rtc.canShare() ? `<button class="cb ${md.scr ? 'on' : ''}" data-call="screen" aria-label="${md.scr ? 'Stop sharing' : 'Share your screen'}">${icon('screen')}</button>` : ''}
     <button class="cb" data-call="react" aria-label="Send a reaction">${icon('smile')}</button>
     <button class="cb" data-call="dev" aria-label="Microphone, speaker and camera" title="Microphone, speaker and camera">${icon('sliders')}</button>
-    <button class="cb" data-call="full" aria-label="${S.stageFull ? 'Show messages' : 'Make the call bigger'}">${icon(S.stageFull ? 'shrink' : 'expand')}</button>
+    <button class="cb" data-call="full" aria-label="${big ? 'Show messages' : 'Make the call bigger'}">${icon(big ? 'shrink' : 'expand')}</button>
     <button class="cb end" data-call="leave" aria-label="Leave call">${icon('hangup')}</button>`;
   tickClocks();
 }
@@ -2799,7 +2871,7 @@ function openConv(cid, focusId) {
     S.edit = null;
     S.tray.forEach(t => t.url && URL.revokeObjectURL(t.url));
     S.tray = [];
-    S.stageFull = false;
+    S.stageFull = S.stageSmall = false;
     const theirs = msgsOf(cid).filter(m => m.from !== me() && !m.sys);
     S.newFrom = cv.unread ? theirs[Math.max(0, theirs.length - cv.unread)]?.ts || 0 : 0;
     $('#text').value = S.drafts[cid] || '';
@@ -2905,6 +2977,13 @@ async function connCheck() {
       `Notifications when closed: ${done.push || 'not checked'}`,
       `Your ID: …${idTail(me())}`,
     ];
+    const h = rtc.hearing();
+    if (h) {
+      const sound = h.chain
+        ? (h.louder ? 'louder (speaker)' : 'as it comes (earpiece or headset)') + (h.direct ? `, ${h.viaChain} of ${h.direct} direct through it` : '')
+        : `played straight${h.phone ? ` (sound ${h.sound}, output ${h.out})` : ''}`;
+      out.push(`In a call: ${h.direct} direct, ${h.relayed} through the server; sound ${sound}`);
+    }
     for (const f of d.friends) {
       const c = S.contacts[f.pid] || {};
       const rel = mutual(f.pid) ? 'friends' : c.friend ? 'you asked' : 'they asked';
@@ -3758,7 +3837,7 @@ function applySettings() {
   if (s.theme === 'system') delete root.dataset.theme; else root.dataset.theme = s.theme;
   if (s.text === 'm') delete root.dataset.text; else root.dataset.text = s.text;
   try { localStorage.setItem('harmonie.look', JSON.stringify({ t: s.theme === 'system' ? '' : s.theme, x: s.text === 'm' ? '' : s.text })); } catch {}
-  setSounds({ vol: s.vol, ring: s.ring, ping: s.ping });
+  setSounds({ vol: s.vol, ring: s.ring, ping: s.ping, on: !!s.sounds });
   rtc.setPrefs({ mic: s.dev.mic, cam: s.dev.cam, spk: s.dev.spk, micName: s.dev.micName, camName: s.dev.camName, noise: s.noise, agc: s.agc });
   rtc.sink(player, s.dev.spk);
   setSoundSink(s.dev.spk);
@@ -4247,10 +4326,18 @@ function onClick(e) {
 
 function callAction(a, el) {
   if (a === 'mic') rtc.toggleMic();
+  else if (a === 'speaker') rtc.toggleSpeaker();
   else if (a === 'cam') rtc.toggleCam();
   else if (a === 'screen') rtc.toggleScreen();
   else if (a === 'leave') rtc.leave();
-  else if (a === 'full') { S.stageFull = !S.stageFull; paint('stage'); }
+  else if (a === 'full') {
+    // Bigger: a phone goes back to the tall call, anything else fills the space.
+    // Smaller: the messages show again.
+    if (S.stageFull || $('#stage').classList.contains('tall')) { S.stageSmall ||= phoneCall; S.stageFull = false; }
+    else if (phoneCall && S.stageSmall) S.stageSmall = false;
+    else S.stageFull = true;
+    paint('stage');
+  }
   else if (a === 'react') menu(el, [], reactRow(sendCallReact, false));
   else if (a === 'dev') devMenu(el);
 }
