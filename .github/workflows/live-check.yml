@@ -51,6 +51,7 @@ jobs:
         run: xvfb-run -a node .github/live-check/check.js
         env:
           SHOTS_IN_LOG: ${{ contains(github.event.head_commit.message, '[shots]') }}
+          PUSH_ONLY: ${{ contains(github.event.head_commit.message, '[push-only]') }}
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4

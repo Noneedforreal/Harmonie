@@ -595,6 +595,55 @@ async function shown(u) {
   }
   return null;
 }
+// When a push arrived but showed nothing: what harmonie's service worker can do.
+async function pushDiag(u) {
+  const out = [];
+  try {
+    const p = await u.ctx.newPage();
+    await p.goto('chrome://serviceworker-internals', { timeout: 10000 });
+    await p.waitForTimeout(800);
+    const text = await p.evaluate(() => document.body.innerText);
+    const i = text.indexOf('Scope: ' + LIVE);
+    out.push(`serviceworker-internals: ${i < 0 ? `nothing for ${LIVE}: ${text.slice(0, 600)}` : text.slice(i, i + 1500)}`.replace(/\s+/g, ' '));
+    await p.close();
+  } catch (e) { out.push(`serviceworker-internals: ${e.message.split('\n')[0]}`); }
+  const w = u.ctx.serviceWorkers().filter(s => s.url().startsWith(LIVE)).at(-1);
+  if (w) {
+    out.push(await Promise.race([
+      w.evaluate(async () => {
+        const t = Date.now();
+        await self.registration.showNotification('probe', { body: 'probe', tag: 'probe' });
+        return `showNotification from the service worker: done in ${Date.now() - t} ms, showing: ${(await self.registration.getNotifications()).map(n => n.tag).join(', ') || 'nothing'}; permission ${Notification.permission}`;
+      }),
+      wait(15000).then(() => 'showNotification from the service worker: still waiting after 15 s'),
+    ]).catch(e => `showNotification from the service worker failed: ${e.message.split('\n')[0]}`));
+    out.push(await Promise.race([
+      w.evaluate(() => new Promise(res => {
+        const r = indexedDB.open('harmonie-push', 1);
+        r.onsuccess = () => { res(`its database opens (version ${r.result.version}, stores ${[...r.result.objectStoreNames].join(', ')})`); r.result.close(); };
+        r.onerror = () => res(`its database: ${r.error}`);
+        r.onblocked = () => res('its database: blocked');
+      })),
+      wait(10000).then(() => 'its database: still opening after 10 s'),
+    ]).catch(e => `its database: ${e.message.split('\n')[0]}`));
+  } else out.push(`no service worker for ${LIVE}: ${u.ctx.serviceWorkers().map(s => s.url()).join(', ') || 'none'}`);
+  try {
+    const regs = [];
+    u.cdp.on('ServiceWorker.workerRegistrationUpdated', e => regs.push(...e.registrations));
+    await u.cdp.send('ServiceWorker.disable').catch(() => {});
+    await u.cdp.send('ServiceWorker.enable');
+    await wait(800);
+    const reg = regs.filter(r => r.scopeURL === LIVE && !r.isDeleted).at(-1);
+    if (!reg) out.push(`DevTools knows no registration for ${LIVE}: ${regs.map(r => r.scopeURL).join(', ') || 'none'}`);
+    else {
+      await u.cdp.send('ServiceWorker.deliverPushMessage', { origin: ORIGIN, registrationId: reg.registrationId, data: JSON.stringify({ h: 1, t: 'test', s: Date.now() }) });
+      const list = [];
+      for (const end = Date.now() + 15000; Date.now() < end && !list.some(n => n.tag === 'test'); await wait(500)) list.splice(0, list.length, ...((await shown(u)) || []));
+      out.push(`a push delivered by DevTools (not through Google): ${list.some(n => n.tag === 'test') ? 'shown' : `not shown within 15 s (showing: ${list.map(n => n.tag).join(', ') || 'nothing'})`}`);
+    }
+  } catch (e) { out.push(`a push delivered by DevTools: ${e.message.split('\n')[0]}`); }
+  return out;
+}
 async function waitShown(u, test, ms, what) {
   let list = null;
   for (const end = Date.now() + ms; Date.now() < end; await wait(400)) {
@@ -840,6 +889,7 @@ async function wakeByPush(A, B) {
   }
   const nt = await waitShown(B, n => n.tag === 'test', 90000, 'the test notification').catch(async e => {
     const g = await gcm(B);
+    for (const l of await pushDiag(B)) log(`  ${B.name}: ${l}`);
     throw new Error(`${e.message}; Chrome: ${gcmSays(g)}${gcmLogs(g)}`);
   });
   await B.page.bringToFront();
@@ -961,12 +1011,14 @@ async function wakeByPush(A, B) {
   const android = { ...devices['Pixel 7'] };
   delete android.defaultBrowserType;
 
+  const pushOnly = process.env.PUSH_ONLY === 'true';
   await step('the push relay on Cloudflare', relayCheck);
   if (relayStale) results.push('SKIP waking a closed harmonie by push: the relay doesn’t let this address send yet (see above)');
   else {
     await run('waking a closed harmonie by push (Chrome, Google’s push service, the relay)',
       async () => [await ownBrowser('Nina', desk), await ownBrowser('Omar', android, { stay: false })], wakeByPush);
   }
+  if (!pushOnly) {
   await run('invite link, no direct connection possible (two phones on mobile data)',
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
   await run('crossed friend requests, no direct connection possible',
@@ -993,6 +1045,7 @@ async function wakeByPush(A, B) {
     }
     await wk.close();
   }
+  } // !pushOnly
   await chrome.close();
 
   log('=== results');
