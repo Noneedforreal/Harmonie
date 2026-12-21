@@ -8,7 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-const LIVE = process.env.LIVE_URL || 'https://pinkbingojam-hub.github.io/harmonie/';
+const LIVE = process.env.LIVE_URL || 'https://noneedforreal.github.io/Harmonie/';
 // For trying the check itself against a local copy and a local PeerJS server.
 const START = LIVE + (process.env.SRV ? '#srv=' + encodeURIComponent(process.env.SRV) : '');
 const T0 = Date.now();
@@ -62,9 +62,14 @@ const WATCH = () => {
   window.WebSocket = Watched;
 };
 
+// Since version 12, harmonie in an iPhone's browser first asks to be added to the
+// Home Screen. These people chose to use it in the browser, as that screen offers.
+const STAY = () => { try { localStorage.setItem('harmonie.here', '1'); } catch {} };
+
 async function user(browser, name, opts, { block = true, grant = false } = {}) {
   const ctx = await browser.newContext({ ...opts });
   await ctx.addInitScript(WATCH);
+  await ctx.addInitScript(STAY);
   if (block) await ctx.addInitScript(BLOCK);
   // WebKit asks for microphone and camera access (Chromium here allows it by
   // its flags), and then uses its mock devices.
@@ -504,6 +509,7 @@ async function crossedRequests(C, D) {
 
 const RELAY = process.env.RELAY_URL || 'https://harmonie-push.pinkbingojam.workers.dev/';
 const ORIGIN = new URL(LIVE).origin;
+let relayStale = false; // the relay still lets in another address than harmonie's
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms, what) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(300)) if (await fn()) return;
@@ -518,12 +524,16 @@ async function relayCheck() {
     const r = await fetch(RELAY, { ...init, headers: { Origin: ORIGIN, ...init.headers } });
     const text = (await r.text()).slice(0, 200).replace(/\s+/g, ' ').trim();
     const allow = r.headers.get('access-control-allow-origin');
-    log(`${what}: ${r.status}${text ? ` "${text}"` : ''}${allow ? `, allows ${allow}` : ''}`);
+    log(`${what}: ${r.status}${text ? ` "${text}"` : ''}${allow ? `, allows ${allow === ORIGIN ? allow : 'another address'}` : ''}`);
     return { status: r.status, text, allow, headers: r.headers.get('access-control-allow-headers') || '' };
   };
   const ready = await ask('GET');
   if (ready.status !== 200 || !/ready/.test(ready.text)) throw new Error('the relay isn’t ready');
   const pre = await ask('what a browser asks before sending (CORS preflight)', { method: 'OPTIONS', headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-push-to,x-push-auth,x-push-ttl,x-push-urgency,x-push-topic' } });
+  if (pre.status === 204 && pre.allow && pre.allow !== ORIGIN) {
+    relayStale = true;
+    throw new Error(`the relay still only lets harmonie’s previous address send, not ${ORIGIN}: deploy push-relay/worker.js on Cloudflare again`);
+  }
   if (pre.status !== 204 || pre.allow !== ORIGIN || !/X-Push-Topic/i.test(pre.headers)) throw new Error('the relay doesn’t let harmonie’s pages send');
   const other = await ask('a request from another site', { method: 'POST', headers: { Origin: 'https://example.com', 'X-Push-To': 'https://fcm.googleapis.com/fcm/send/x' } });
   if (other.status !== 403) throw new Error('the relay takes requests from other sites');
@@ -558,6 +568,7 @@ async function ownBrowser(name, opts, { stay = true } = {}) {
   if (!ctx) throw new Error(`${name}: no browser`);
   await ctx.grantPermissions(['notifications', 'microphone', 'camera', 'clipboard-read', 'clipboard-write'], { origin: ORIGIN });
   await ctx.addInitScript(WATCH);
+  await ctx.addInitScript(STAY);
   // A blank tab, so Chrome keeps running when harmonie is closed, as on a phone.
   const blank = ctx.pages()[0] || await ctx.newPage();
   const cdp = await ctx.newCDPSession(blank);
@@ -639,14 +650,24 @@ async function settingsTab(u, tab) {
 // Signing in on a new device (version 11): A's harmonie shows a code, the new
 // device types it, A says yes, and the account travels through the real
 // introduction server. A's laptop signs out, and A's friend reaches the new device.
-async function signInMove(A, B, N) {
+async function signInMove(A, B, N, big = 0) {
   const { idB } = await befriend(A, B);
   await say(B, A, `Hello ${A.name}`);
+  // A big account (photos): more pieces than the server lets through at once.
+  if (big) {
+    await A.page.evaluate(async size => {
+      const { db } = await import('./js/store.js');
+      const b = new Uint8Array(size);
+      for (let i = 0; i < size; i += 65536) crypto.getRandomValues(b.subarray(i, i + 65536));
+      await db.put('files', { id: 'live-check-big', blob: new Blob([b], { type: 'image/jpeg' }), name: 'live-check.jpg', type: 'image/jpeg' });
+    }, big);
+    log(`${A.name}'s account now has a ${(big / 1e6).toFixed(1)} MB file`);
+  }
   await settingsTab(A, 'privacy');
   await A.page.click('.sheet.settings [data-x="move"]');
   await A.page.waitForSelector('.sheet.move #mvStep:has-text("Waiting for your new device")', { timeout: 30000 });
   const code = (await A.page.textContent('.sheet.move #mvCode')).trim();
-  await N.page.goto(LIVE, { waitUntil: 'domcontentloaded' });
+  await N.page.goto(START, { waitUntil: 'domcontentloaded' });
   await N.page.click('#helloSignIn', { timeout: 30000 });
   await N.page.fill('#siCode', code);
   await N.page.fill('#siPw', pwOf(N));
@@ -655,14 +676,91 @@ async function signInMove(A, B, N) {
   await N.page.click('#siGo');
   await A.page.click('.sheet.move [data-x="mvyes"]', { timeout: 40000 });
   log(`${A.name} was asked ${since(t)} after the code was typed`);
-  await N.page.waitForSelector('#shell:not([hidden])', { timeout: 60000 });
-  log(`the account reached the new device ${since(t)} after the code was typed`);
+  const said = new Set();
+  const watch = setInterval(() => N.page.textContent('#siStep').then(x => x && said.add(x.replace(/\d+%/, 'N%')), () => {}), 400);
+  await N.page.waitForSelector('#shell:not([hidden])', { timeout: big ? 240000 : 60000 }).finally(() => clearInterval(watch));
+  log(`the account reached the new device ${since(t)} after the code was typed; it said: ${[...said].join(' | ')}`);
+  if (big) {
+    const size = await N.page.evaluate(async () => (await (await import('./js/store.js')).db.get('files', 'live-check-big'))?.blob?.size);
+    if (size !== big) throw new Error(`the big file arrived with ${size} bytes, not ${big}`);
+    if (![...said].some(x => /through the server/.test(x))) throw new Error('the new device never said it came through the server');
+  }
   await A.page.waitForSelector('#hello .lede:has-text("moved to your other device")', { timeout: 30000 });
   log(`${A.name}'s laptop signed out`);
   await friends(N, idB);
   await N.page.click(`#dock .f[data-open="${idB}"]`);
   await N.page.waitForFunction(x => (document.querySelector('#feed')?.textContent || '').includes(x), `Hello ${A.name}`, { timeout: 10000 });
   await say(N, B, `Hello ${B.name}, from my new device`);
+}
+
+// Text that doesn't fit its box (as layout-audit.js finds it): spilling out of
+// a button, cut off without "…", or off the side of the screen.
+function overflowing() {
+  const out = [], W = innerWidth;
+  const shown = el => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false; }
+    return true;
+  };
+  const scrolls = el => { for (let e = el.parentElement; e; e = e.parentElement) { const cs = getComputedStyle(e); if (/(auto|scroll)/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1) return true; } return false; };
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.closest('svg, script, style, template')) continue;
+    const own = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
+    if (!own.length || !shown(el)) continue;
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect(), rg = document.createRange();
+    rg.setStartBefore(own[0]);
+    rg.setEndAfter(own[own.length - 1]);
+    const t = rg.getBoundingClientRect(), what = (el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+    if (cs.overflowX === 'visible' && (t.right > r.right + 1 || t.left < r.left - 1)) out.push(`"${what}" spills out of its box (${Math.round(t.width)} px in ${Math.round(r.width)})`);
+    else if (cs.overflowX !== 'visible' && !/(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1 && !(cs.textOverflow === 'ellipsis' && !el.closest('button, .btn'))) out.push(`"${what}" is cut off`);
+    if ((t.right > W + 1 || t.left < -1) && !scrolls(el) && cs.textOverflow !== 'ellipsis') out.push(`"${what}" goes off the screen`);
+  }
+  return out;
+}
+async function fits(u, screen, problems) {
+  await u.page.waitForTimeout(400); // sheets slide in
+  for (const p of await u.page.evaluate(overflowing)) problems.push(`${screen}: ${p}`);
+}
+async function iphoneScreens(browser, name, device) {
+  const problems = [];
+  const ctx = await browser.newContext({ ...device });
+  // Safari on an iPhone has no notifications outside the Home Screen.
+  await ctx.addInitScript(() => { try { delete window.Notification; } catch {} });
+  const u = { name, ctx, page: await ctx.newPage(), notes: [] };
+  wire(u, u.page);
+  try {
+    await screensOf(u, problems);
+  } finally {
+    await shot(u, 'iphone-screens');
+    await ctx.close().catch(() => {});
+  }
+  log(`${name}: ${problems.length ? problems.length + ' problems' : 'all text fits'}`);
+  for (const p of problems) log(`  ${p}`);
+  if (problems.length) throw new Error(`text that doesn't fit, or a wrong screen, on ${name}'s ${device.viewport.width} px screen: ${problems[0]}`);
+}
+async function screensOf(u, problems) {
+  await u.page.goto(START, { waitUntil: 'domcontentloaded' });
+  await u.page.waitForSelector('#welcome .gate', { state: 'visible', timeout: 30000 });
+  const gate = (await u.page.textContent('#welcome .gate')).replace(/\s+/g, ' ');
+  if (!/First, add harmonie to your Home Screen/.test(gate)) problems.push(`the first screen says: ${gate.slice(0, 120)}`);
+  await fits(u, 'Home Screen first', problems);
+  await u.page.click('#welcome .gate [data-g="here"]');
+  await fits(u, 'welcome', problems);
+  await u.page.click('#helloSignIn');
+  await fits(u, 'sign in', problems);
+  await u.page.click('#siBack');
+  await onboard(u, START);
+  await fits(u, 'home', problems);
+  for (const tab of ['profile', 'av', 'look', 'privacy']) { await settingsTab(u, tab); await fits(u, `settings › ${tab}`, problems); }
+  await u.page.click('#pane-privacy [data-x="move"]');
+  await u.page.waitForSelector('.sheet.move #mvCode');
+  await fits(u, 'move to another device', problems);
+  await u.page.keyboard.press('Escape');
+  await u.page.waitForTimeout(400);
+  if (await u.page.evaluate(() => 'Notification' in window)) { log(`${u.name}: this WebKit keeps notifications, so the Home Screen nudge isn't shown`); return; }
+  await u.page.click('.nudge [data-act="homescreen"]', { timeout: 10000 }).catch(() => problems.push('no "Show me how" for the Home Screen on the home screen'));
+  if (await u.page.$('.sheet.homescreen')) await fits(u, 'the Home Screen guide', problems);
 }
 
 // The connection check, as people run it: its lines, and the report it copies.
@@ -842,14 +940,19 @@ async function wakeByPush(A, B) {
   delete android.defaultBrowserType;
 
   await step('the push relay on Cloudflare', relayCheck);
-  await run('waking a closed harmonie by push (Chrome, Google’s push service, the relay)',
-    async () => [await ownBrowser('Nina', desk), await ownBrowser('Omar', android, { stay: false })], wakeByPush);
+  if (relayStale) results.push('SKIP waking a closed harmonie by push: the relay doesn’t let this address send yet (see above)');
+  else {
+    await run('waking a closed harmonie by push (Chrome, Google’s push service, the relay)',
+      async () => [await ownBrowser('Nina', desk), await ownBrowser('Omar', android, { stay: false })], wakeByPush);
+  }
   await run('invite link, no direct connection possible (two phones on mobile data)',
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
   await run('crossed friend requests, no direct connection possible',
     async () => [await user(chrome, 'Ana', android), await user(chrome, 'Ben', phone)], crossedRequests);
   await run('call with no direct connection possible (two computers)',
     async () => [await user(chrome, 'Ivy', desk), await user(chrome, 'Jon', desk)], callThroughServer);
+  await run('signing in on a new device with a code, no direct connection possible, 2.5 MB account (phones on mobile data)',
+    async () => [await user(chrome, 'Uma', desk), await user(chrome, 'Vic', phone), await user(chrome, 'Uma (new phone)', android)], (a, b, n) => signInMove(a, b, n, 2500000));
   await run('signing in on a new device with a code (direct connection allowed)',
     async () => [await user(chrome, 'Rae', desk, { block: false }), await user(chrome, 'Sol', phone, { block: false }), await user(chrome, 'Rae (new phone)', android, { block: false })], signInMove);
   await run('invite link, direct connection allowed',
@@ -863,6 +966,9 @@ async function wakeByPush(A, B) {
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
     await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
       async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { grant: true })], callThroughServer);
+    for (const [who, dev] of [['Wes', 'iPhone SE'], ['Xan', 'iPhone 13']]) {
+      await step(`text fits its boxes on an iPhone (WebKit, ${devices[dev].viewport.width} px)`, () => iphoneScreens(wk, who, { ...devices[dev] }));
+    }
     await wk.close();
   }
   await chrome.close();
