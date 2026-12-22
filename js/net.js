@@ -10,6 +10,12 @@
 // instead, end-to-end encrypted (relay.js), and a direct channel is tried
 // again now and then.
 //
+// A direct channel shows each device the other's internet address, which
+// tells roughly where you are. So only friends and groups get one: anyone
+// else who knows your ID (someone asking to be friends, a friend of a friend
+// who saw your post) reaches you through the server, and your device never
+// answers their offer, which is what would hand over its address.
+//
 // The public PeerJS server is strict about what it passes on (measured in
 // December 2026): it hangs up on a message that isn't shaped like PeerJS's own,
 // on one over about 20 kB, and on a connection that sends more than 200
@@ -108,10 +114,10 @@ export async function takeover() {
    all. So every attempt is watched, and we ask the server directly whether it
    has us by sending a note to ourselves through it. */
 
-let retryT = 0, retryDelay = 1500, takenTries = 0, watchT = 0, stalls = 0, quiet = false;
+let retryT = 0, retryDelay = 1500, takenTries = 0, watchT = 0, stalls = 0, quiet = false, leaving = false;
 
 export function start(o) {
-  cfg = o; // { id, pub, wanted: () => ids, blocked: id => bool, trusted: id => bool (may send files), server: () => PeerJS options }
+  cfg = o; // { id, pub, wanted: () => ids, blocked: id => bool, trusted: id => bool (may send files), direct: id => bool (may connect directly), server: () => PeerJS options }
   // The same for the life of this page, so after a sleep the server lets us have our place back.
   cfg.token = uid(20);
   bc?.addEventListener('message', onTab);
@@ -122,10 +128,13 @@ export function start(o) {
     if (document.hidden) hiddenAt = Date.now();
     else wake(Date.now() - hiddenAt > 3000);
   });
-  addEventListener('pageshow', e => { if (e.persisted) wake(true); });
+  addEventListener('pageshow', e => { leaving = false; if (e.persisted) wake(true); });
   addEventListener('online', () => wake(true));
   addEventListener('focus', () => wake(false));
   addEventListener('pagehide', () => {
+    // Closing: answer nothing more. A friend who calls back in the moment
+    // before this page is gone would think it's still here.
+    leaving = true;
     for (const [pid, set] of live) {
       for (const c of set) if (c.relay) { toServer(pid, { v: 1, k: 'r', s: c.sid }, true); drop(c); }
       send(pid, { t: 'bye' });
@@ -155,11 +164,14 @@ export function boot() {
   p.socket?.on('message', m => { if (p === peer) fromServer(m); });
   count(p);
   p.on('open', () => { if (p === peer) linked(); });
+  // Closed at once, before PeerJS answers the offer: an answer, and the
+  // candidates after it, would show them this device's address.
   p.on('connection', c => {
-    if (p !== peer || cfg.blocked?.(c.peer)) { try { c.close(); } catch {} return; }
+    if (leaving) { try { c.close(); } catch {} return; }
+    if (p !== peer || cfg.blocked?.(c.peer) || !directOk(c.peer)) { try { c.close(); } catch {} if (p === peer) refused(c.peer); return; }
     setup(c);
   });
-  p.on('call', mc => { if (p === peer) emit('call', mc); else mc.close(); });
+  p.on('call', mc => { if (p === peer && directOk(mc.peer)) emit('call', mc); else { try { mc.close(); } catch {} if (p === peer) refused(mc.peer); } });
   p.on('disconnected', () => {
     if (p !== peer || p.destroyed || quiet) return;
     unlinked();
@@ -353,7 +365,7 @@ const buffered = () => peer?.socket?._socket?.bufferedAmount || 0;
 export const mediaRoom = () => frameSize;
 export async function sendMedia(pid, bytes) {
   const c = best(pid), p = peer;
-  if (!c) return false;
+  if (!c || heldBack(pid)) return false;
   // A direct channel (while the call's own connection comes up): no allowance to keep to.
   if (!c.relay) return (c.dataChannel?.bufferedAmount || 0) < 1 << 16 && raw(c, { t: 'med', b: bytes });
   if (!p || p.disconnected || info.notesOff || bytes.length > frameSize) return false;
@@ -403,7 +415,7 @@ function hookClose(p) {
 }
 
 function fromServer(m) {
-  if (m?.type !== 'CANDIDATE' || typeof m.src !== 'string') return;
+  if (leaving || m?.type !== 'CANDIDATE' || typeof m.src !== 'string') return;
   const pl = m.payload || {};
   // In a candidate since v6; v4 and v5 sent notes bare (only a self-hosted server passes those).
   const hm = pl.candidate?.hm || pl.hm;
@@ -643,7 +655,7 @@ async function confirm(pid, d) {
   pending.delete(key);
   if (await idFromPub(d.pub) !== pid) return;
   const t = R.transcript({ a: cfg.id, b: pid, ea: s.e.pub, eb: d.e, na: s.n, nb: d.n, sid: d.s });
-  if (!(await verify(d.pub, t + '|b', d.g))) return;
+  if (!(await verify(d.pub, t + '|b', d.g))) { emit('alert', 'mitm', pid, { what: 'relay' }); return; }
   let keys;
   try { keys = await R.sessionKeys(s.e.priv, d.e, t, true); } catch { return; }
   toServer(pid, { v: 1, k: 'h3', s: d.s, g: await sign(t + '|a') });
@@ -654,7 +666,7 @@ async function confirm(pid, d) {
 async function confirmed(pid, d) {
   const key = pid + '|' + d.s, s = pending.get(key);
   if (!s || s.role !== 'b' || !okStr(d.g, 200)) return;
-  if (!(await verify(s.rpub, s.t + '|a', d.g))) return;
+  if (!(await verify(s.rpub, s.t + '|a', d.g))) { emit('alert', 'mitm', pid, { what: 'relay' }); return; }
   pending.delete(key);
   opened(pid, d.s, s.keys, s.rpub);
 }
@@ -753,7 +765,7 @@ function skip(pid, c) {
 async function take(pid, c, d) {
   let bytes;
   try { bytes = await R.unseal(c.keys.rx, c.sid, d.i, !!d.m, d.c); }
-  catch { c.bad++; c.rxN = d.i; c.parts = []; c.size = 0; return; }
+  catch { c.bad++; c.rxN = d.i; c.parts = []; c.size = 0; emit('alert', 'tamper', pid, { what: 'message' }); return; }
   if (c.dead) return;
   c.rxN = d.i;
   heard.set(pid, Date.now());
@@ -790,13 +802,28 @@ function unavailable(pid) {
 
 /* ---------- connections ---------- */
 
+// Whether someone may have a direct channel (see the top of this file).
+const directOk = pid => !!cfg?.direct?.(pid);
+// Someone who may not connect directly tried to: what for, how often.
+const refusals = new Map(); // pid -> [when, how many]
+function refused(pid) {
+  if (!ID_RE.test(pid || '')) return;
+  const r = refusals.get(pid) || [0, 0];
+  r[0] = Date.now(); r[1]++;
+  refusals.set(pid, r);
+  if (refusals.size > 200) refusals.delete(refusals.keys().next().value);
+  step(pid, 'direct: refused (not a friend), the server route instead');
+  emit('refused', pid, r[1]);
+}
+export const refusedCount = () => [...refusals.values()].reduce((n, r) => n + r[1], 0);
+
 const relayT = new Map();
 export function dial(pid, force) {
   if (!peer || status !== 'online' || !pid || pid === cfg.id) return;
-  const b = best(pid);
+  const b = best(pid), ok = directOk(pid);
   if (b) {
     // Relayed: now and then try for a direct channel again. One side is enough.
-    if (!b.relay || (cfg.id > pid && !force)) return;
+    if (!ok || !b.relay || (cfg.id > pid && !force)) return;
     const u = upgrade.get(pid) || { next: 0, delay: 20000 };
     if (!force && Date.now() < u.next) return;
     u.next = Date.now() + u.delay;
@@ -807,6 +834,8 @@ export function dial(pid, force) {
   }
   const bo = backoff.get(pid);
   if (!force && bo && Date.now() < bo.next) return;
+  // Not a friend (yet): only ever through the server.
+  if (!ok) { relayStart(pid, force); return; }
   direct(pid, force);
   // Give the direct channel a head start, unless it didn't work with them lately.
   // If it isn't up soon, take the relay.
@@ -822,6 +851,7 @@ export function dial(pid, force) {
 
 // A direct attempt. Asked for on purpose, one that has been stuck a while is replaced.
 function direct(pid, fresh) {
+  if (!directOk(pid)) return;
   const d = dialing.get(pid);
   if (d && fresh && Date.now() - d.born > 3000) drop(d);
   if (dialing.has(pid)) return;
@@ -853,7 +883,14 @@ function later(pid) {
 
 export const poke = pid => { backoff.delete(pid); asked.delete(pid); dial(pid, true); };
 
-export function hangUp(pid) {
+// Every way to them, the server route too, and they're told: otherwise a
+// server route kept beside a direct channel stays up on their side, and they
+// see this device as there until it times out (a minute).
+export function hangUp(pid, told) {
+  if (!told) {
+    send(pid, { t: 'bye' });
+    for (const c of live.get(pid) || []) if (c.relay) toServer(pid, { v: 1, k: 'r', s: c.sid });
+  }
   for (const c of [...(live.get(pid) || [])]) drop(c);
   const d = dialing.get(pid);
   if (d) drop(d);
@@ -892,7 +929,7 @@ function drop(c) {
 }
 
 async function handle(c, d) {
-  if (!d || typeof d !== 'object' || c.dead) return;
+  if (!d || typeof d !== 'object' || c.dead || leaving) return;
   const pid = c.peer;
   if (d.t !== 'fc' && d.t !== 'med') mark('in', c, d.t);
   heard.set(pid, Date.now());
@@ -900,7 +937,7 @@ async function handle(c, d) {
 
   if (d.t === 'hello') {
     if (c.rpub || typeof d.pub !== 'string' || typeof d.n !== 'string') return;
-    if (await idFromPub(d.pub) !== pid) { drop(c); return; }
+    if (await idFromPub(d.pub) !== pid) { drop(c); emit('alert', 'impostor', pid); return; }
     c.rpub = d.pub;
     const [l, r] = fps(c.peerConnection);
     raw(c, { t: 'auth', s: await sign(`harmonie/1|${d.n}|${l}|${r}`) });
@@ -909,7 +946,7 @@ async function handle(c, d) {
   if (d.t === 'auth') {
     if (!c.rpub || c.ok || typeof d.s !== 'string') return;
     const [l, r] = fps(c.peerConnection);
-    if (!(await verify(c.rpub, `harmonie/1|${c.nonce}|${r}|${l}`, d.s))) { drop(c); return; }
+    if (!(await verify(c.rpub, `harmonie/1|${c.nonce}|${r}|${l}`, d.s))) { drop(c); emit('alert', 'mitm', pid); return; }
     if (c.dead) return;
     c.ok = true;
     c.okAt = Date.now();
@@ -930,7 +967,7 @@ async function handle(c, d) {
 
   switch (d.t) {
     case 'ping': return;
-    case 'bye': hangUp(pid); return;
+    case 'bye': hangUp(pid, true); return;
     case 'ack':
       if (typeof d.k === 'string') { await db.del('outbox', pid + '|' + d.k); emit('acked', pid, d.k); }
       return;
@@ -950,7 +987,12 @@ function raw(c, p) {
   try { c.send(p); return true; } catch { return false; }
 }
 
+// While harmonie checks the device someone's account is on (or waits for you to
+// say it's really them), only the packets for that check go to it.
+const CHECK = new Set(['dkq', 'dk', 'dkwait', 'dkseen', 'dkok']);
+const heldBack = pid => !!cfg?.held?.(pid);
 export function send(pid, p) {
+  if (heldBack(pid) && !CHECK.has(p?.t)) return false;
   const c = best(pid);
   return c ? raw(c, p) : false;
 }
@@ -972,7 +1014,7 @@ export async function queuedFor(pid) { return (await db.all('outbox')).filter(e 
 
 async function deliver(pid, e) {
   const c = best(pid);
-  if (!c) return;
+  if (!c || (heldBack(pid) && !CHECK.has(e.pkt?.t))) return;
   if (e.pkt.t === 'file') return sendFile(c, e);
   raw(c, { ...e.pkt, k: e.key });
 }
@@ -1054,6 +1096,15 @@ async function sweep() {
   for (const pid of pids) if (isOnline(pid)) flush(pid, true);
 }
 
+const allowed = new Map(); // pid -> whether they could connect directly at the last look
+function lost() {
+  const m = peer?._lostMessages;
+  if (!(m instanceof Map) || m.size < 20) return;
+  const known = new Set();
+  for (const list of peer._connections?.values?.() || []) for (const c of list || []) known.add(c.connectionId);
+  for (const k of [...m.keys()]) if (!known.has(k)) m.delete(k);
+}
+
 let lastPing = 0, lastSweep = 0;
 function tick() {
   const now = Date.now();
@@ -1071,6 +1122,21 @@ function tick() {
   for (const [pid, set] of live) {
     if (now - (heard.get(pid) || 0) > 60000) for (const c of [...set]) drop(c);
   }
+  // Who may connect directly changes: a new friend gets a direct channel now,
+  // rather than at the next try; someone who is no longer one loses theirs.
+  for (const pid of new Set([...live.keys(), ...dialing.keys()])) {
+    const ok = directOk(pid);
+    if (!ok) {
+      const d = dialing.get(pid);
+      if (d) drop(d);
+      for (const c of [...(live.get(pid) || [])]) if (!c.relay) drop(c);
+    } else if (allowed.get(pid) === false && status === 'online') { upgrade.delete(pid); dial(pid, true); }
+    allowed.set(pid, ok);
+  }
+  // PeerJS keeps the candidates of connections it doesn't know, in case one
+  // turns up, and never throws them away: someone sending made-up ones could
+  // fill this device's memory.
+  lost();
   if (status !== 'online') return;
   if (now - lastProbe > 60000) probe(!echoes);
   for (const id of cfg.wanted()) dial(id);

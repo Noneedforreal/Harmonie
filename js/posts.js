@@ -317,7 +317,7 @@ async function gotPost(from, d) {
     busy.add(p.id);
     let ok = false;
     try { ok = await validPost(p); } finally { busy.delete(p.id); }
-    if (!ok) { refused.add(p.id); return; }
+    if (!ok) { refused.add(p.id); H.alert?.('forged', from, { what: 'post' }); return; }
     if (P.dead[p.id]) return;
     rec = P.posts[p.id];
     if (!rec && !makeRoom(p, from)) { save(false); return; }
@@ -395,7 +395,7 @@ async function takeActs(from, list) {
     busy.add(a.id);
     let ok = false;
     try { ok = await validAct(a); } finally { busy.delete(a.id); }
-    if (!ok) { refused.add(a.id); continue; }
+    if (!ok) { refused.add(a.id); H.alert?.('forged', from, { what: 'act' }); continue; }
     const r = P.posts[a.p];
     if (!r || r.acts[a.id]) continue;
     if (a.k === 'del') kill(a.p, a); else r.acts[a.id] = a;
@@ -685,10 +685,13 @@ export function unseen() {
 
 const freshTaste = () => ({ v: 1, ppl: {}, words: {}, kind: { pic: [0, 0], text: [0, 0] } });
 const HALF = 21 * DAY; // what you liked three weeks ago counts half
-const weight = (e, t) => (e ? e[0] * Math.pow(0.5, (t - e[1]) / HALF) : 0);
+const weight = (e, t) => (Array.isArray(e) && Number.isFinite(e[0]) ? e[0] * Math.pow(0.5, (t - e[1]) / HALF) : 0);
+// A word in a post is a key here: "constructor" isn't one of this map's own.
+const own = (map, k) => (Object.hasOwn(map, k) ? map[k] : undefined);
 function bump(map, k, dw, cap) {
   const t = now();
-  map[k] = [Math.max(0, weight(map[k], t) + dw), t];
+  if (k === '__proto__') return;
+  map[k] = [Math.max(0, weight(own(map, k), t) + dw), t];
   const keys = Object.keys(map);
   if (keys.length > cap * 1.2) keys.sort((a, b) => weight(map[b], t) - weight(map[a], t)).slice(cap).forEach(x => delete map[x]);
 }
@@ -732,12 +735,12 @@ export function forget() { T = freshTaste(); save(); changed('taste'); }
 
 function score(rec, t, rate) {
   const p = rec.p, by = p.by, mine = by === me(), friend = !mine && H.isFriend(by);
-  const pw = Math.log1p(weight(T.ppl[by], t));
+  const pw = Math.log1p(weight(own(T.ppl, by), t));
   const close = mine ? 0.9
     : friend ? 1 + 0.45 * pw + 1.1 * H.chat(by)
       : 0.55 + 0.3 * pw + 0.25 * Math.max(0, ...rec.has.filter(H.isFriend).map(H.chat));
   let iw = 0;
-  for (const [w, m] of tokens(p.text)) iw += m * Math.log1p(weight(T.words[w], t));
+  for (const [w, m] of tokens(p.text)) iw += m * Math.log1p(weight(own(T.words, w), t));
   const interest = 1 + Math.min(1.5, 0.35 * iw);
   const kind = Math.min(1.6, Math.max(0.6, rate[p.pics.length ? 'pic' : 'text'] / rate.avg));
   const v = view(rec), close2 = pid => pid === me() || H.isFriend(pid);

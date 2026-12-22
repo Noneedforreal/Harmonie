@@ -76,8 +76,9 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - **Switching devices during a call:** the sliders button at the top of a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
 - **No internet?** A strip under the top bar says so straight away. What you send goes out as soon as you're back online.
 - **A connection check** that tells you, step by step, why a friend can't be reached.
-- **A password** that locks harmonie and encrypts everything it keeps on your device.
-- **Sign in on another device**, from your other device with a code, or from a backup file.
+- **A password** that locks harmonie and encrypts everything it keeps on your device. harmonie says when one is short or easy to guess, and can suggest one. See [Your password](#your-password).
+- **Break-in alerts.** harmonie stops a file with a virus or a program in disguise, someone pretending to be a friend, a copy of your account, notifications that aren't from your friends and wrong passwords, and tells you on the home screen. See [Break-in alerts](#break-in-alerts).
+- **Sign in on another device**, from your other device with a code, or from a backup file. harmonie reminds you to save a backup, and asks your browser to keep its data.
 - **Installs as an app** from the browser.
 - **What's new** shows what changed, once, the first time you open a new version. See [What's new](#whats-new).
 
@@ -214,6 +215,8 @@ You choose a password when you set up harmonie. It locks the app, and it encrypt
 - **Notifications when harmonie is closed** come without your password, so the few things needed to show them are kept outside the encryption: whether to show message text, whether sounds are on, and which chats are muted, as codes that don't say who they're with. A message that comes with a notification stays sealed until harmonie is unlocked. The notification itself shows who wrote and what, unless you switch off **Show message text**.
 - **Stay signed in on this device** keeps the unlocked key in the browser, so harmonie opens without asking. Anyone who can use that browser can then open harmonie too. You can switch it off, or press **Lock now**, in **Settings → Privacy**.
 - **Change password** is also in **Settings → Privacy**. It's instant, because only the key that unlocks your data changes.
+- **Easy-to-guess passwords.** As you type one, a bar shows how strong it is. harmonie compares it with the ten million most used passwords, common words and names, your own name, dates, keyboard rows and repeats, and says what makes it weak. One that could be guessed in about ten seconds isn't allowed. **Suggest one** picks four random words. If yours is weak, the home screen says so after you sign in, with a button to change it.
+- **Wrong passwords.** After five wrong tries in a row, harmonie waits a little longer before each try, up to a minute. When you sign in, it tells you how many wrong passwords were typed since your last visit.
 - A forgotten password can't be recovered. The only way back in is to erase harmonie on that device and start again with a new identity.
 - If you set up harmonie before passwords existed, it asks you to choose one the next time you open it, and then encrypts what you already have.
 
@@ -225,6 +228,8 @@ harmonie has no account server: your account (your identity key, your friends an
 - **From a backup file.** **Settings → Privacy → Save a backup** saves your account in a file locked with your password (on iPhone and iPad, tap **Save**, then **Save to Files**). On the new device, choose **Sign in → Use a backup file instead** and enter that password. A backup also gets you back in if you lose your device.
 - **On the same phone, use a backup file.** Safari and harmonie on the Home Screen are two separate copies on an iPhone, as are two browsers, or an app's own browser (Instagram's, for example) and the phone's. The code needs both copies running at once, which one phone doesn't allow. So in the copy with your account, save a backup; in the other, choose **Sign in → Use a backup file instead**. The sign-in screen explains this too.
 - **On iPhone and iPad, add harmonie to your Home Screen first**, then set it up there: only the Home Screen copy can notify you. Opened in Safari, harmonie shows how before you set it up (or choose **Use harmonie in Safari instead**). Opened in another app's own browser, it asks you to open it in your browser first.
+- **Moving asks for your password**, so someone who picks up your unlocked phone can't send your account to theirs.
+- **Your friends' harmonie knows your device.** Each device has its own device key, which can't be copied out of it. When your account turns up on a device your friend's harmonie hasn't seen, it asks your friend **Is this really you?** and sends that device nothing, and takes nothing from it, until they say yes. Your own device hears about it too. Moving with a code tells your friends' harmonie about the new device, so that needs no yes. Restoring a backup does: tell your friends it's you.
 - **One device at a time.** Two devices with the same account can't both be online.
 - **Never give anyone your code, or your backup file with its password.** With them, someone can take your account.
 - **"Couldn't find your other device"** means the code is wrong or your other device stopped showing it: check both and try again.
@@ -241,6 +246,27 @@ How it works: the code is 16 letters and digits (80 bits). Both devices turn it 
 - **Strangers get nothing.** Your name, photo, status and whether you're looking go only to friends, people you asked and your groups. A stranger can send a friend request, and you hear about it at most once every 10 minutes. Only friends and people in your groups can send files.
 - **Groups.** Anyone in a group can rename it or add their friends, and everyone can leave. Nobody can take someone else out.
 - **harmonie only runs in its own tab**, so another site can't show it inside its page and trick your clicks.
+- **Only harmonie's own code runs.** The page carries a content security policy, so even if a message, a name or a post slipped something past harmonie's checks, the browser wouldn't run it.
+- **Your internet address.** A direct connection shows each device the other's internet address, which tells roughly where you are. So only friends and people in your groups connect to your device directly. Everyone else, such as someone asking to be friends, reaches you through the introduction server. **Settings → Privacy → Hide it from people who aren't friends** is on unless you switch it off.
+- **A copy of your account.** Your identity key is your account, and anyone who copies it (from a backup and its password, say) could pass for you. So each device also has a device key that can't be copied, and your friends' harmonie checks it (see [Signing in on another device](#signing-in-on-another-device)). A copy gets none of your messages, calls, posts or push addresses until a friend says it's you, and you're told.
+- **Notifications.** Each friend who can wake your device gets their own key for it. A notification shows a name and words only when it carries a code made with that friend's key, about a chat that friend is in. So someone who learned your push address can't put words on your lock screen, and one friend can't write as another.
+- **Erasing harmonie** from a device, or moving your account away, also stops its notifications and clears what the service worker kept.
+
+## Break-in alerts
+
+harmonie watches for these, stops them, and says so on the home screen (**See what happened** lists them all, and **Settings → Privacy → Break-in alerts** keeps the list):
+
+- **Files that could hurt you.** A file with a known virus (or the standard antivirus test file), a program dressed up as a photo or a document (`holiday.jpg` that is really a Windows program, `invoice.pdf.exe`, or a name that hides its real ending with invisible characters), and archives that hide one, are blocked: harmonie doesn't keep them. A file that can run programs, such as a script or an installer, comes with a warning, and harmonie asks before you save it.
+- **A file changed on its way.** Each file carries a fingerprint (SHA-256) of what was sent; one that doesn't match is thrown away.
+- **Someone pretending to be a friend.** A friend request whose name looks like a friend's (with a Cyrillic "а" for an "a", say) shows a warning, and so does a device that can't prove it's who it says, or a connection someone got in the middle of.
+- **A copy of your account** on another device (see above), and **your account connected from somewhere else**. **Trust only this device** then tells your friends' harmonie to forget every other device.
+- **Posts, likes and comments** that weren't really from who they name, and **notifications** that aren't from your friends.
+- **Links that aren't what they seem**, such as `apple.com.account-check.example` or an address with a name and an `@` in it: harmonie says what's odd before you open one.
+- **Wrong passwords**, on the sign-in screen and when someone tries to move or back up your account.
+- **A flood**: someone sending far more than anyone normally does, or more than ten friend requests in a few minutes from made-up accounts. harmonie ignores the extra, and the requests wait quietly.
+- **Your link getting out.** Your link makes friends at once, so if it's posted somewhere, anyone could use it. After five people use it within ten minutes, or fifteen in a day, the next ones are asked first, like a friend request, and harmonie suggests a new link (**Add** in the bar, then **Get a new link**).
+
+harmonie can't recognise every virus: it looks for the known tricks. Don't open a program you weren't expecting, even from a friend.
 
 ### What was tested
 
@@ -260,6 +286,24 @@ Version 11 came from attacking harmonie the way a stranger, a friend who turns o
 | Someone you block keeps your push address | Already safe: you get a new one | |
 | Odd names in packets break harmonie | Already safe | |
 
+Version 16 came from attacking it again, this time as someone with a copy of your account, someone who knows your push address, a stranger with many made-up accounts, and a file or a post made to cause trouble:
+
+| Attack | Version 15 | Version 16 |
+| --- | --- | --- |
+| Someone with your backup and its password passes for you with your friends: new messages, posts, calls, push addresses | Worked | Your friends are asked first, and you're told |
+| Someone at your unlocked device moves your account to theirs | Worked | Needs your password |
+| Someone who learned your push address puts any name and words on your lock screen | Worked | Only your friends' notifications show names and words |
+| A friend's notification shows another friend's name, or a chat they're not in | Worked | Only their own chats |
+| Pushes pile up on a phone while harmonie is closed, filling its storage | Worked | The newest 300 are kept |
+| Your link gets posted somewhere, and anyone who finds it becomes your friend | Worked | After five in ten minutes (or fifteen in a day), they're asked first, and you're told |
+| A stranger who knows your ID learns your internet address, and roughly where you are | Worked | Only friends and groups connect directly |
+| A program dressed up as a photo, or a file with a virus | Arrived like any file | Blocked, and you're told |
+| Made-up accounts flood you with friend requests | One alert per account | Ten alerts at most, then one break-in alert |
+| Someone you blocked still sees you online, for up to a minute | Sometimes | Gone at once |
+| A post with a particular word upsets the order of your feed | Worked | Fixed |
+| Guessing your password on your device | As fast as you can type | Slower after five tries, and you're told |
+| After **Erase and start again**, the old account's notifications keep coming | Worked | Erasing stops them |
+
 ### What harmonie can't protect against
 
 - **The introduction server sees metadata:** when you're online, your IP address, and who you connect to. Never what you say. Your own server (below) keeps that to you.
@@ -267,6 +311,8 @@ Version 11 came from attacking harmonie the way a stranger, a friend who turns o
 - **The code you run comes from GitHub Pages.** Whoever controls this GitHub account controls harmonie, so that account needs two-factor sign-in. Other pages published under the same github.io address share harmonie's storage, so don't publish other projects there; a domain of its own is safer.
 - **Anyone can choose any name and photo.** Make sure you know who sent a link before you add them.
 - **Stay signed in** lets anyone who can use that browser open harmonie.
+- **The first device counts.** Your friends' harmonie learns your device the first time it sees it after they update to version 16. If a copy of your account got there first, it's the one they know: then use **Trust only this device** from your real one, and tell your friends.
+- **A friend who says yes to a copy** of your account treats it as you. That's why harmonie tells you, and why your friends should only say yes when you told them yourself.
 
 ## Adding friends
 
@@ -433,6 +479,8 @@ Upload this folder to any static host that serves `https://`, for example GitHub
 
 Open that address on your computer and on your phone. Then add each other with the invite link or by scanning the QR code.
 
+**The content security policy** at the top of `index.html` lets the page run only its own files and the short theme script beside it, which it names by its SHA-256 hash. If you change that script, change the hash too, or the theme won't load.
+
 **Notifications when harmonie is closed** go through a push relay, which only accepts requests from harmonie's own page. For your own copy, set up your own relay ([`push-relay/README.md`](push-relay/README.md)) with your page's address in `PAGES`, and put the relay's address in `RELAY`, and your page's address in `SUB`, at the top of `js/push.js`.
 
 ## Optional: your own introduction server
@@ -497,6 +545,11 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, what it learns you like, and the break reminder |
 | `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
+| `js/guard.js` | Break-in alerts: checking files, look-alike names and links, wrong passwords, floods, and the list of what happened |
+| `js/pwcheck.js`, `js/pwlists.txt` | How easy a password is to guess, and the lists it compares with |
+| `fonts/` | The Inter and Outfit fonts, served with harmonie so nothing loads from elsewhere |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |
+
+The fonts are [Inter](https://github.com/rsms/inter) and [Outfit](https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font License (in `fonts/`). The password lists come by way of [zxcvbn-ts](https://github.com/zxcvbn-ts/zxcvbn) (MIT): common passwords from Mark Burnett's ten million passwords (public domain), common words from OpenSubtitles via OPUS (ODC-BY), and first names; the words for suggested passwords are from the EFF's long word list (CC BY 4.0).

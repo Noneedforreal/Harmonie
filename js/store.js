@@ -37,7 +37,7 @@ function run(store, mode, fn) {
 
 let dataKey = null;
 const KEYPATH = { msgs: 'id', files: 'id', outbox: 'k' };
-const PLAIN = new Set(['vault', 'device-key']);
+const PLAIN = new Set(['vault', 'device-key', 'dk']);
 const isPlain = (s, k) => s === 'kv' && PLAIN.has(k);
 const isSealed = r => !!r && r.$v === 1 && r.ct instanceof ArrayBuffer;
 const BLOB = '\u0000blob';
@@ -95,6 +95,7 @@ export const db = {
   del: (s, k) => inOrder(() => run(s, 'readwrite', o => o.delete(k))),
   async wipe() {
     dataKey = null;
+    dkp = null;
     const d = await open();
     d.close();
     dbp = null;
@@ -232,6 +233,27 @@ export async function verify(pub, text, sig) {
     const k = await crypto.subtle.importKey('raw', ub64u(pub), ALG, false, ['verify']);
     return await crypto.subtle.verify(SIG, k, ub64u(sig), enc(text));
   } catch { return false; }
+}
+
+/* ---------- this device's own key ----------
+   Made on this device and kept by the browser, which won't give it out: not to
+   a backup, not to another device, not to harmonie's own code. Your friends'
+   harmonie learns which devices your account is on, so a copy of your account
+   on another device (from a stolen backup, say) isn't enough to be you to them. */
+
+let dkp = null;
+export function deviceKey() {
+  return dkp ||= (async () => {
+    const had = await run('kv', 'readonly', o => o.get('dk'));
+    if (had?.priv instanceof CryptoKey && typeof had.pub === 'string') return had;
+    const kp = await crypto.subtle.generateKey(ALG, false, ['sign', 'verify']);
+    const rec = { priv: kp.privateKey, pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)), at: Date.now() };
+    await run('kv', 'readwrite', o => o.put(rec, 'dk'));
+    return rec;
+  })().catch(e => { dkp = null; throw e; });
+}
+export async function deviceSign(text) {
+  return b64u(await crypto.subtle.sign(SIG, (await deviceKey()).priv, enc(text)));
 }
 
 export async function idFromPub(pub) {

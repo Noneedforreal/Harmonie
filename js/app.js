@@ -1,7 +1,7 @@
 // harmonie: app state, logic and rendering.
 
 import {
-  db, uid, sleep, makeKeys, loadSigner, idFromPub, ID_RE, sign, verify,
+  db, uid, sleep, makeKeys, loadSigner, idFromPub, ID_RE, sign, verify, deviceKey, deviceSign,
   makeVault, openVault, changePassword, remember, forget, isRemembered, openRemembered, sealAll, isUnlocked,
 } from './store.js';
 import * as net from './net.js';
@@ -22,11 +22,13 @@ import * as camera from './camera.js';
 import * as hub from './hub.js';
 import * as chorus from './chorus.js';
 import * as encore from './encore.js';
+import * as pwc from './pwcheck.js';
+import * as guard from './guard.js';
 
 /* ---------- state ---------- */
 
 const S = {
-  me: null, keys: null,
+  me: null, keys: null, devWait: new Set(),
   contacts: {}, convs: {}, msgs: {}, blocked: [],
   settings: { sounds: true, notify: false, receipts: true, server: null, turn: null },
   index: new Map(),  // message id -> message
@@ -46,7 +48,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 15;
+const VERSION = 16;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -163,7 +165,7 @@ function flushSave() {
   const keys = [...dirty];
   dirty.clear();
   if (keys.includes('settings') || keys.includes('convs')) mirrorPrefs();
-  return Promise.all([...keys.map(k => db.put('kv', S[k], k)), posts.flush()]).catch(e => console.error(e));
+  return Promise.all([...keys.map(k => db.put('kv', S[k], k)), posts.flush(), secFlush()]).catch(e => console.error(e));
 }
 
 function insert(list, m) {
@@ -221,6 +223,7 @@ async function main() {
   S.blocked = (await db.get('kv', 'blocked')) || [];
   S.drafts = (await db.get('kv', 'drafts')) || {};
   S.push = (await db.get('kv', 'push')) || null;
+  guard.init(await db.get('kv', 'security'), { save: secSave, alert: secAlert });
   for (const m of await db.all('msgs')) { msgsOf(m.conv).push(m); S.index.set(m.id, m); }
   for (const k in S.msgs) S.msgs[k].sort((a, b) => a.ts - b.ts);
   for (const l of Object.values(S.msgs)) S.clock = Math.max(S.clock, l.at(-1)?.ts || 0);
@@ -230,6 +233,12 @@ async function main() {
   $('#shell').hidden = false;
   for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
   bind();
+  if (unlockInfo) {
+    const u = unlockInfo;
+    unlockInfo = null;
+    if (u.tries) guard.report('pw', '', { n: u.tries.n, first: u.tries.first, last: u.tries.last });
+    u.weak.then(w => { if (w !== null && !!S.settings.pwWeak !== w) { S.settings.pwWeak = w; save('settings'); paint('home'); } });
+  }
   wall.init(wallHooks);
   fx.setup({ on: () => S.settings.effects !== false, sounds: () => !!S.settings.sounds, repaint: () => paint('feed') });
   camera.init(camHooks);
@@ -238,7 +247,9 @@ async function main() {
   encore.init(encoreHooks);
   rtc.init(callHooks);
   net.setHandler(onPacket);
-  net.on('status', () => { paint('top', 'dock', 'home'); checkState(true); });
+  net.on('status', () => { paint('top', 'dock', 'home'); checkState(true); if (net.status === 'taken') guard.report('taken'); });
+  // Someone who isn't who they say, or a connection someone got in the middle of.
+  net.on('alert', (k, pid, d) => { if (S.contacts[pid] && !S.blocked.includes(pid)) guard.report(k, pid, d || {}); });
   // Wi-Fi or mobile data gone, or back: say so at once, before the server notices.
   for (const ev of ['offline', 'online']) addEventListener(ev, () => paint('top', 'dock', 'home', 'feed'));
   net.on('online', pid => { S.pres[pid] ||= 'active'; paint('dock', 'top', 'feed', 'home'); });
@@ -250,12 +261,13 @@ async function main() {
   net.on('progress', onProgress);
   net.on('route', pid => { paint('top', 'feed', 'stage', 'home'); rtc.routeChanged(pid); });
   net.on('held', () => paint('feed'));
-  net.start({ id: me0.id, pub: keys.pub, wanted, blocked: pid => S.blocked.includes(pid), trusted: pid => mayWake(pid), server: serverOpts });
+  net.start({ id: me0.id, pub: keys.pub, wanted, blocked: pid => S.blocked.includes(pid), trusted: pid => mayWake(pid), direct: directOk, held: devHeld, server: serverOpts });
   paint('all');
   activity();
   handleHash();
   addEventListener('hashchange', handleHash);
   registerSW();
+  keepStorage();
   pushStart().catch(e => console.warn('harmonie: push', e));
   newsWatch();
 }
@@ -309,7 +321,7 @@ async function stalePage() {
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
-    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js'];
+    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -331,6 +343,46 @@ function pwProblem(pw, pw2) {
   if (pw !== pw2) return 'The two passwords are not the same.';
   return '';
 }
+// Under a new password: how long it would hold on a stolen phone, and a
+// suggestion. Returns check(): a reason it can't be used, or ''.
+function pwGuide(pw, pw2, extra = () => []) {
+  pwc.load();
+  let m = pw2.nextElementSibling?.classList.contains('pwm') ? pw2.nextElementSibling : null;
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'pwm';
+    m.setAttribute('aria-live', 'polite');
+    pw2.after(m);
+  }
+  const draw = () => {
+    const v = pw.value;
+    if (!v || v.length < PW_MIN) { m.hidden = !!v; m.innerHTML = v ? '' : `<p class="pwm-h">Three or four random words make a strong password that’s easy to remember. <button type="button" class="link" data-pwsuggest>Suggest one</button></p>`; m.dataset.l = ''; return; }
+    const r = pwc.check(v, extra());
+    m.hidden = false;
+    m.dataset.l = r.level;
+    m.innerHTML = `<span class="pwm-bar" aria-hidden="true"><i></i><i></i><i></i><i></i></span><p class="pwm-t">${esc(r.text)}</p>${r.hint ? `<p class="pwm-h">${esc(r.hint)} <button type="button" class="link" data-pwsuggest>Suggest one</button></p>` : ''}`;
+  };
+  let t = 0;
+  pw.addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 120); });
+  m.addEventListener('click', async e => {
+    if (!e.target.closest('[data-pwsuggest]')) return;
+    await pwc.load();
+    const phrase = pwc.suggest();
+    if (!phrase) return;
+    pw.value = pw2.value = phrase;
+    pw.type = pw2.type = 'text';
+    draw();
+    m.insertAdjacentHTML('beforeend', '<p class="pwm-h"><b>Write it down</b> or keep it in your password manager: it can’t be recovered.</p>');
+  });
+  pwc.load().then(draw);
+  draw();
+  return async () => {
+    await Promise.race([pwc.load(), sleep(4000)]);
+    const r = pwc.check(pw.value, extra());
+    return r.block ? `${r.text} ${r.hint}` : '';
+  };
+}
+
 function showErr(el, text) {
   el.textContent = text;
   el.hidden = !text;
@@ -348,6 +400,7 @@ function welcome() {
     w.hidden = false;
     nextOnEnter(nameIn, () => needPw && pwIn);
     nextOnEnter(pwIn, () => pw2In);
+    const pwBad = needPw ? pwGuide(pwIn, pw2In, () => [nameIn.value]) : async () => '';
     let color = COLORS[Math.floor(Math.random() * 9)], photo = '';
     const face = () => {
       $('#helloAv').innerHTML = `<button type="button" class="avpick" aria-label="${photo ? 'Change your photo' : 'Add a photo'}" title="${photo ? 'Change your photo' : 'Add a photo'}">${avatar({ name: nameIn.value.trim() || '?', color, avatar: photo }, 92)}<span class="cam">${icon('camera')}</span></button>`;
@@ -392,9 +445,9 @@ function welcome() {
       const name = nameIn.value.trim().slice(0, 40);
       if (!name) { nameIn.focus(); return; }
       if (needPw) {
-        const bad = pwProblem(pwIn.value, pw2In.value);
+        const bad = pwProblem(pwIn.value, pw2In.value) || await pwBad();
         showErr($('#helloErr'), bad);
-        if (bad) { (pwIn.value.length < PW_MIN ? pwIn : pw2In).focus(); return; }
+        if (bad) { (pwIn.value.length < PW_MIN || pwIn.value === pw2In.value ? pwIn : pw2In).focus(); return; }
       }
       $('#helloGo').disabled = true;
       $('#helloGo').textContent = 'Setting up…';
@@ -477,13 +530,16 @@ function signInForm(done) {
     pw2.hidden = !!fl;
     pw.autocomplete = fl ? 'current-password' : 'new-password';
     pw.placeholder = fl ? 'Password' : `At least ${PW_MIN} characters`;
+    pw.type = 'password';
+    guide?.();
     $('#siFileBtn').hidden = !!fl;
     showErr(err, '');
   };
   const show = on => {
     $('#hello').hidden = on;
     f.hidden = !on;
-    if (on) setTimeout(() => (file ? pw : code).focus(), 60);
+    // Unless you're already typing in it (or your password manager is).
+    if (on) setTimeout(() => { if (!f.contains(document.activeElement)) (file || move.codeOk(move.cleanCode(code.value)) ? pw : code).focus(); }, 60);
   };
   $('#helloSignIn').addEventListener('click', () => show(true));
   $('#siBack').addEventListener('click', () => { if (!busy) show(false); });
@@ -496,6 +552,8 @@ function signInForm(done) {
   });
   nextOnEnter(code, () => pw);
   nextOnEnter(pw, () => (pw2.hidden ? null : pw2));
+  const pwBad = pwGuide(pw, pw2);
+  const guide = () => { const m = pw2.nextElementSibling; if (m?.classList.contains('pwm')) m.style.display = file ? 'none' : ''; };
   $('#siFile').addEventListener('change', async () => {
     const fl = $('#siFile').files[0];
     $('#siFile').value = '';
@@ -509,7 +567,7 @@ function signInForm(done) {
     if (busy) return;
     const c = move.cleanCode(code.value);
     const bad = file ? (pw.value ? '' : 'Enter the password.')
-      : !move.codeOk(c) ? 'Type the code your other device shows: 16 letters and digits.' : pwProblem(pw.value, pw2.value);
+      : !move.codeOk(c) ? 'Type the code your other device shows: 16 letters and digits.' : pwProblem(pw.value, pw2.value) || await pwBad();
     showErr(err, bad);
     if (bad) return;
     busy = true;
@@ -572,7 +630,7 @@ function signInForm(done) {
   }
   // Opened from the QR code your other device shows.
   const sc = move.cleanCode(q.get('signin') || '');
-  if (move.codeOk(sc)) { code.value = move.fmtCode(sc); show(true); setTimeout(() => pw.focus(), 80); }
+  if (move.codeOk(sc)) { code.value = move.fmtCode(sc); show(true); }
 }
 
 // The sign-in screen. mode 'in': unlock with the password. mode 'set': choose one
@@ -595,11 +653,14 @@ function authScreen(mode, hint, onSubmit) {
     go.textContent = setting ? 'Protect harmonie' : 'Sign in';
     a.hidden = false;
     if (setting) nextOnEnter(pw, () => pw2);
+    const pwBad = setting ? pwGuide(pw, pw2, () => [hint?.name || '']) : async () => '';
     setTimeout(() => { if (!form.contains(document.activeElement)) pw.focus(); }, 60);
     $('#authForgot').onclick = forgotSheet;
     form.onsubmit = async e => {
       e.preventDefault();
-      const bad = setting ? pwProblem(pw.value, pw2.value) : pw.value ? '' : 'Enter your password.';
+      const wait = setting ? 0 : guard.waitBefore();
+      const bad = setting ? pwProblem(pw.value, pw2.value) || await pwBad() : !pw.value ? 'Enter your password.'
+        : wait ? `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} seconds.` : '';
       showErr($('#authErr'), bad);
       if (bad) return;
       go.disabled = true;
@@ -607,7 +668,14 @@ function authScreen(mode, hint, onSubmit) {
       const ok = await onSubmit(pw.value);
       go.disabled = false;
       go.textContent = setting ? 'Protect harmonie' : 'Sign in';
-      if (!ok) { showErr($('#authErr'), 'That password is not right.'); pw.select(); return; }
+      if (!ok) {
+        const n = setting ? 0 : guard.wrongPassword();
+        showErr($('#authErr'), `That password is not right.${n >= 3 ? ` That’s ${n} wrong tries.` : ''}`);
+        pw.select();
+        return;
+      }
+      // Wrong tries before this one, and how strong the password is, for after start-up.
+      if (!setting) { const pwv = pw.value, nm = hint?.name || ''; unlockInfo = { tries: guard.takeTries(), weak: pwc.load().then(() => pwc.check(pwv, [nm]).level <= 1).catch(() => null) }; }
       if ($('#authStay').checked) await remember();
       pw.value = pw2.value = '';
       a.hidden = true;
@@ -616,6 +684,7 @@ function authScreen(mode, hint, onSubmit) {
   });
 }
 
+let unlockInfo = null;
 const signIn = vault => authScreen('in', vault.hint, pw => openVault(vault, pw));
 
 async function protect(me0) {
@@ -649,18 +718,52 @@ function forgotSheet() {
   el.addEventListener('click', async e => {
     if (!e.target.closest('[data-x="erase"]')) return;
     if (!armed) { armed = true; e.target.closest('button').textContent = 'Tap again to erase'; return; }
+    await push.forget();
     await db.wipe();
     try { localStorage.removeItem('harmonie.drafts'); } catch {}
     location.reload();
   });
 }
 
-function pruneStrangers() {
+// Anyone who knows your ID can connect and ask to be friends, under as many
+// made-up accounts as they like, each with a picture: people you don't know
+// are forgotten, and only the newest REQ_MAX requests wait for you.
+const REQ_MAX = 50;
+function pruneStrangers(keep) {
   const inGroups = new Set();
   for (const cv of Object.values(S.convs)) if (cv.kind === 'group') cv.members.forEach(p => inGroups.add(p));
+  const kept = id => id === keep || inGroups.has(id) || !!S.convs[dmId(id)] || S.blocked.includes(id);
   for (const [id, c] of Object.entries(S.contacts)) {
-    if (!c.friend && !c.they && !c.nick && !inGroups.has(id) && !S.convs[dmId(id)] && !S.blocked.includes(id)) delete S.contacts[id];
+    if (!c.friend && !c.they && !c.nick && !kept(id)) delete S.contacts[id];
   }
+  Object.values(S.contacts).filter(c => c.they && !c.friend && !c.nick && !kept(c.id))
+    .sort((a, b) => (b.reqAt || 0) - (a.reqAt || 0)).slice(REQ_MAX).forEach(c => delete S.contacts[c.id]);
+}
+// More than ten requests in ten minutes from people you don't know: a flood,
+// not friends. One alert says so, and the requests come in quietly.
+const asks = [];
+let askSound = 0;
+// Your link makes friends at once. If it got out (posted somewhere), anyone
+// who found it could be your friend: so after five people in ten minutes, or
+// fifteen in a day, the next ones are asked like any friend request, and
+// you're told. A new link starts the count again.
+let linkHeldN = 0;
+function linkBusy() {
+  const t = now(), uses = (S.me.invUses || []).filter(x => t - x < 864e5);
+  const busy = uses.filter(x => t - x < 600000).length >= 5 || uses.length >= 15;
+  if (!busy) uses.push(t);
+  S.me.invUses = uses;
+  save('me');
+  if (busy && (++linkHeldN === 1 || linkHeldN % 25 === 0)) guard.report('linkflood', '', {});
+  return busy;
+}
+function askFlood() {
+  const t = now();
+  asks.push(t);
+  while (asks.length && t - asks[0] > 600000) asks.shift();
+  if (asks.length <= 10) return false;
+  if (asks.length === 11 || asks.length % 25 === 0) guard.report('flood', '', { what: 'requests' });
+  return true;
 }
 
 /* ---------- links ---------- */
@@ -796,9 +899,30 @@ function introduce(pid) {
 
 function onReady(pid, pub) {
   if (S.blocked.includes(pid)) { net.hangUp(pid); return; }
-  const c = S.contacts[pid] ||= newContact(pid);
+  if (!S.contacts[pid]) {
+    S.contacts[pid] = newContact(pid);
+    if (Object.keys(S.contacts).length > 300) pruneStrangers(pid);
+  }
+  const c = S.contacts[pid];
   c.pub = pub;
   save('contacts');
+  // Which device is their account on? A friend's new session waits for the
+  // answer when harmonie knows their devices: until then nothing goes to it.
+  const d = dev.get(pid), n = uid(16);
+  clearTimeout(d?.t);
+  if (d?.st !== 'ok' && c.dks?.length && devCheck(pid)) {
+    dev.set(pid, { st: 'wait', n, buf: [], t: setTimeout(() => noProof(pid), 12000) });
+    net.send(pid, { t: 'dkq', n });
+    return;
+  }
+  dev.set(pid, { ...d, st: 'ok', n, t: 0 });
+  net.send(pid, { t: 'dkq', n });
+  ready2(pid);
+}
+
+function ready2(pid) {
+  const c = S.contacts[pid];
+  if (!c || !net.isOnline(pid)) return;
   // Your name, photo, status and whether you're looking go only to people you
   // chose: not to a stranger who knows your ID and sends a request.
   if (shares(pid)) introduce(pid);
@@ -822,11 +946,169 @@ function onReady(pid, pub) {
 function gone(pid) {
   const c = S.contacts[pid];
   if (c) { c.seen = now(); save('contacts'); }
+  clearTimeout(dev.get(pid)?.t);
+  dev.delete(pid);
   posts.disconnected(pid);
   delete S.pres[pid];
   for (const cid of Object.keys(S.calls)) dropFromCall(cid, pid);
   for (const m of Object.values(S.typing)) m.delete(pid);
   paint('dock', 'top', 'banner', 'stage', 'typing', 'feed', 'home');
+}
+
+/* ---------- the devices your friends' accounts are on ----------
+   Each device has its own key that never leaves it (store.js). Friends'
+   harmonie keeps which devices your account is on; a new session is let in
+   when its device proves it is one of them, or carries the word of one of them
+   (moving with a code does that). Any other device, like one with a copy of
+   your account from a stolen backup and its password, gets nothing until the
+   friend says it's really you, and your own device hears that it happened. */
+
+const dev = new Map(); // pid -> { st: 'wait' | 'ok' | 'held', n, buf, t, pub }
+const devHeld = pid => { const st = dev.get(pid)?.st; return st === 'wait' || st === 'held'; };
+// Only friends and your groups: there's nothing to keep from anyone else.
+const devCheck = pid => mayWake(pid);
+async function deviceProof(pid, n) {
+  const k = await deviceKey();
+  net.send(pid, { t: 'dk', n, pub: k.pub, s: await deviceSign(`harmonie-dk/1|${n}|${me()}|${pid}`), h: (await db.get('kv', 'dkchain')) || [] });
+}
+// The device a chain of moves leads to from one you know: the one it starts at, or null.
+async function chainFrom(pid, pins, chain, pub) {
+  if (!Array.isArray(chain)) return null;
+  let cur = null, start = null;
+  for (const x of chain.slice(-8)) {
+    if (!x || typeof x.f !== 'string' || typeof x.t !== 'string' || typeof x.s !== 'string' || !Number.isSafeInteger(x.at)) return null;
+    if (cur === null) { if (!pins.includes(x.f)) continue; start = cur = x.f; }
+    if (x.f !== cur || !(await verify(x.f, `harmonie-dk/1|move|${pid}|${x.t}|${x.at}`, x.s))) return null;
+    cur = x.t;
+  }
+  return cur === pub ? start : null;
+}
+async function gotDevice(pid, d) {
+  const st = dev.get(pid), c = S.contacts[pid];
+  if (!st || !st.n || d.n !== st.n || typeof d.pub !== 'string' || !/^[\w-]{87}$/.test(d.pub) || typeof d.s !== 'string') return;
+  if (!(await verify(d.pub, `harmonie-dk/1|${d.n}|${pid}|${me()}`, d.s)) || dev.get(pid) !== st) return;
+  st.n = null; // one answer to each question
+  st.seenPub = d.pub;
+  const pins = c.dks || [];
+  if (!devCheck(pid)) return devOk(pid, d.pub);
+  if (!pins.length || pins.includes(d.pub)) {
+    if (!pins.length) { c.dks = [d.pub]; save('contacts'); }
+    return devOk(pid, d.pub);
+  }
+  const from = await chainFrom(pid, pins, d.h, d.pub);
+  if (from) {
+    // Moved: the old device signed out, so it's let go.
+    c.dks = [...pins.filter(x => x !== from), d.pub].slice(-6);
+    save('contacts');
+    guard.report('moved', pid);
+    return devOk(pid, d.pub);
+  }
+  devUnknown(pid, d.pub);
+}
+// Friends since this session began: the device it proved is the one to know.
+function pinNow(pid) {
+  const c = S.contacts[pid], st = dev.get(pid);
+  if (!c || c.dks?.length || st?.st !== 'ok' || !st.seenPub || !devCheck(pid)) return;
+  c.dks = [st.seenPub];
+  save('contacts');
+}
+function devOk(pid, pub) {
+  const st = dev.get(pid), c = S.contacts[pid];
+  if (!st || !c) return;
+  clearTimeout(st.t);
+  const was = st.st, buf = st.buf || [];
+  Object.assign(st, { st: 'ok', pub, buf: [], t: 0 });
+  if (c.dkNew) { delete c.dkNew; save('contacts'); }
+  // Tell the device you know about other devices that used the account while it was away.
+  const others = (c.dkSeen || []).filter(x => x.k !== pub);
+  if (others.length) net.send(pid, { t: 'dkseen', l: others.slice(-5).map(x => ({ at: x.at, ok: !!x.ok })) });
+  if (c.dkSeen) { c.dkSeen = c.dkSeen.filter(x => x.k === pub && !x.told).map(x => ({ ...x, told: 1 })); if (!c.dkSeen.length) delete c.dkSeen; save('contacts'); }
+  if (was !== 'ok') {
+    ready2(pid);
+    for (const p of buf) onPacket(pid, p).catch(e => console.warn('harmonie: packet failed', e));
+  }
+  paint('feed', 'home', 'dock');
+}
+function devUnknown(pid, pub) {
+  const st = dev.get(pid), c = S.contacts[pid];
+  clearTimeout(st.t);
+  Object.assign(st, { st: 'held', buf: [], t: 0, pub });
+  const fresh = c.dkNew?.pub !== pub;
+  c.dkNew = { pub, at: now() };
+  if (pub && !(c.dkSeen || []).some(x => x.k === pub)) c.dkSeen = [...(c.dkSeen || []), { k: pub, at: now() }].slice(-5);
+  save('contacts');
+  net.send(pid, { t: 'dkwait' });
+  if (fresh) guard.report('newdevice', pid);
+  paint('feed', 'home', 'dock');
+}
+// Asked, and no answer: again twice, then it counts as a device harmonie doesn't know.
+function noProof(pid) {
+  const st = dev.get(pid);
+  if (st?.st !== 'wait') return;
+  if (!net.isOnline(pid)) { dev.delete(pid); return; }
+  if ((st.tries = (st.tries || 0) + 1) < 3) {
+    st.n = uid(16);
+    net.send(pid, { t: 'dkq', n: st.n });
+    st.t = setTimeout(() => noProof(pid), 12000);
+    return;
+  }
+  devUnknown(pid, '');
+}
+// You said it's really them.
+function devAllow(pid) {
+  const c = S.contacts[pid], st = dev.get(pid), pub = c?.dkNew?.pub || st?.pub || '';
+  if (!c) return;
+  if (pub) {
+    c.dks = [...(c.dks || []).filter(x => x !== pub), pub].slice(-6);
+    c.dkSeen = (c.dkSeen || []).map(x => (x.k === pub ? { ...x, ok: 1 } : x));
+  }
+  delete c.dkNew;
+  save('contacts');
+  net.send(pid, { t: 'dkok' });
+  if (st?.st === 'held') devOk(pid, pub); else paint('feed', 'home', 'dock');
+  toast(`${cap(dn(c) || 'They')} can reach you again on that device`);
+}
+// A friend's harmonie saw your account on another device while this one was away.
+function gotSeen(pid, d) {
+  if (dev.get(pid)?.st !== 'ok' || !Array.isArray(d.l)) return;
+  for (const x of d.l.slice(0, 5)) if (Number.isSafeInteger(x?.at) && x.at <= now() + 60000) guard.report('stolen', pid, { at: x.at, ok: !!x.ok, what: String(x.at) });
+}
+// "Only trust this device": from a device of theirs you trust, about itself.
+async function gotOnly(pid, d) {
+  const st = dev.get(pid), c = S.contacts[pid];
+  ack(pid, d);
+  if (st?.st !== 'ok' || !st.pub || !Number.isSafeInteger(d.at) || typeof d.s !== 'string') return;
+  if (!(await verify(st.pub, `harmonie-dk/1|only|${pid}|${me()}|${d.at}`, d.s))) return;
+  c.dks = [st.pub];
+  save('contacts');
+}
+async function onlyThisDevice() {
+  const at = now();
+  for (const pid of Object.keys(S.contacts)) {
+    if (!devCheck(pid)) continue;
+    net.durable(pid, 'dkonly', { t: 'dkonly', at, s: await deviceSign(`harmonie-dk/1|only|${me()}|${pid}|${at}`) });
+  }
+  toast('Your friends’ harmonie will trust only this device for your account');
+}
+function devCard() {
+  const pid = Object.keys(S.contacts).find(p => dev.get(p)?.st === 'held' && S.contacts[p].dkNew);
+  if (!pid) return '';
+  const n = dn(S.contacts[pid]) || 'A friend';
+  return `<section class="nudge alert" aria-label="New device">
+    <span class="nudge-i">${icon('shield')}</span>
+    <div class="nudge-t"><b>Is this really ${esc(n)}?</b><p>${esc(n)}’s account is on a device you haven’t seen it on. harmonie keeps your messages from it until you say so.</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="devcheck" data-pid="${pid}">Check it</button></div>
+  </section>`;
+}
+function deviceSheet(pid) {
+  const c = S.contacts[pid];
+  if (!c) return;
+  const n = dn(c) || 'your friend', f = esc(firstName(n));
+  const el = sheet(`<h2>Is this really ${esc(n)}?</h2>
+    <p class="sub">${esc(cap(n))}’s account just connected from a device harmonie hasn’t seen it on${c.dkNew?.pub ? '' : ' (and it wouldn’t say which device it is)'}. That happens when someone restores a backup, adds harmonie to their Home Screen or gets a new phone without moving with a code. It also happens when someone copied ${f}’s account.</p>
+    <p class="warnbox">${icon('shield')}<span>Until you allow it, harmonie sends nothing to that device and takes nothing from it. Ask ${f} another way, in person or with a call, before you allow it.</span></p>
+    <div class="actions"><button class="btn" data-close>Not now</button><button class="btn primary" data-x="allow">It’s ${f}: allow</button></div>`);
+  el.querySelector('[data-x="allow"]').addEventListener('click', () => { closeSheet(); devAllow(pid); });
 }
 
 function onAcked(pid, key) {
@@ -848,10 +1130,25 @@ const ack = (pid, d) => { if (d.k) net.send(pid, { t: 'ack', k: d.k }); };
 
 async function onPacket(pid, d) {
   if (S.blocked.includes(pid) || !S.contacts[pid]) return;
+  if (guard.flooding(pid, 3000)) return;
+  switch (d.t) {
+    case 'dkq': if (typeof d.n === 'string' && d.n.length <= 40) await deviceProof(pid, d.n); return;
+    case 'dk': return gotDevice(pid, d);
+    case 'dkwait': S.devWait.add(pid); toast(`${cap(dn(S.contacts[pid]) || 'Your friend')}’s harmonie is asking them to confirm this device is yours. Tell them it is.`, { key: 'dkw:' + pid, ms: 9000 }); return paint('feed');
+    case 'dkok': S.devWait.delete(pid); return paint('feed');
+  }
+  // Waiting to hear which device this is: kept for a moment. A device harmonie
+  // doesn't know: nothing it sends is taken (it isn't told it arrived, so if
+  // it's really your friend, it all comes again once you say so).
+  const st = dev.get(pid);
+  if (st?.st === 'wait') { if (st.buf.length < 300) st.buf.push(d); return; }
+  if (st?.st === 'held') return;
+  if (d.t === 'dkonly') return gotOnly(pid, d);
+  if (d.t === 'dkseen') return gotSeen(pid, d);
   switch (d.t) {
     case 'prof': return gotProfile(pid, d.p);
     case 'rel': return gotRel(pid, d);
-    case 'kx': return gotOldKey(pid);
+    case 'kx': return gotOldKey(pid, d.h === 1);
     case 'pres': {
       S.pres[pid] = d.s === 'away' ? 'away' : 'active';
       const c = S.contacts[pid];
@@ -880,6 +1177,7 @@ async function onPacket(pid, d) {
 
 function gotProfile(pid, p) {
   if (!p || typeof p !== 'object') return;
+  setTimeout(() => lookalike(pid), 0);
   const c = S.contacts[pid];
   // Which harmonie they run: a newer one means there is an update for us too.
   const app = num(p.app);
@@ -903,13 +1201,16 @@ const alerted = new Map();
 function gotRel(pid, d) {
   const c = S.contacts[pid], was = c.they, f = !!d.f, k = typeof d.k === 'string' ? d.k : '';
   c.they = f;
+  if (f && !was && !c.friend) c.reqAt = now();
   if (f) delete c.key;
-  if (f && !c.friend && k && k === S.me.inv) {
+  if (f && !c.friend && k && k === S.me.inv && !c.linkHeld && linkBusy()) { c.linkHeld = true; save('contacts'); net.send(pid, { t: 'kx', h: 1 }); }
+  if (f && !c.friend && k && k === S.me.inv && !c.linkHeld) {
     // They opened your link or scanned your code: no request, you are friends.
     c.friend = true;
     delete c.declined;
     ensureDm(pid);
     save('contacts');
+    pinNow(pid);
     introduce(pid);
     net.send(pid, relPkt(c));
     net.flush(pid);
@@ -926,7 +1227,7 @@ function gotRel(pid, d) {
     return;
   }
   // A key from a link you have since replaced: it becomes an ordinary request.
-  if (f && !c.friend && k) net.send(pid, { t: 'kx' });
+  if (f && !c.friend && k && !c.linkHeld) net.send(pid, { t: 'kx' });
   // Opening your link or sending the request again brings it back, even if you declined it.
   const again = f && was && !c.friend && !!(k || d.r);
   if (again) delete c.declined;
@@ -938,11 +1239,13 @@ function gotRel(pid, d) {
     net.flush(pid); // anything they could not accept before goes out now
     if (c.friend) {
       toast(`You and ${dn(c) || 'your friend'} are now friends`, { key: 'fr:' + pid });
-    } else if (!c.declined) {
+    } else if (!c.declined && !askFlood()) {
       toast(`${dn(c) || 'Someone'} wants to be friends`, { key: 'fr:' + pid, action: 'View', ms: 8000, onAction: () => requestSheet(pid) });
-      // Anyone who knows your ID can ask again and again: one sound and alert in ten minutes.
-      if (now() - (alerted.get(pid) || 0) > 600000) {
+      // Anyone who knows your ID can ask again and again: one sound and alert in
+      // ten minutes from each, and one a minute in all.
+      if (now() - (alerted.get(pid) || 0) > 600000 && now() - askSound > 60000) {
         alerted.set(pid, now());
+        askSound = now();
         if (S.settings.sounds) sfx.msg();
         notify(`${dn(c) || 'Someone'} wants to be friends`, 'Open harmonie to accept', 'req:' + pid);
       }
@@ -950,16 +1253,19 @@ function gotRel(pid, d) {
   }
   if (mutual(pid)) posts.connected(pid);
   posts.prefsChanged();
+  lookalike(pid);
+  pinNow(pid);
   paint('dock', 'top', 'composer', 'feed', 'home');
   updateTitle();
 }
 
-function gotOldKey(pid) {
+// held: their link was used by many people lately, so they're asked first.
+function gotOldKey(pid, held) {
   const c = S.contacts[pid];
   if (!c.key || c.they) return;
   delete c.key;
   save('contacts');
-  toast(`${cap(dn(c) || 'your friend')} has a new link since then, so they need to accept your request.`, { key: 'fr:' + pid, ms: 7000 });
+  toast(held ? `${cap(dn(c) || 'your friend')} needs to accept your request first.` : `${cap(dn(c) || 'your friend')} has a new link since then, so they need to accept your request.`, { key: 'fr:' + pid, ms: 7000 });
   paint('dock', 'top', 'feed', 'home');
 }
 
@@ -991,7 +1297,7 @@ function cleanFile(f) {
   return {
     id: f.id, name: str(f.name, 200) || 'file', size: Math.min(num(f.size), MAX_FILE),
     type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type || '') ? f.type.slice(0, 100) : 'application/octet-stream',
-    w: num(f.w), h: num(f.h), dur: num(f.dur), voice: !!f.voice,
+    w: num(f.w), h: num(f.h), dur: num(f.dur), voice: !!f.voice, sha: /^[\w-]{43}$/.test(f.sha || '') ? f.sha : '',
   };
 }
 
@@ -1088,6 +1394,183 @@ function noteCard() {
   </section>`;
 }
 
+/* ---------- keeping your account ----------
+   There's no copy of your account anywhere but this device. So harmonie asks
+   the browser to keep its storage for good (without that, a browser may clear
+   a site's data when the device runs low on space, and Safari clears it after
+   seven days of use without a visit), and now and then reminds you to save a
+   backup. */
+
+const DAY_MS = 864e5;
+const isFirefox = () => /Firefox\//.test(navigator.userAgent);
+// Whether this browser keeps harmonie's data for good: true, false, or null if it can't say.
+async function kept() {
+  try { return navigator.storage?.persisted ? await navigator.storage.persisted() : null; } catch { return null; }
+}
+// Asks for it. Most browsers decide by themselves, without asking you; Firefox
+// asks you, so there it waits for you to do something about your account.
+async function keepStorage(asked) {
+  if (!navigator.storage?.persist || (await kept()) !== false) return kept();
+  if (isFirefox() && !asked) return false;
+  try { return await navigator.storage.persist(); } catch { return false; }
+}
+function backupDue() {
+  const s = S.settings, t = now();
+  if ((s.backupSnooze || 0) > t) return false;
+  const friends = Object.values(S.contacts).filter(c => c.friend && c.they && !S.blocked.includes(c.id));
+  if (!friends.length) return false;
+  // Never: a day after your first friend. Since then: a month on, if you have new friends.
+  if (!s.backupAt) return t - Math.min(...friends.map(c => c.added || t)) > DAY_MS;
+  return t - s.backupAt > 30 * DAY_MS && friends.some(c => (c.added || 0) > s.backupAt);
+}
+function backupCard() {
+  if (!backupDue()) return '';
+  const when = S.settings.backupAt ? `Your last backup is from ${new Date(S.settings.backupAt).toLocaleDateString()}, and you have new friends since.` : 'Your account lives only on this device.';
+  return `<section class="nudge" aria-label="Backup">
+    <span class="nudge-i">${icon('download')}</span>
+    <div class="nudge-t"><b>Save a backup of your account</b><p>${when} If it’s lost, or its browser data is cleared, a backup brings back your friends and chats.</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="backup">Save a backup</button><button class="btn sm" data-act="backupno">Not now</button></div>
+  </section>`;
+}
+function backedUp() {
+  S.settings.backupAt = now();
+  delete S.settings.backupSnooze;
+  save('settings');
+  keepStorage(true);
+  paint('home');
+}
+
+/* ---------- break-in alerts (guard.js watches, this shows) ---------- */
+
+const RISK = { virus: 'Blocked: it carries a virus', disguised: 'Blocked: a program in disguise', tamper: 'Blocked: changed on its way' };
+const fileHash = async b => { try { return push.b64u(await crypto.subtle.digest('SHA-256', await b.arrayBuffer())); } catch { return ''; } };
+// Written soon, and at once before harmonie locks or closes (flushSave).
+let secT = 0, secLog = null;
+function secFlush() {
+  clearTimeout(secT);
+  const log = secLog;
+  secLog = null;
+  return log ? db.put('kv', log, 'security').catch(() => {}) : Promise.resolve();
+}
+const secSave = log => { secLog = log; clearTimeout(secT); secT = setTimeout(secFlush, 150); };
+function secText(e) {
+  const c = e.who && S.contacts[e.who], who = c ? dn(c) || 'Someone' : 'Someone';
+  const d = e.d || {}, what = d.what ? `“${d.what}”` : 'a file', times = e.n > 1 ? ` (${e.n} times)` : '';
+  switch (e.k) {
+    case 'virus': return `${who} sent ${what}, which carries a virus. harmonie didn’t keep it.`;
+    case 'disguised': return `${who} sent ${what}, a program dressed up as something else. harmonie didn’t keep it.`;
+    case 'program': return `${who} sent ${what}, which can run programs. harmonie asks before you save it.`;
+    case 'tamper': return d.what && d.what !== 'message' ? `${what} from ${who} was changed on its way to you, so harmonie threw it away.` : `A message from ${who} was changed on its way to you, so harmonie threw it away${times}.`;
+    case 'mitm': return `Someone got between you and ${who}${d.what === 'call' ? ' in a call' : ''}. harmonie noticed and hung up${times}.`;
+    case 'impostor': return d.like ? `Someone named “${d.what}” asked to be friends. The name looks like your friend ${dn(S.contacts[d.like]) || 'someone'}’s, but it’s a different account.` : `Someone pretended to be ${who} but couldn’t prove it, so harmonie hung up${times}.`;
+    case 'forged': return `${d.what === 'push' ? 'A notification' : d.what === 'act' ? 'A like or comment' : 'A post'}${who !== 'Someone' ? ` passed on by ${who}` : ''} wasn’t really from who it named, so harmonie dropped it${times}.`;
+    case 'pw': return `${d.n} wrong password${d.n > 1 ? 's were' : ' was'} typed on this device since you last signed in, the last ${ago(d.last || e.t)}.`;
+    case 'taken': return 'Your account is connected from somewhere else right now. If that isn’t you on another device, someone may have a copy of your account.';
+    case 'linkflood': return `More people than usual opened your invite link: five within minutes, or fifteen in a day. If you didn’t share it with all of them, it may have been posted somewhere. To get a new one, tap Add in the bar, then “Get a new link”. Until then, anyone else who opens it is asked first, like a friend request.`;
+    case 'flood': return d.what === 'requests'
+      ? `More than ten friend requests came within minutes from people you don’t know. That’s a flood, not new friends, so harmonie stopped alerting you about them. Friends can still send you their link.`
+      : `${who} sent far more than anyone normally does. harmonie ignored the extra.`;
+    case 'link': return `You were warned about a link to ${d.what || 'a site'}: ${d.why || ''}`;
+    case 'newdevice': return `${who}’s account connected from a device you haven’t seen it on. harmonie keeps your messages from it until you say it’s really ${firstName(who)}.`;
+    case 'moved': return `${who} moved their account to a new device, with a code from their old one.`;
+    case 'stolen': return `${who}’s harmonie says another device used your account ${ago(d.at || e.t)}, ${d.ok ? `and ${firstName(who)} allowed it` : 'and stopped it'}. If that wasn’t you, someone has a copy of your account.`;
+    case 'pwx': return `Someone typed a wrong password trying to ${d.what === 'move' ? 'move your account to another device' : 'save a backup of your account'}${times}.`;
+    default: return 'harmonie stopped something.';
+  }
+}
+// One pop-up at a time, however many come at once: the newest, and how many more.
+let secRecent = [];
+function secAlert(e) {
+  const t = secText(e), at = Date.now();
+  secRecent = secRecent.filter(x => at - x < 9000).concat(at);
+  const more = secRecent.length - 1;
+  toast(more ? `${t} And ${more} more alert${more > 1 ? 's' : ''}.` : t, { key: 'sec', ms: 9000, action: 'See', onAction: securitySheet });
+  if (document.hidden) notify('harmonie stopped something', t, 'sec');
+  paint('home');
+}
+function secCard() {
+  const list = guard.unseen();
+  if (!list.length) return '';
+  return `<section class="nudge alert" aria-label="Break-in alert">
+    <span class="nudge-i">${icon('shield')}</span>
+    <div class="nudge-t"><b>${list.length > 1 ? `${list.length} break-in alerts` : 'Break-in alert'}</b><p>${esc(secText(list.at(-1)))}</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="security">See what happened</button><button class="btn sm" data-act="secok">OK</button></div>
+  </section>`;
+}
+function securitySheet() {
+  const list = guard.all(), refused = net.refusedCount();
+  const el = sheet(`<h2>Break-in alerts</h2>
+    <p class="sub">What harmonie stopped on this device. It watches for files that are programs in disguise or carry a virus, messages changed on their way, people pretending to be your friends or getting between you, and wrong passwords.</p>
+    ${refused ? `<p class="note">${icon('shield')} Kept your internet address from ${refused} connection${refused > 1 ? 's' : ''} by people who aren’t your friends.</p>` : ''}
+    ${list.some(e => e.k === 'stolen' || e.k === 'taken') ? `<p class="warnbox">${icon('shield')}<span>If someone has a copy of your account, ask your friends’ harmonie to trust only this device for it. Then tell your friends not to allow a new device unless you told them yourself.</span></p><div class="rowx"><button class="btn" data-act="onlyme">${icon('shield')}Trust only this device</button></div>` : ''}
+    ${list.length ? `<ul class="seclog">${list.map(e => `<li class="${guard.severe(e.k) ? 'bad' : ''}"><span>${esc(secText(e))}</span><small>${esc(ago(e.t))}</small></li>`).join('')}</ul>` : '<p class="empty-note">Nothing so far.</p>'}
+    <div class="actions">${list.length ? '<button class="btn" data-x="clear">Clear</button>' : ''}<button class="btn primary" data-close autofocus>Done</button></div>`, { cls: 'seclist' });
+  guard.seenAll();
+  paint('home');
+  el.querySelector('[data-x="clear"]')?.addEventListener('click', () => { guard.clear(); closeSheet(); toast('Cleared'); });
+}
+function linkSheet(href, why) {
+  let host = '';
+  try { host = new URL(href).hostname; } catch {}
+  guard.report('link', '', { what: host.slice(0, 80), why });
+  const el = sheet(`<h2>Careful with this link</h2>
+    <p class="sub">${esc(why)}</p><p class="fine mono">${esc(href.slice(0, 300))}</p>
+    <div class="actions"><button class="btn" data-x="open">Open it anyway</button><button class="btn primary" data-close autofocus>Don’t open it</button></div>`);
+  el.querySelector('[data-x="open"]').addEventListener('click', () => { closeSheet(); window.open(href, '_blank', 'noopener,noreferrer'); });
+}
+function riskSheet(id) {
+  const m = S.index.get(id), url = m?.file && urls.get(m.file.id);
+  if (!url) return;
+  const el = sheet(`<h2>This file can run programs</h2>
+    <p class="sub">${esc(m.file.risk?.why || '')} Save it only if you trust ${esc(dn(S.contacts[m.from]) || 'who sent it')} and were expecting it. If it’s unexpected, ask them about it another way first.</p>
+    <p class="fine mono">${esc(m.file.name)}</p>
+    <div class="actions"><button class="btn" data-x="save">Save it anyway</button><button class="btn primary" data-close autofocus>Don’t save it</button></div>`);
+  el.querySelector('[data-x="save"]').addEventListener('click', () => {
+    closeSheet();
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = m.file.name;
+    a.click();
+  });
+}
+// Files that came before version 16 get looked at when they're shown.
+const scanning = new Set();
+async function scanLater(m) {
+  if (scanning.has(m.id)) return;
+  scanning.add(m.id);
+  try {
+    const f = await db.get('files', m.file.id);
+    if (!f?.blob) return;
+    const risk = await guard.scanFile(f.blob, m.file.name, m.file.type).catch(() => null);
+    m.file.scanned = 1;
+    if (risk) {
+      m.file.risk = risk;
+      if (risk.level !== 'program') { await db.del('files', m.file.id); urls.delete(m.file.id); }
+      guard.report(risk.level, m.from, { what: m.file.name.slice(0, 80), why: risk.why });
+    }
+    await db.put('msgs', m);
+    if (risk) paint('feed');
+  } finally { scanning.delete(m.id); }
+}
+// Someone asking to be friends under the name of one of your friends.
+function lookalike(pid) {
+  const c = S.contacts[pid];
+  if (!c || c.friend || !c.they || !c.name || c.likeOf === c.name) return;
+  c.likeOf = c.name;
+  const twin = guard.lookalike(c.name, Object.values(S.contacts).filter(x => x.id !== pid && x.friend && x.name));
+  if (twin) { c.like = twin.id; guard.report('impostor', pid, { what: c.name.slice(0, 40), like: twin.id }); } else delete c.like;
+  save('contacts');
+}
+function pwCard() {
+  const s = S.settings;
+  if (!s.pwWeak || (s.pwSnooze || 0) > now()) return '';
+  return `<section class="nudge" aria-label="Password">
+    <span class="nudge-i">${icon('lock')}</span>
+    <div class="nudge-t"><b>Your password is easy to guess</b><p>Someone who got hold of this device or a backup could find it quickly. Three or four random words make a strong one.</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="pwfix">Change it</button><button class="btn sm" data-act="pwno">Not now</button></div>
+  </section>`;
+}
+
 // A message in a chat that isn't open, while harmonie is in front: a banner at
 // the top for a few seconds. Tap it to open the chat; swipe it up to dismiss.
 let popT = 0;
@@ -1143,6 +1626,24 @@ async function gotFile(pid, d) {
   if (await posts.gotPhoto(pid, d)) return ack(pid, d);
   const m = [...S.index.values()].find(x => x.file?.id === d.id);
   if (!m || m.from !== pid) return;
+  if (!m.file.risk && !(await db.get('files', d.id))) {
+    // Changed on the way, a virus, or a program dressed up as something else: never kept.
+    const risk = m.file.sha && m.file.sha !== await fileHash(d.blob)
+      ? { level: 'tamper', why: 'It was changed on its way to you.' }
+      : await guard.scanFile(d.blob, m.file.name, m.file.type).catch(() => null);
+    m.file.scanned = 1;
+    if (risk) {
+      m.file.risk = risk;
+      guard.report(risk.level, pid, { what: m.file.name.slice(0, 80), why: risk.why });
+    }
+    await db.put('msgs', m);
+  }
+  if (m.file.risk && m.file.risk.level !== 'program') {
+    delete S.progress[d.id];
+    ack(pid, d);
+    paint('feed');
+    return;
+  }
   if (!(await db.get('files', d.id))) {
     const type = SAFE_TYPE.test(m.file.type) ? m.file.type : 'application/octet-stream';
     const blob = new Blob([d.blob], { type });
@@ -1286,7 +1787,9 @@ async function sendFile(cv, file, o = {}) {
   const local = new Blob([blob], { type: SAFE_TYPE.test(type) ? type : 'application/octet-stream' });
   await db.put('files', { id, blob: local, name, type });
   urls.set(id, URL.createObjectURL(local));
-  return post(cv, { text: o.text || '', reply: o.reply || null, file: { id, name, size: local.size, type, w, h, dur: o.dur || 0, voice: !!o.voice } });
+  // So their harmonie can tell if anything changed it on the way.
+  const sha = await fileHash(local);
+  return post(cv, { text: o.text || '', reply: o.reply || null, file: { id, name, size: local.size, type, w, h, dur: o.dur || 0, voice: !!o.voice, sha } });
 }
 
 async function submit() {
@@ -1405,6 +1908,7 @@ function addFriend(id, hint, key) {
   // Kept until they confirm, so it also reaches them if what we know about them is out of date.
   if (key) c.key = key;
   delete c.declined;
+  delete c.linkHeld;
   const name = dn(c) || 'your friend', already = c.friend && c.they;
   c.friend = true;
   c.ask = true; // a request sent on purpose shows on their side again
@@ -1428,7 +1932,9 @@ function acceptFriend(pid) {
   if (!c) return;
   c.friend = true;
   delete c.declined;
+  delete c.linkHeld;
   save('contacts');
+  pinNow(pid);
   introduce(pid);
   net.send(pid, relPkt(c));
   net.send(pid, pushPktFor(pid));
@@ -1486,6 +1992,7 @@ function blockPerson(pid) {
   net.hangUp(pid);
   posts.tidy();
   posts.prefsChanged();
+  dropMac(pid);
   pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
@@ -1514,6 +2021,7 @@ function removeFriend(pid) {
   save('contacts');
   net.send(pid, relPkt(c));
   posts.prefsChanged();
+  dropMac(pid);
   pushRenew();
   closeSheet();
   if (S.conv === dmId(pid)) goHome(); else paint('all');
@@ -1563,7 +2071,7 @@ async function leaveGroup(cv) {
 const callHooks = {
   get me() { return me(); },
   parts: cid => new Set(S.calls[cid]?.keys() || []),
-  allowed: (pid, cid) => canPost(pid, cid) && net.isOnline(pid),
+  allowed: (pid, cid) => canPost(pid, cid) && net.isOnline(pid) && !devHeld(pid),
   saw(pid, cid) {
     const m = S.calls[cid] ||= new Map();
     if (!m.has(pid)) { m.set(pid, { m: {}, since: now() }); paint('banner', 'stage', 'dock'); }
@@ -1571,6 +2079,7 @@ const callHooks = {
   announce: (cid, inCall) => announce(cid, inCall),
   changed: () => paint('stage', 'banner', 'dock', 'top'),
   warn: t => toast(t),
+  alert: (k, pid, d) => { if (S.contacts[pid]) guard.report(k, pid, d); },
   noMedia: (kind, e, joining, retry) => toast((joining ? 'You joined to listen only. ' : '') + mediaHelp(kind, e),
     { key: 'nomedia', ms: 15000, ...(retry ? { action: 'Try again', onAction: retry } : {}) }),
   talk: map => { for (const [pid, on] of Object.entries(map)) $(`#stage [data-tile="${pid}"]`)?.classList.toggle('talk', on); },
@@ -1699,12 +2208,28 @@ function gotDecline(pid, d) {
    wakes it through the push relay (js/push.js, push-relay/worker.js). Friends
    pass each other their push addresses when they connect. */
 
-const pushPkt = () => (notesOn() && S.push?.sub && S.push.vapid && S.push.inbox
-  ? { t: 'push', s: { ...S.push.sub, k: S.push.vapid, b: S.push.inbox.pub } }
+const pushPkt = pid => (notesOn() && S.push?.sub && S.push.vapid && S.push.inbox
+  ? { t: 'push', s: { ...S.push.sub, k: S.push.vapid, b: S.push.inbox.pub, m: macFor(pid) } }
   : { t: 'push', off: true });
+// A key for each friend who may wake this device, so its notifications show
+// only what really comes from them (push.pushMac, sw.js).
+function macFor(pid) {
+  const mk = S.push.mk ||= {};
+  if (!mk[pid]) { mk[pid] = push.macKey(); save('push'); mirrorSoon(); }
+  return mk[pid];
+}
+function dropMac(pid) {
+  if (!S.push?.mk?.[pid]) return;
+  delete S.push.mk[pid];
+  save('push');
+  mirrorSoon();
+}
 // Who may wake this device: friends, and people you share a group with.
 const mayWake = pid => !S.blocked.includes(pid) && (mutual(pid) || coMember(pid));
-const pushPktFor = pid => (mayWake(pid) ? pushPkt() : { t: 'push', off: true });
+// Who may connect to this device directly, and so see its internet address:
+// friends and groups, unless you let anyone.
+const directOk = pid => S.settings.hideAddr === false ? !S.blocked.includes(pid) : mayWake(pid);
+const pushPktFor = pid => (mayWake(pid) ? pushPkt(pid) : { t: 'push', off: true });
 const sharePush = () => { for (const pid of onlinePeers()) net.send(pid, pushPktFor(pid)); };
 
 function gotPush(pid, d) {
@@ -1713,7 +2238,7 @@ function gotPush(pid, d) {
   const k = s.k || {};
   if (typeof s.e !== 'string' || s.e.length > 1000 || !push.SERVICE.test(s.e) || !push.isKey(s.p, 65) || !push.isKey(s.a, 16)
     || !push.isKey(k.x, 32) || !push.isKey(k.y, 32) || !push.isKey(k.d, 32) || !push.isKey(s.b, 65)) return;
-  const next = { e: s.e, p: s.p, a: s.a, k: { x: k.x, y: k.y, d: k.d }, b: s.b };
+  const next = { e: s.e, p: s.p, a: s.a, k: { x: k.x, y: k.y, d: k.d }, b: s.b, ...(push.isKey(s.m, 32) ? { m: s.m } : {}) };
   if (JSON.stringify(next) === JSON.stringify(c.push)) return;
   if (next.e !== c.push?.e) c.pushAt = now();
   c.push = next;
@@ -1728,12 +2253,14 @@ async function pushTo(pid, data, opts = {}, keep = []) {
   const cv = S.convs[data.c];
   const d = { h: 1, f: me(), n: S.me.name, ...data };
   if (cv?.kind === 'group') d.g = cv.name || 'a group';
+  if (to.m) d.a = 'x'.repeat(43); // its room, for the code that goes last
   for (let n = Math.min(keep.length, 20); n > 0; n--) {
     const body = JSON.stringify({ to: pid, from: me(), at: now(), p: keep.slice(0, n) });
     d.b = await push.seal(to.b, JSON.stringify({ body, sig: await sign('harmonie-push/1|' + body) }));
     if (push.size(d) <= push.MAX) break;
     delete d.b;
   }
+  if (to.m) d.a = await push.pushMac(to.m, d);
   let res = await push.send(to, d, opts);
   // Google's push service says a brand-new address doesn't exist (410) for about
   // ten seconds. One that has never worked yet and arrived in the last two
@@ -1823,7 +2350,7 @@ async function takeIn(live) {
     try {
       const { body, sig } = JSON.parse(text), o = JSON.parse(body), pid = o.from, c = S.contacts[pid];
       if (o.to !== me() || !c?.pub || S.blocked.includes(pid) || !Array.isArray(o.p)) continue;
-      if (!(await verify(c.pub, 'harmonie-push/1|' + body, sig))) continue;
+      if (!(await verify(c.pub, 'harmonie-push/1|' + body, sig))) { guard.report('forged', pid, { what: 'push' }); continue; }
       for (const p of o.p.slice(0, 50)) {
         if (p?.t === 'msg') await gotMsg(pid, p, !(live && front()));
         else if (p?.t === 'missed') await gotMissed(pid, p, live);
@@ -1909,13 +2436,28 @@ const pushRenew = () => pushSerial(async () => {
 }).then(() => pushCheck());
 // What the service worker needs to word notifications. It can't use your
 // password, so it gets no names and no IDs: muted chats go as hashes.
+const chatCodes = new Map();
+const chatCode = id => { if (!chatCodes.has(id)) chatCodes.set(id, push.chatHash(id)); return chatCodes.get(id); };
+let mirrored = '';
 async function mirrorPrefs() {
   if (!push.supported() || !S.me) return;
   try {
-    const s = S.settings, muted = await Promise.all(Object.values(S.convs).filter(cv => cv.muted).map(cv => push.chatHash(cv.id)));
-    await push.shared.put('kv', { preview: s.preview !== false, sounds: !!s.sounds, muted }, 'prefs');
+    const s = S.settings, muted = await Promise.all(Object.values(S.convs).filter(cv => cv.muted).map(cv => chatCode(cv.id)));
+    // The key that makes each friend's notification believable, with the chats
+    // it may be about: as codes, like muted chats, never their name or ID.
+    const groups = Object.values(S.convs).filter(cv => cv.kind === 'group' && !cv.left);
+    const keys = await Promise.all(Object.entries(S.push?.mk || {}).filter(([pid]) => mayWake(pid))
+      .map(async ([pid, m]) => ({ m, c: await Promise.all([dmId(pid), ...groups.filter(cv => cv.members.includes(pid)).map(cv => cv.id)].slice(0, 60).map(chatCode)) })));
+    const prefs = { preview: s.preview !== false, sounds: !!s.sounds, muted, keys }, j = JSON.stringify(prefs);
+    if (j === mirrored) return;
+    await push.shared.put('kv', prefs, 'prefs');
+    mirrored = j;
   } catch {}
 }
+let mirrorT = 0;
+const mirrorSoon = () => { clearTimeout(mirrorT); mirrorT = setTimeout(() => { mirrorT = 0; mirrorPrefs(); }, 800); };
+// Closing harmonie: a friend's new key goes to the service worker now, not in a moment.
+const mirrorNow = () => { if (!mirrorT) return; clearTimeout(mirrorT); mirrorT = 0; mirrorPrefs(); };
 async function pushStart() {
   if (!push.supported()) return;
   mirrorPrefs();
@@ -2218,7 +2760,7 @@ function activity() {
   document.addEventListener('visibilitychange', () => {
     checkState();
     if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); }
-    else { if (dirty.size) flushSave(); posts.flush(); } // the page may be closing
+    else { if (dirty.size) flushSave(); posts.flush(); secFlush(); mirrorNow(); } // the page may be closing
   });
   addEventListener('focus', () => { checkState(); markReadSoon(); });
   addEventListener('blur', () => checkState());
@@ -2662,7 +3204,7 @@ function renderHome() {
       <p class="sub">${esc(line)}</p>
     </header>
     ${bigButton()}
-    ${noteCard()}
+    ${devCard() || secCard() || noteCard() || backupCard() || pwCard()}
     ${friends.length ? '' : invite}
     ${wall.homeHtml()}
     ${convs.length ? `<section class="recent"><div class="rh"><h2>Conversations</h2><button class="ib sm" data-act="search" aria-label="Search messages">${icon('search')}</button></div><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
@@ -2764,6 +3306,8 @@ function intro(cv) {
   const btn = (a, label, cls = '') => `<button class="btn sm ${cls}" data-act="${a}">${label}</button>`;
   let note, acts = '';
   if (S.blocked.includes(pid)) { note = `You blocked ${n}.`; acts = btn('unblock', 'Unblock'); }
+  else if (dev.get(pid)?.st === 'held') { note = `${cap(n)}’s account is on a device you haven’t seen it on, so harmonie keeps your messages from it until you say it’s really ${n}.`; acts = `<button class="btn sm primary" data-act="devcheck" data-pid="${pid}">Check it</button>`; }
+  else if (S.devWait.has(pid)) note = `Waiting for ${n} to confirm this device: their harmonie asks them first, because your account is on a device it hasn’t seen. Tell them it’s you.`;
   else if (!c.friend && c.they) { note = `${cap(n)} wants to be friends.`; acts = btn('declinereq', 'Decline') + btn('acceptreq', 'Accept', 'primary'); }
   else if (!c.friend) { note = 'You are not friends.'; acts = btn('addback', 'Add friend', 'primary'); }
   else if (!c.they && c.key) note = `You opened ${n}’s link, so you become friends as soon as you are both online. You can start writing now.`;
@@ -2792,7 +3336,8 @@ function bubble(cv, m, first, last) {
     inner = mine ? 'You deleted this message' : 'This message was deleted';
   } else {
     if (m.reply) inner += quote(cv, m.reply);
-    if (m.file) { inner += fileHtml(m); media = /^(image|video)\//.test(m.file.type) && !m.file.voice; }
+    // A blocked photo or video shows as a file that was stopped, in a bubble like the others.
+    if (m.file) { inner += fileHtml(m); media = /^(image|video)\//.test(m.file.type) && !m.file.voice && !(m.file.risk && m.file.risk.level !== 'program'); }
     if (m.post) inner += wall.chatCard(m.post);
     if (m.text && (!m.post || m.post.note || m.edit)) inner += `<div class="txt">${markup(m.text)}${m.edit ? '<span class="edited">edited</span>' : ''}</div>`;
   }
@@ -2829,6 +3374,8 @@ function reactions(m) {
 function fileHtml(m) {
   const f = m.file, url = fileUrl(f.id), p = S.progress[f.id];
   const dir = m.from === me() ? 'out' : 'in';
+  if (f.risk && f.risk.level !== 'program') return `<div class="file risk">${icon('shield')}<span><b>${esc(f.name)}</b><small>${esc(RISK[f.risk.level] || 'Blocked')}</small></span></div>`;
+  if (url && dir === 'in' && !f.scanned) scanLater(m);
   const wait = p ? `${dir === 'in' ? 'Receiving' : 'Sending'} ${Math.round(p * 100)}%`
     : dir === 'out' ? 'Preparing…'
     : net.route(m.from) === 'relay' && net.waitsForDirect(f.size) ? 'Too big to go through the server: arrives once you have a direct connection'
@@ -2846,6 +3393,7 @@ function fileHtml(m) {
       : `<div class="img wait" style="${st}"><span data-prog="${f.id}" data-dir="${dir}">${esc(wait)}</span></div>`;
   }
   if (/^video\//.test(f.type) && url) return `<video class="clip" src="${url}" controls playsinline preload="metadata"></video>`;
+  if (url && f.risk) return `<a class="file warn" href="${url}" download="${esc(f.name)}" data-risk="${m.id}">${icon('shield')}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · can run programs</small></span>${icon('download')}</a>`;
   return url
     ? `<a class="file" href="${url}" download="${esc(f.name)}">${icon('file')}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)}</small></span>${icon('download')}</a>`
     : `<div class="file">${icon('file')}<span><b>${esc(f.name)}</b><small data-prog="${f.id}" data-dir="${dir}">${esc(wait)}</small></span></div>`;
@@ -3132,6 +3680,7 @@ function heardPosts(acts) {
 }
 
 const postHooks = {
+  alert: (k, pid, d) => { if (S.contacts[pid]) guard.report(k, pid, d); },
   me: () => S.me.id,
   pub: () => S.keys.pub,
   name: () => S.me.name,
@@ -3854,6 +4403,7 @@ function addSheet() {
     else if (x === 'share') navigator.share({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: link }).catch(() => {});
     else if (x === 'reset') {
       S.me.inv = uid(16);
+      S.me.invUses = [];
       save('me');
       link = myLink();
       el.querySelector('.qr').innerHTML = qrSvg(link);
@@ -3888,8 +4438,10 @@ function requestSheet(pid) {
   untoast('fr:' + pid);
   const c = S.contacts[pid];
   if (!c || c.friend) { if (c) openFriend(pid); return; }
+  const like = c.like && S.contacts[c.like];
   const el = sheet(`<div class="profile">${avatar(c, 92)}<h2>${esc(dn(c) || 'Someone')}</h2>
       <p class="sub">wants to be friends on harmonie</p>${c.status ? `<p class="status-q">${esc(c.status)}</p>` : ''}</div>
+    ${like ? `<p class="warnbox">${icon('shield')}<span>This name looks like your friend <b>${esc(dn(like))}</b>’s, but it’s someone else. If they say they’re ${esc(firstName(dn(like)))} with a new account, ask ${esc(firstName(dn(like)))} another way first.</span></p>` : ''}
     <div class="actions"><button class="btn" data-x="no">Decline</button><button class="btn primary" data-x="yes">Accept</button></div>
     <div class="list"><button data-x="block" class="danger">${icon('block')}<span>Block ${esc(firstName(dn(c) || 'them'))}</span></button></div>
     <p class="fine mono">ID ${esc(pid)}</p>`);
@@ -4114,10 +4666,11 @@ function passwordSheet() {
   const q = s => el.querySelector(s);
   nextOnEnter(q('#pwOld'), () => q('#pwNew'));
   nextOnEnter(q('#pwNew'), () => q('#pwNew2'));
+  const pwBad = pwGuide(q('#pwNew'), q('#pwNew2'), () => [S.me.name]);
   q('#pwForm').addEventListener('submit', async e => {
     e.preventDefault();
     const old = q('#pwOld').value, pw = q('#pwNew').value;
-    const bad = pwProblem(pw, q('#pwNew2').value) || (pw === old ? 'That is the password you have now.' : '');
+    const bad = pwProblem(pw, q('#pwNew2').value) || (pw === old ? 'That is the password you have now.' : '') || await pwBad();
     showErr(q('#pwErr'), bad);
     if (bad) return;
     q('#pwGo').disabled = true;
@@ -4127,14 +4680,40 @@ function passwordSheet() {
     q('#pwGo').textContent = 'Change password';
     if (!next) { showErr(q('#pwErr'), 'The current password is not right.'); q('#pwOld').select(); return; }
     await db.put('kv', next, 'vault');
+    S.settings.pwWeak = pwc.check(pw, [S.me.name]).level <= 1;
+    save('settings');
     closeSheet();
+    paint('home');
     toast('Password changed');
   });
 }
 
 // Moving your account: this device shows a code, the new one types or scans it.
 // Nothing leaves this device until you say yes here. Then harmonie signs out here.
-function moveSheet() {
+async function moveSheet() {
+  const el0 = sheet(`<h2>Move to another device</h2>
+    <p class="sub">Your password first, so only you can send your account somewhere else.</p>
+    <form id="mvF"><div class="field"><label for="mvPw">Your password</label><input class="input" type="password" id="mvPw" autocomplete="current-password" required autofocus></div>
+      <p class="err" id="mvErr" hidden></p>
+      <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="mvGo">Continue</button></div></form>`);
+  const okd = await new Promise(res => {
+    const f = el0.querySelector('#mvF');
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const go = el0.querySelector('#mvGo'), pw = el0.querySelector('#mvPw');
+      go.disabled = true;
+      const vault = await db.get('kv', 'vault');
+      const right = !!vault && await openVault(vault, pw.value);
+      go.disabled = false;
+      if (right) { pw.value = ''; res(true); return; }
+      guard.report('pwx', '', { what: 'move' });
+      showErr(el0.querySelector('#mvErr'), 'That password is not right.');
+      pw.select();
+    });
+    const gone = new MutationObserver(() => { if (!el0.isConnected) { gone.disconnect(); res(false); } });
+    gone.observe($('#layer'), { childList: true, subtree: true });
+  });
+  if (!okd) return;
   const code = move.newCode(), srv = serverUrl();
   const link = `${location.origin}${location.pathname}#signin=${code}${srv ? '&srv=' + encodeURIComponent(srv) : ''}`;
   let g = null;
@@ -4158,7 +4737,7 @@ function moveSheet() {
   const say = t => { const x = el.querySelector('#mvStep'); if (x) x.textContent = t; };
   const ask = dev => new Promise(res => {
     const a = el.querySelector('#mvAsk');
-    el.querySelector('#mvStep').innerHTML = `<b>${esc(dev)}</b> entered your code. Move your account there?`;
+    el.querySelector('#mvStep').innerHTML = `A device calling itself <b>${esc(dev)}</b> entered your code. Move your account there? Only if it’s your own device, here with you: anyone who asked you for this code wants your account.`;
     a.innerHTML = `<button class="btn" data-x="mvno">No</button><button class="btn primary" data-x="mvyes">Move my account</button>`;
     a.hidden = false;
     a.onclick = async e => {
@@ -4178,7 +4757,7 @@ function moveSheet() {
 
 // After a move: nothing of the account stays on this device.
 async function movedAway() {
-  await push.unsubscribe().catch(() => {});
+  await push.forget();
   await db.wipe();
   try { localStorage.removeItem('harmonie.drafts'); } catch {}
   location.replace(location.pathname + '#moved');
@@ -4192,7 +4771,7 @@ function backupSheet(then) {
       <p class="err" id="bkErr" hidden></p>
       <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="bkGo">Save backup</button></div></form>
     <p class="fine">Whoever has the file and your password can be you on harmonie, so keep both safe. Use your account on one device at a time.</p>`);
-  const saved = () => { closeSheet(); if (then) then(); else toast('Backup saved. Keep it somewhere safe.'); };
+  const saved = () => { backedUp(); closeSheet(); if (then) then(); else toast('Backup saved. Keep it somewhere safe.'); };
   el.querySelector('#bkF').addEventListener('submit', async e => {
     e.preventDefault();
     const pw = el.querySelector('#bkPw').value, go = el.querySelector('#bkGo');
@@ -4200,6 +4779,7 @@ function backupSheet(then) {
     go.textContent = 'Locking…';
     const vault = await db.get('kv', 'vault');
     if (!vault || !(await openVault(vault, pw))) {
+      guard.report('pwx', '', { what: 'backup' });
       go.disabled = false;
       go.textContent = 'Save backup';
       showErr(el.querySelector('#bkErr'), 'That password is not right.');
@@ -4262,6 +4842,7 @@ const DEFAULTS = {
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
   aiPosts: false, fofPosts: true, postAud: 'fof', postTip: false, effects: true, hubTip: false,
+  hideAddr: true,
 };
 
 // Puts the saved choices to work: look, sounds and devices.
@@ -4399,6 +4980,8 @@ function settingsSheet(tab = 'profile', part = '') {
       <h3>What friends see</h3>
       ${swHtml('sReceipts', 'Read receipts', s.receipts, 'Friends see when you have read their messages.')}
       ${swHtml('sTyping', 'Typing indicator', s.typing, 'Friends see when you are writing to them.')}
+      <h3>Your internet address</h3>
+      ${swHtml('sHideAddr', 'Hide it from people who aren’t friends', s.hideAddr !== false, 'Only friends and your groups connect to this device directly. Everyone else, like someone asking to be friends, reaches you through the introduction server, so they can’t see your address or roughly where you are.')}
       <h3>Blocked</h3>
       <div class="plist" id="blockedList">${S.blocked.length ? S.blocked.map(pid => person(S.contacts[pid] || { id: pid }, `<button class="btn sm" data-unblock="${pid}">Unblock</button>`)).join('') : '<p class="empty-note">Nobody. Hold someone in your friends bar to block them.</p>'}</div>
       ${declined.length ? `<h3>Requests you declined</h3><div class="plist">${declined.map(c => person(c, `<button class="btn sm" data-accept="${c.id}">Accept</button>`)).join('')}</div>` : ''}
@@ -4406,9 +4989,12 @@ function settingsSheet(tab = 'profile', part = '') {
       <p class="sub">Your password encrypts everything harmonie keeps on this device.</p>
       ${swHtml('sStay', 'Stay signed in on this device', staySignedIn)}
       <div class="rowx sec"><button class="btn" data-x="pw">${icon('lock')}Change password</button><button class="btn" data-x="lock">${icon('leave')}Lock now</button></div>
+      <p class="sub">harmonie watches for break-ins: files that are programs in disguise, messages changed on their way, people pretending to be your friends, and wrong passwords.</p>
+      <div class="rowx sec"><button class="btn" data-x="seclog">${icon('shield')}Break-in alerts${guard.all().length ? ` (${guard.all().length})` : ''}</button></div>
       <h3>Your account on another device</h3>
       <p class="sub">There’s no server with your account: it lives on this device. Move it to a new one, or keep a backup in case you lose this one.</p>
       <div class="rowx sec"><button class="btn" data-x="move">${icon('qr')}Move to another device</button><button class="btn" data-x="backup">${icon('download')}Save a backup</button></div>
+      <p class="note" id="keepNote">${S.settings.backupAt ? `Last backup: ${esc(new Date(S.settings.backupAt).toLocaleDateString())}.` : 'No backup yet.'} <span id="keepState"></span></p>
       ${iosBrowser() ? `<p class="note">Using harmonie from your Home Screen too? It keeps its own account, apart from ${esc(browserName())}’s: <button type="button" class="link" data-x="homescreen">bring yours there</button>.</p>` : ''}
       <details class="adv" id="connBox"><summary>Connection</summary>
         <p class="sub">Status: ${esc(connText())}. Devices find each other through an introduction server, then talk directly. Where a network doesn’t allow that, messages go through the server instead, still end-to-end encrypted.</p>
@@ -4547,8 +5133,16 @@ function settingsSheet(tab = 'profile', part = '') {
   $in('#sFofPosts').addEventListener('change', e => { s.fofPosts = e.target.checked; feedPrefs(); });
 
   /* privacy */
+  async function fillKeep() {
+    const k = await kept(), at = $in('#keepState');
+    if (!at || k === null) return;
+    at.innerHTML = k ? 'This browser keeps harmonie’s data for good.'
+      : `This browser may clear harmonie’s data when the device runs low on space. <button type="button" class="link" data-x="keep">Ask it to keep it</button>`;
+  }
+  fillKeep();
   $in('#sReceipts').addEventListener('change', e => { s.receipts = e.target.checked; save('settings'); });
   $in('#sTyping').addEventListener('change', e => { s.typing = e.target.checked; save('settings'); });
+  $in('#sHideAddr').addEventListener('change', e => { s.hideAddr = e.target.checked; save('settings'); });
   $in('#sStay').addEventListener('change', async e => {
     staySignedIn = e.target.checked;
     await (staySignedIn ? remember() : forget());
@@ -4618,8 +5212,10 @@ function settingsSheet(tab = 'profile', part = '') {
       });
     }
     else if (x === 'pw') passwordSheet();
+    else if (x === 'seclog') securitySheet();
     else if (x === 'move') moveSheet();
     else if (x === 'backup') backupSheet();
+    else if (x === 'keep') { await keepStorage(true); fillKeep(); }
     else if (x === 'homescreen') homeScreenSheet();
     else if (x === 'lock') lockNow();
     else if (x === 'check') connCheck();
@@ -4636,6 +5232,7 @@ function settingsSheet(tab = 'profile', part = '') {
     } else if (x === 'erase') {
       if (!armed) { armed = true; e.target.closest('button').textContent = 'Tap again to erase everything'; return; }
       rtc.leave();
+      await push.forget();
       await db.wipe();
       try { localStorage.removeItem('harmonie.drafts'); localStorage.removeItem('harmonie.look'); } catch {}
       location.reload();
@@ -4676,6 +5273,14 @@ async function devMenu(anchor) {
 /* ---------- events ---------- */
 
 function bind() {
+  document.addEventListener('click', e => {
+    const r = e.target.closest('[data-risk]');
+    if (r) { e.preventDefault(); riskSheet(r.dataset.risk); return; }
+    const a = e.target.closest('a[href][target="_blank"]');
+    if (!a || !/^https?:/.test(a.href)) return;
+    const why = guard.linkRisk(a.href);
+    if (why) { e.preventDefault(); linkSheet(a.href, why); }
+  }, true);
   document.addEventListener('click', onClick);
   // A video this device can't play (made by a phone that records another kind):
   // in a chat it becomes a file to download; in a post it says so.
@@ -4836,6 +5441,14 @@ function act(a, el) {
     case 'camera': return camera.open({ to: el?.dataset.to || S.conv || '' });
     case 'notifyon': return turnOnNotes();
     case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
+    case 'backup': return backupSheet();
+    case 'backupno': S.settings.backupSnooze = now() + 14 * DAY_MS; save('settings'); return paint('home');
+    case 'security': return securitySheet();
+    case 'devcheck': return deviceSheet(el?.dataset.pid);
+    case 'onlyme': return onlyThisDevice();
+    case 'secok': guard.seenAll(); return paint('home');
+    case 'pwfix': return passwordSheet();
+    case 'pwno': S.settings.pwSnooze = now() + 14 * DAY_MS; save('settings'); return paint('home');
     case 'homescreen': return homeScreenSheet();
     case 'sharelink': return navigator.share?.({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: myLink() }).catch(() => {});
     case 'takeover': return net.takeover();

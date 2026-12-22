@@ -39,6 +39,15 @@ export const isKey = (s, n) => typeof s === 'string' && s.length < 200 && /^[\w-
 export const size = data => te.encode(JSON.stringify(data)).length;
 // How the service worker knows a chat without keeping who it's with (sw.js has the same).
 export const chatHash = async conv => b64u(await crypto.subtle.digest('SHA-256', te.encode('harmonie chat|' + conv)));
+// What a push says, sealed with a code (HMAC-SHA-256) made with the key the
+// receiving device gave this one friend: its service worker shows a name and
+// words only when the code is right. sw.js has the same.
+const canon = d => 'harmonie-pushmac/1|' + JSON.stringify([d.t, d.s, d.c, d.n, d.g, d.x, d.v, d.b, d.f]);
+export async function pushMac(key, d) {
+  const k = await crypto.subtle.importKey('raw', ub64u(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', k, te.encode(canon(d))));
+}
+export const macKey = () => b64u(crypto.getRandomValues(new Uint8Array(32)));
 
 /* ---------- RFC 8291: encrypted for one device ---------- */
 
@@ -205,6 +214,13 @@ export async function takeTicket(t, tag, act) {
   if (!r || r.t !== t) return false;
   await shared.del('kv', 'act').catch(() => {});
   return r.tag === tag && r.act === act && Date.now() - r.at < 120000;
+}
+// Erasing harmonie or moving away: no more notifications here, and nothing of
+// the account left for the service worker (its keys, settings, or boxes).
+export async function forget() {
+  await unsubscribe().catch(() => {});
+  await tx('kv', 'readwrite', o => o.clear()).catch(() => {});
+  await tx('inbox', 'readwrite', o => o.clear()).catch(() => {});
 }
 // Everything the service worker kept for the app, taken out in one go.
 export async function takeInbox() {
