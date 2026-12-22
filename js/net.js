@@ -714,6 +714,10 @@ function opened(pid, sid, keys, rpub) {
   heard.set(pid, Date.now());
   backoff.delete(pid);
   if (!upgrade.has(pid)) upgrade.set(pid, { next: Date.now() + 20000, delay: 20000 });
+  // Whether they may connect directly, as of now: if that changes (your link
+  // makes you friends a second from now), the next look tries a direct channel
+  // at once, rather than at the next try 20 s on.
+  if (!allowed.has(pid)) allowed.set(pid, directOk(pid));
   if (was !== 'direct') relayed.set(pid, Date.now());
   if (was !== 'direct' && was !== 'relay') emit('online', pid);
   if (was !== 'direct') emit('ready', pid, rpub);
