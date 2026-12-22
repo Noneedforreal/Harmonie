@@ -217,6 +217,7 @@ export async function open(o = {}) {
   el.setAttribute('aria-label', 'Camera');
   el.innerHTML = `
     <div class="cam-stage">
+      <video class="cam-src" playsinline muted autoplay aria-hidden="true"></video>
       <canvas class="cam-view"></canvas>
       <video class="cam-clip" playsinline loop hidden></video>
       <div class="cam-flash" hidden></div>
@@ -252,12 +253,13 @@ export async function open(o = {}) {
   C = {
     el, q, view, painter, back: document.activeElement,
     filters: FILTERS.filter(f => painter?.ok(f)), fi: 0, facing: 'user', flash: false,
-    mode: 'live', stream: null, video: document.createElement('video'), crop: [0, 0, 1, 1], mirror: true,
+    mode: 'live', stream: null, video: q('.cam-src'), crop: [0, 0, 1, 1], mirror: true,
     from: o.to || '', to: new Set(o.to && o.to !== 'post' ? [o.to] : []), post: o.to === 'post', shot: null, clip: null, raf: 0,
   };
+  // Safari only plays a video it thinks someone can see: so the camera's own
+  // video is in the page, full size, under the picture drawn from it.
   C.video.muted = true;
   C.video.playsInline = true;
-  C.video.setAttribute('playsinline', '');
   document.body.append(el);
   document.documentElement.classList.add('camopen');
   chips();
@@ -308,7 +310,7 @@ async function start() {
   c.mirror = set.facingMode ? set.facingMode === 'user' : !coarse();
   c.torch = !!vt?.getCapabilities?.().torch;
   c.video.srcObject = s;
-  try { await c.video.play(); } catch {}
+  await Promise.race([c.video.play().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
   if (C !== c) return;
   navigator.mediaDevices.enumerateDevices?.().then(list => {
     if (C !== c) return;
@@ -346,6 +348,7 @@ function live() {
     if (C !== c || c.mode !== 'live') return;
     c.raf = requestAnimationFrame(tick);
     const v = c.video;
+    if (v.paused && c.stream && t - (c.kick || 0) > 1000) { c.kick = t; v.play().catch(() => {}); }
     if (v.readyState < 2 || !v.videoWidth) return;
     if (!c.rec && (c.vw !== v.videoWidth || c.vh !== v.videoHeight || c.shape !== shape())) {
       c.vw = v.videoWidth; c.vh = v.videoHeight; c.shape = shape();
@@ -649,6 +652,8 @@ const coarse = () => matchMedia('(pointer: coarse)').matches;
 function bind() {
   const c = C, el = c.el, sh = c.q('.cam-shutter');
   let press = 0, handled = false, keyHeld = false;
+  // A tap lets any browser start a video it held back.
+  el.addEventListener('pointerdown', () => { if (c.video.paused && c.stream) c.video.play().catch(() => {}); }, true);
   const down = () => {
     if (c.mode !== 'live' || c.rec || sh.disabled) return;
     clearTimeout(press);
