@@ -161,6 +161,13 @@ async function stuck(page) {
 }
 
 const pwOf = u => 'live check ' + u.name;
+// Since version 16, moving an account asks for its password first.
+async function movePassword(u) {
+  const gate = await u.page.waitForSelector('#mvPw', { timeout: 8000 }).catch(() => null);
+  if (!gate) return;
+  await u.page.fill('#mvPw', pwOf(u));
+  await u.page.click('#mvGo');
+}
 async function onboard(u, url) {
   const { page, name } = u;
   await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -1061,6 +1068,7 @@ async function signInMove(A, B, N, big = 0) {
   }
   await settingsTab(A, 'privacy');
   await A.page.click('.sheet.settings [data-x="move"]');
+  await movePassword(A);
   await A.page.waitForSelector('.sheet.move #mvStep:has-text("Waiting for your new device")', { timeout: 30000 });
   const code = (await A.page.textContent('.sheet.move #mvCode')).trim();
   await N.page.goto(START, { waitUntil: 'domcontentloaded' });
@@ -1150,6 +1158,8 @@ async function screensOf(u, problems) {
   await fits(u, 'home', problems);
   for (const tab of ['profile', 'av', 'look', 'privacy']) { await settingsTab(u, tab); await fits(u, `settings › ${tab}`, problems); }
   await u.page.click('#pane-privacy [data-x="move"]');
+  if (await u.page.waitForSelector('#mvPw', { timeout: 8000 }).catch(() => null)) await fits(u, 'move: your password', problems);
+  await movePassword(u);
   await u.page.waitForSelector('.sheet.move #mvCode');
   await fits(u, 'move to another device', problems);
   await u.page.keyboard.press('Escape');
