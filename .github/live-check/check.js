@@ -447,23 +447,43 @@ async function cameraCheck(A, B) {
   const box = await A.page.locator('.cam-shutter').boundingBox();
   await A.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await A.page.mouse.down();
-  await A.page.waitForSelector('.camera.rec', { timeout: 5000 });
-  await A.page.waitForTimeout(2500);
-  await A.page.mouse.up();
-  await A.page.waitForSelector('.camera[data-mode="video"]', { timeout: 15000 });
-  const clip = await A.page.evaluate(CLIP, '.cam-clip');
-  log(`${A.name} recorded ${clip.s ?? '?'} s: ${clip.type}, ${clip.w}×${clip.h}, ${clip.kb} kB`);
-  if (!clip.w || !clip.kb) throw new Error(`${A.name}'s video doesn't play back: ${JSON.stringify(clip)}`);
-  const pre = await A.page.$eval('.cam-tg[aria-pressed="true"]', b => b.textContent.trim()).catch(() => '');
-  if (!pre.includes(B.name)) throw new Error(`from ${A.name}'s chat with ${B.name}, the camera has "${pre}" chosen`);
-  t = Date.now();
-  await A.page.click('.cam-go');
-  await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
-  await A.page.waitForSelector('#feed:not([hidden]) .msg.me video.clip', { timeout: 20000 });
-  await B.page.waitForSelector('#feed .msg.them video.clip', { timeout: 150000 });
-  const got = await B.page.evaluate(CLIP, '#feed .msg.them video.clip');
-  log(`${B.name} got the video ${since(t)} later: ${got.type}, ${got.kb} kB, ${got.w ? `plays at ${got.w}×${got.h}` : 'this test browser can’t play this kind (phones and Chrome can)'}`);
-  if (Math.abs(got.kb - clip.kb) > 1) throw new Error(`the video arrived with ${got.kb} kB of ${clip.kb}`);
+  // Recording, or the camera saying why not.
+  const rec = await A.page.waitForFunction(() => document.querySelector('.camera.rec') ? 'rec'
+    : [...document.querySelectorAll('.toast')].map(t => t.innerText.replace(/\s+/g, ' ').trim()).find(x => /record/i.test(x)) || null,
+  null, { timeout: 5000 }).then(h => h.jsonValue()).catch(() => null);
+  if (rec !== 'rec') {
+    await A.page.mouse.up();
+    const can = await A.page.evaluate(() => ({
+      captureStream: typeof HTMLCanvasElement.prototype.captureStream === 'function',
+      MediaRecorder: typeof MediaRecorder === 'function',
+      types: typeof MediaRecorder === 'function' ? ['video/mp4', 'video/webm'].filter(t => MediaRecorder.isTypeSupported(t)) : [],
+    }));
+    const wk = A.ctx.browser()?.browserType().name() === 'webkit';
+    if (!wk || can.captureStream && can.MediaRecorder && can.types.length) {
+      throw new Error(`${A.name} held the shutter and the camera didn't record: ${rec || 'nothing happened'}; this browser has ${JSON.stringify(can)}`);
+    }
+    // WebKit for Linux, as GitHub runs it, isn't an iPhone: not every one records.
+    log(`${A.name}'s test browser (WebKit for Linux) can't record videos (${JSON.stringify(can)}), and the camera said so: "${rec || 'nothing'}". iPhones record from iOS 14.3. The video part is left out here.`);
+    await A.page.click('.cam-b[data-c="close"]');
+    await A.page.waitForSelector('.camera', { state: 'detached', timeout: 5000 });
+  } else {
+    await A.page.waitForTimeout(2500);
+    await A.page.mouse.up();
+    await A.page.waitForSelector('.camera[data-mode="video"]', { timeout: 15000 });
+    const clip = await A.page.evaluate(CLIP, '.cam-clip');
+    log(`${A.name} recorded ${clip.s ?? '?'} s: ${clip.type}, ${clip.w}×${clip.h}, ${clip.kb} kB`);
+    if (!clip.w || !clip.kb) throw new Error(`${A.name}'s video doesn't play back: ${JSON.stringify(clip)}`);
+    const pre = await A.page.$eval('.cam-tg[aria-pressed="true"]', b => b.textContent.trim()).catch(() => '');
+    if (!pre.includes(B.name)) throw new Error(`from ${A.name}'s chat with ${B.name}, the camera has "${pre}" chosen`);
+    t = Date.now();
+    await A.page.click('.cam-go');
+    await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
+    await A.page.waitForSelector('#feed:not([hidden]) .msg.me video.clip', { timeout: 20000 });
+    await B.page.waitForSelector('#feed .msg.them video.clip', { timeout: 150000 });
+    const got = await B.page.evaluate(CLIP, '#feed .msg.them video.clip');
+    log(`${B.name} got the video ${since(t)} later: ${got.type}, ${got.kb} kB, ${got.w ? `plays at ${got.w}×${got.h}` : 'this test browser can’t play this kind (phones and Chrome can)'}`);
+    if (Math.abs(got.kb - clip.kb) > 1) throw new Error(`the video arrived with ${got.kb} kB of ${clip.kb}`);
+  }
 
   // Happy birthday: balloons on A's screen too.
   t = Date.now();
