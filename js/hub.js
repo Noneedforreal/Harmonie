@@ -14,7 +14,7 @@ const ITEMS = [
 ];
 
 let press = null; // the button being held: { el, id, timer, x, y }
-let swallow = 0; // until when a click is the end of a press already handled
+let swallow = 0, swallowAt = null; // until when, and where, a click is the end of a press already handled
 let fan = null; // the three, when out: { el, from, hot, held }
 
 export function init(hooks) {
@@ -81,7 +81,8 @@ function onUp(e) {
   press = null;
   clearTimeout(p.timer);
   p.el.classList.remove('pressing');
-  swallow = performance.now() + 450; // the click that follows is this press
+  swallow = performance.now() + 450; // the click that follows is this press…
+  swallowAt = { x: e.clientX, y: e.clientY }; // …where the finger lifted (a phone sends none after a long press: a quick tap elsewhere is a new one)
   if (!fan) { A.camera(); return; }
   const it = itemAt(e.clientX, e.clientY);
   if (it) return choose(it.dataset.fan);
@@ -99,7 +100,7 @@ function onCancel(e) {
 }
 
 function onClick(e) {
-  if (performance.now() < swallow) {
+  if (performance.now() < swallow && (!swallowAt || Math.hypot(e.clientX - swallowAt.x, e.clientY - swallowAt.y) < 24)) {
     swallow = 0;
     if (e.target.closest?.('[data-hub], .fan')) { e.preventDefault(); e.stopPropagation(); }
     return;

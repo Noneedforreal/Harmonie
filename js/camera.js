@@ -8,6 +8,7 @@
 // from the top left; tex(q) is the camera there).
 
 import { esc, icon, toast } from './ui.js';
+import * as streak from './streak.js';
 
 let A = null; // what the app lends the camera (see app.js)
 export function init(hooks) { A = hooks; }
@@ -241,6 +242,7 @@ export async function open(o = {}) {
       </div>
       <p class="cam-hint">Tap for a photo · hold for a video</p>
       <form class="cam-send" hidden autocomplete="off">
+        <p class="cam-over" role="status" hidden></p>
         <input class="cam-cap" maxlength="2000" placeholder="Add a caption…" aria-label="Caption" enterkeyhint="done">
         <div class="cam-to" role="group" aria-label="Send to"></div>
         <button type="submit" class="cam-go" disabled>${icon('send')}<span>Choose who gets it</span></button>
@@ -581,8 +583,15 @@ function sync() {
   sh.classList.toggle('rec', rec);
   sh.setAttribute('aria-label', rec ? 'Stop recording' : 'Take a photo. Hold to record a video.');
   for (const b of c.el.querySelectorAll('.cam-tg')) b.setAttribute('aria-pressed', String(b.dataset.to === 'post' ? c.post : c.to.has(b.dataset.to)));
+  // Posting: the caption keeps to the streak's limits (js/streak.js). Going over: a friendly pop-up, once each time.
+  const o = c.post ? streak.over(c.q('.cam-cap').value) : null, ov = c.q('.cam-over');
+  ov.hidden = !o?.any;
+  ov.textContent = o?.any ? `Remove ${streak.extra(o)} from the caption to post, or turn Post off.` : '';
+  if (o?.oe && !c.oe) streak.limitPop('emojis');
+  else if (o?.ow && !c.ow) streak.limitPop('words');
+  c.oe = !!o?.oe; c.ow = !!o?.ow;
   const go = c.q('.cam-go');
-  go.disabled = !c.post && !c.to.size;
+  go.disabled = (!c.post && !c.to.size) || !!o?.any;
   go.querySelector('span').textContent = goLabel();
 }
 
@@ -612,6 +621,7 @@ async function send() {
     if (m.kind === 'video' && m.blob.size > A.maxFile) { toast(`That video is over ${Math.round(A.maxFile / 1048576)} MB`); return; }
     if (c.post && m.blob.size > A.maxPost(m.type)) { toast(`Videos in posts can be up to ${Math.round(A.maxPost(m.type) / 1048576)} MB`); return; }
     const text = c.q('.cam-cap').value.trim();
+    if (c.post && streak.over(text).any) return;
     const file = new File([m.blob], `harmonie-${m.kind}-${stamp()}.${ext(m.type)}`, { type: m.type });
     const to = [...c.to], from = c.from, posting = c.post, ai = m.kind === 'photo' ? c.shot?.ai || '' : '';
     close();
@@ -715,6 +725,7 @@ function bind() {
   });
   c.q('.cam-send').addEventListener('submit', e => { e.preventDefault(); send(); });
   c.q('.cam-cap').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  c.q('.cam-cap').addEventListener('input', () => C === c && sync());
   c.q('.cam-file').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; pick(f); });
 
   // Swipe across the picture for the next filter.

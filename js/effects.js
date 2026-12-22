@@ -402,6 +402,17 @@ const EFFECTS = {
     spawn(8, 0.25, () => add({ kind: 'emoji', e: pick(['🎂', '🎁', '🎉', '🥳', '🎂']), x: rnd(0.08, 0.92) * W, y: Hh + 40, vy: -Hh * rnd(0.34, 0.44),
       s: rnd(34, 50), sway: 22, swf: 1.5, vr: rnd(-0.5, 0.5), life: 9, fade: false, up: true }), 0.5);
   },
+  // Not for words: Posts plays it for a day of your streak. Sparks fly from
+  // the middle, and embers rise from the bottom.
+  streak() {
+    const x = W / 2, y = Hh * 0.4, FIRE = ['#ff4d1f', '#ff8a3d', '#ffb347', '#ffd23f', '#fff1c1'];
+    for (let i = 0; i < 48; i++) {
+      const a = rnd(0, TAU), v = Hh * rnd(0.08, 0.3);
+      add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - Hh * 0.06, ay: Hh * 0.16, drag: 1.4, s: rnd(2, 3.6), color: pick(FIRE), life: rnd(0.8, 1.5), fin: 0.01, fout: 0.6 });
+    }
+    spawn(34, 0.05, () => add({ kind: 'spark', x: rnd(0.06, 0.94) * W, y: Hh + 8, vx: rnd(-16, 16), vy: -Hh * rnd(0.2, 0.36), drag: 0.15, s: rnd(2.2, 4.4),
+      color: pick(FIRE), life: rnd(1.6, 2.6), fin: 0.1, fout: 0.9 }), 0.1);
+  },
   confetti() {
     cannons(150);
     spawn(60, 0.02, () => add({ kind: 'conf', x: rnd(0, W), y: -12, vx: rnd(-40, 40), vy: Hh * rnd(0.12, 0.3), ay: Hh * 0.18, drag: 0.6,
@@ -478,7 +489,7 @@ export function play(name) {
 }
 function quiet(name) {
   if (name === 'emily') return yeah(true);
-  const e = { birthday: '🎈', newyear: '🎆', christmas: '❄️', confetti: '🎉', love: '💖', goodnight: '🌙' }[name];
+  const e = { birthday: '🎈', newyear: '🎆', christmas: '❄️', confetti: '🎉', love: '💖', goodnight: '🌙', streak: '🔥' }[name];
   if (!e) return;
   const el = document.createElement('div');
   el.className = 'fx-calm';

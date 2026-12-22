@@ -4,6 +4,8 @@
 // iNaturalist. It learns what you like from what you stop on, open, like and
 // send (all on this device), and it never runs out. A break reminder, which you
 // can change or turn off, says when you have been scrolling for a long time.
+// You can search it too: the same sites, asked about your words. How it picks
+// what you see is explained in the app (how(), and "Why this card?").
 
 import { $, esc, icon, toast, sheet, menu } from './ui.js';
 import { strip, safeUrl } from './chorus.js';
@@ -12,16 +14,17 @@ let A = null; // what the app lends (see app.js)
 const E = {
   list: [], pool: new Map(), byId: new Map(), src: {}, taste: {}, seen: new Set(), liked: new Set(),
   off: [], brk: 60, filter: '', on: false, used: 0, nextBreak: 0, leftAt: 0, filling: false, dirty: false, failed: 0,
+  q: '', qw: [], feed: null, // a search: its words, and the feed set aside meanwhile
 };
 let io = null, more = null, vio = null, saveT = 0;
 const vis = new Map(); // card id -> since when 60% of it has been on screen
 
 const SOURCES = {
-  wiki: { name: 'Wikipedia', note: 'What the world is reading, and pictures of the day', more: wikiMore },
-  news: { name: 'News', note: 'Links people are sharing on Mastodon', more: newsMore },
-  social: { name: 'Posts', note: 'Popular posts on Mastodon', more: socialMore },
-  tech: { name: 'Tech', note: 'Stories from Hacker News', more: techMore },
-  nature: { name: 'Nature', note: 'Wildlife photos from iNaturalist', more: natureMore },
+  wiki: { name: 'Wikipedia', note: 'What the world is reading, and pictures of the day', more: wikiMore, find: wikiFind },
+  news: { name: 'News', note: 'Links people are sharing on Mastodon', more: newsMore, find: newsFind },
+  social: { name: 'Posts', note: 'Popular posts on Mastodon', more: socialMore, find: socialFind },
+  tech: { name: 'Tech', note: 'Stories from Hacker News', more: techMore, find: techFind },
+  nature: { name: 'Nature', note: 'Wildlife photos from iNaturalist', more: natureMore, find: natureFind },
 };
 const POP = { wiki: 1e6, news: 3000, social: 4000, tech: 1500, nature: 60 }; // a lot, for each
 
@@ -30,6 +33,9 @@ export function init(hooks) {
   const root = $('#encore');
   root.addEventListener('click', onClick);
   root.addEventListener('pointerup', onTap);
+  root.addEventListener('submit', e => { e.preventDefault(); const q = $('#enQ'); q?.blur(); search(q?.value); });
+  root.addEventListener('input', e => { if (e.target.id === 'enQ') $('#encore .en-x').hidden = !e.target.value && !E.q; });
+  root.addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.id === 'enQ') { e.target.value = ''; leaveSearch(); } });
   io = new IntersectionObserver(onSee, { root, threshold: [0, 0.6] });
   more = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) fill(); }, { root, rootMargin: '0px 0px 1600px 0px' });
   vio = new IntersectionObserver(onVideo, { root, threshold: 0.6 });
@@ -53,14 +59,16 @@ export function show() {
   const root = $('#encore');
   if (!root.firstElementChild) {
     root.innerHTML = `<div class="en-in">
+      <form class="en-find" role="search" action="#">${icon('search')}<input id="enQ" class="en-q" type="search" enterkeyhint="search" placeholder="Search Encore" aria-label="Search Encore" maxlength="100" autocomplete="off"><button type="button" class="en-x" data-eclear aria-label="Clear the search" hidden>${icon('x')}</button></form>
       <div class="en-chips" role="toolbar" aria-label="What to show">${chips()}</div>
+      <p class="en-for" id="enFor" hidden></p>
       <div class="en-list" id="enList"></div>
       <div class="en-end" id="enEnd"><span class="en-spin" aria-hidden="true"></span><span class="sr">Loading more</span></div>
     </div>`;
     start();
   } else if (E.list.length && E.leftAt && Date.now() - E.leftAt > 30 * 60e3) start(); // been away: start over, fresh
 }
-const chips = () => CHIPS.filter(([k]) => !k || !E.off.includes(k)).map(([k, t]) => `<button type="button" class="chip${E.filter === k ? ' on' : ''}" data-efilter="${k}" aria-pressed="${E.filter === k}">${esc(t)}</button>`).join('');
+const chips = () => CHIPS.filter(([k]) => !k || !E.off.includes(k)).map(([k, t]) => `<button type="button" class="chip${E.filter === k ? ' on' : ''}" data-efilter="${k}" aria-pressed="${E.filter === k}">${esc(!k && E.q ? 'All results' : t)}</button>`).join('');
 
 export function shown() {
   E.on = true;
@@ -81,10 +89,15 @@ function start() {
   io.disconnect();
   vio.disconnect();
   vis.clear();
-  for (const it of E.list) if (!E.seen.has(it.id)) E.pool.set(it.id, it); // not seen: may come back
+  for (const it of E.list) { // not seen: may come back, to the feed or the search they came from
+    if (E.seen.has(it.id)) continue;
+    if (it.q) { if (it.q === E.q) E.pool.set(it.id, it); } else (E.q ? E.feed?.pool : E.pool)?.set(it.id, it);
+  }
   E.list = [];
   E.byId.clear();
   list.innerHTML = '';
+  const end = $('#enEnd');
+  if (end?.classList.contains('over')) { end.classList.remove('over'); end.innerHTML = '<span class="en-spin" aria-hidden="true"></span><span class="sr">Loading more</span>'; }
   $('#encore').scrollTop = 0;
   fill(true);
 }
@@ -97,12 +110,25 @@ async function fill(first) {
     if (pooled() < 18) await fetchMore(first);
     added = append(first ? 6 : 8);
     if (!added && !E.list.length) stuck();
+    if (added && E.q && E.qlearn) {
+      // What you search for says what you like: the topics most of the first results share.
+      E.qlearn = false;
+      const n = new Map();
+      for (const it of E.list.slice(0, 6)) for (const t of it.topics || []) n.set(t, (n.get(t) || 0) + 1);
+      for (const [t, c] of n) if (c >= 2) nudge('t:' + t, 0.1);
+    }
   } finally {
     E.filling = false;
   }
   if (added) $('#encore .en-stuck')?.remove();
   const end = $('#enEnd');
   if (!end) return;
+  // A search can run out: then say so, instead of a spinner that never stops.
+  const over = !!E.q && !pooled() && Object.keys(SOURCES).filter(k => !E.off.includes(k) && (!E.filter || E.filter === k)).every(k => E.src[k]?.done);
+  if (over !== end.classList.contains('over')) {
+    end.classList.toggle('over', over);
+    end.innerHTML = over ? (E.list.length ? `<p class="fine">That’s everything for “${esc(E.q)}”.</p>` : '') : '<span class="en-spin" aria-hidden="true"></span><span class="sr">Loading more</span>';
+  }
   more.disconnect();
   more.observe(end);
   // Still close to the end (a tall screen, or only a few cards): keep going.
@@ -114,6 +140,13 @@ function stuck() {
   const list = $('#enList');
   if (!list || $('#encore .en-stuck')) return;
   const off = navigator.onLine === false;
+  if (E.q && !off) {
+    const failed = Object.values(E.src).some(st => st.fails);
+    list.insertAdjacentHTML('beforeend', `<div class="en-stuck">${icon('search')}<b>${failed ? 'Encore couldn’t search everywhere' : `Nothing found for “${esc(E.q)}”`}</b>
+      <small>${failed ? 'Some of the sites it searches didn’t answer. Try again in a moment.' : 'Try other words, or fewer of them. Or ask Chorus, which searches the whole web.'}</small>
+      <span class="actions"><button type="button" class="btn sm" data-eask>${icon('search')}Ask Chorus</button><button type="button" class="btn primary sm" data-eclear>Back to For you</button></span></div>`);
+    return;
+  }
   list.insertAdjacentHTML('beforeend', `<div class="en-stuck">${icon(off ? 'wifiOff' : 'refresh')}<b>${off ? 'You’re offline' : 'Encore couldn’t load anything'}</b>
     <small>${off ? 'Encore needs the internet. Your chats still work.' : 'The sites it loads from didn’t answer. Try again in a moment.'}</small>
     <button type="button" class="btn primary sm" data-eretry>${icon('refresh')}Try again</button></div>`);
@@ -127,14 +160,17 @@ async function fetchMore(first) {
 }
 
 async function pull(k) {
-  const st = E.src[k] ||= { cur: 0, busy: false, done: false, fails: 0 };
+  // The pool and the place it reads from as they are now: a search may start or
+  // end before the site answers, and then these cards belong to the old one.
+  const pool = E.pool, q = E.q, qw = E.qw, st = E.src[k] ||= { cur: 0, busy: false, done: false, fails: 0 };
   st.busy = true;
   try {
-    const items = await SOURCES[k].more(st);
+    const items = await (q ? SOURCES[k].find(st, q) : SOURCES[k].more(st));
     for (const it of items) {
-      if (!it || !it.url || E.byId.has(it.id) || E.pool.has(it.id) || !safe(it)) continue;
-      it.rnd = Math.random() * 0.45;
-      E.pool.set(it.id, it);
+      if (!it || !it.url || (pool === E.pool && E.byId.has(it.id)) || pool.has(it.id) || !safe(it)) continue;
+      it.rnd = Math.random() * (q ? 0.15 : 0.45);
+      if (q) { it.q = q; it.rel = relevance(it, qw); }
+      pool.set(it.id, it);
     }
     st.fails = 0;
   } catch {
@@ -152,35 +188,41 @@ function next(recent) {
   for (const it of E.pool.values()) {
     if (E.filter && it.src !== E.filter) continue;
     const same = last.filter(x => x.src === it.src).length;
-    let s = score(it) - 0.3 * same;
-    if (last.at(-1)?.kind === it.kind) s -= 0.2;
-    if (!lately.some(x => x.src === it.src)) s += 0.25;
-    if (s > anyTop) { anyTop = s; any = it; }
-    if (same < 2 && s > top) { top = s; best = it; }
+    let adj = -0.3 * same;
+    if (last.at(-1)?.kind === it.kind) adj -= 0.2;
+    if (!lately.some(x => x.src === it.src)) adj += 0.25;
+    const s = (Number.isFinite(score(it)) ? score(it) : -9) + adj; // an odd number from a site never hides a card for good
+    if (s > anyTop) { anyTop = s; any = [it, adj]; }
+    if (same < 2 && s > top) { top = s; best = [it, adj]; }
   }
   return best || any;
 }
 const feats = it => [`s:${it.src}`, `k:${it.kind}`, ...(it.topics || []).map(t => 't:' + t)];
-function score(it) {
-  let s = 0.8 * Math.min(1, Math.log10(1 + (it.pop || 0)) / Math.log10(1 + POP[it.src]));
-  for (const f of feats(it)) s += (E.taste[f] || 0) * 0.45;
-  if (it.img) s += 0.25;
-  if (E.seen.has(it.id)) s -= 1.2;
-  return s + (it.rnd || 0);
+// A card's points, part by part (the same numbers "Why this card?" shows).
+function parts(it) {
+  const pop = 0.8 * Math.min(1, Math.log10(1 + Math.max(0, +it.pop || 0)) / Math.log10(1 + POP[it.src]));
+  const taste = feats(it).map(f => [f, (E.taste[f] || 0) * 0.45]);
+  const img = it.img ? 0.25 : 0, seen = E.seen.has(it.id) ? (it.q ? -0.3 : -1.2) : 0;
+  const rel = it.q && it.q === E.q ? 1.6 * (it.rel || 0) : 0, rnd = it.rnd || 0;
+  return { pop, taste, img, seen, rel, rnd, total: pop + taste.reduce((n, x) => n + x[1], 0) + img + seen + rel + rnd };
 }
+const score = it => parts(it).total;
+const clamp = w => Math.max(-3, Math.min(3, w));
 function learn(it, w) {
   if (!it || !w) return;
-  for (const f of feats(it)) E.taste[f] = Math.max(-3, Math.min(3, (E.taste[f] || 0) * 0.995 + w));
+  for (const f of feats(it)) E.taste[f] = clamp((E.taste[f] || 0) * 0.995 + w);
   E.dirty = true;
   save();
 }
+function nudge(f, w) { E.taste[f] = clamp((E.taste[f] || 0) * 0.995 + w); E.dirty = true; save(); }
 
 function append(n, at) {
   const list = $('#enList');
   const add = [], recent = at ? E.list.slice(0, E.list.indexOf(at) + 1).slice(-6) : E.list.slice(-6);
   for (let i = 0; i < n; i++) {
-    const it = next(recent);
+    const [it, adj] = next(recent) || [];
     if (!it) break;
+    it.pick = { ...parts(it), adj }; // why it came now
     E.pool.delete(it.id);
     E.byId.set(it.id, it);
     add.push(it);
@@ -219,7 +261,7 @@ function card(it, because) {
     ${who}
     ${it.kind !== 'post' ? media : ''}
     <div class="en-body">
-      ${it.kind !== 'post' ? `<p class="en-src"><span class="en-dot"></span>${esc(KIND[it.kind] || LABEL[it.src])}<span class="en-site">${esc(it.site || LABEL[it.src])}</span></p>` : ''}
+      ${it.kind !== 'post' ? `<p class="en-src"><span class="en-dot"></span>${esc(it.label || KIND[it.kind] || LABEL[it.src])}<span class="en-site">${esc(it.site || LABEL[it.src])}</span></p>` : ''}
       ${it.title ? `<h3>${esc(it.title)}</h3>` : ''}
       ${it.sub ? `<p class="en-sub">${esc(it.sub)}</p>` : ''}
       ${it.text ? `<p class="en-text" data-etext>${esc(it.text)}</p>` : ''}
@@ -244,6 +286,8 @@ function onClick(e) {
   if (t.closest('[data-eretry]')) { for (const st of Object.values(E.src)) { st.done = false; st.fails = 0; } $('#encore .en-stuck')?.remove(); fill(true); return; }
   if (t.closest('[data-ego]')) { t.closest('.en-break')?.remove(); E.nextBreak = E.used + Math.max(15, E.brk) * 60; return; }
   if (t.closest('[data-edone]')) { A.home(); return; }
+  if (t.closest('[data-eclear]')) { $('#enQ').value = ''; leaveSearch(); return; }
+  if (t.closest('[data-eask]')) { A.chorus(E.q); return; }
   if (!it) return;
   if (t.closest('[data-elike]')) return like(it, t.closest('[data-elike]'));
   if (t.closest('[data-esend]')) { learn(it, 1.2); A.share(`${it.title || it.by || 'Look at this'}\n${it.url}`, 'Send to a friend'); return; }
@@ -300,6 +344,7 @@ function like(it, b) {
 
 function cardMenu(it, anchor) {
   menu(anchor, [
+    { label: 'Why this card?', icon: 'sparkle', on: () => why(it) },
     { label: 'Show less like this', icon: 'eyeOff', on: () => { learn(it, -1.5); hide(it); toast('You’ll see less like that.'); } },
     { label: `Ask Chorus about it`, icon: 'search', on: () => A.chorus(it.title && it.kind !== 'potd' && it.kind !== 'onthisday' ? `Tell me about ${it.title}` : it.sub || it.title || '') },
     { label: 'Copy link', icon: 'link', on: () => navigator.clipboard?.writeText(it.url).then(() => toast('Link copied'), () => toast('Couldn’t copy')) },
@@ -323,12 +368,124 @@ function setFilter(k) {
 }
 function setSource(k, on) {
   E.off = on ? E.off.filter(x => x !== k) : [...new Set([...E.off, k])];
-  if (!on) { for (const [id, x] of E.pool) if (x.src === k) E.pool.delete(id); if (E.filter === k) E.filter = ''; }
+  if (!on) { for (const pool of [E.pool, E.feed?.pool]) for (const [id, x] of pool || []) if (x.src === k) pool.delete(id); if (E.filter === k) E.filter = ''; }
   E.dirty = true;
   save();
   const c = $('#encore .en-chips');
   if (c) c.innerHTML = chips();
   start();
+}
+
+/* ---------- searching ---------- */
+
+// The same sites, asked about your words. The feed waits, just as it was.
+function search(raw) {
+  const q = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (!q) return leaveSearch();
+  if (!E.q) E.feed = { pool: E.pool, src: E.src, filter: E.filter };
+  E.q = q;
+  E.qw = qwords(q);
+  E.pool = new Map();
+  E.src = {};
+  E.filter = '';
+  E.qlearn = true;
+  once.clear();
+  for (const t of topicsOf(q)) nudge('t:' + t, 0.2); // searching for it says you like it, a little
+  paintTop();
+  start();
+}
+function leaveSearch() {
+  const x = $('#encore .en-x');
+  if (!E.q) { if (x) x.hidden = true; return; }
+  E.q = '';
+  E.qw = [];
+  ({ pool: E.pool, src: E.src, filter: E.filter } = E.feed || { pool: new Map(), src: {}, filter: '' });
+  E.feed = null;
+  paintTop();
+  start();
+}
+function paintTop() {
+  const c = $('#encore .en-chips'), f = $('#enFor'), x = $('#encore .en-x'), q = $('#enQ');
+  if (c) c.innerHTML = chips();
+  if (q && E.q) q.value = E.q;
+  if (x) x.hidden = !E.q;
+  if (f) {
+    f.hidden = !E.q;
+    f.innerHTML = E.q ? `<span>Results for <b>“${esc(E.q)}”</b></span><button type="button" class="link" data-eclear>${icon('back')}Back to For you</button>` : '';
+  }
+}
+
+const STOP = new Set('a an the of and or in on at to for from with by about is are was were be what which who whom how why when where do does did i me my you your it its this that these those some any'.split(' '));
+const wordsOf = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[\p{L}\p{N}]+/gu) || [];
+const root = w => w.length > 4 ? w.replace(/(ies|es|s)$/, '') : w.length > 3 ? w.replace(/s$/, '') : w;
+const qwords = q => { const w = wordsOf(q).filter(x => !STOP.has(x)); return (w.length ? w : wordsOf(q)).map(root).slice(0, 8); };
+// How well a card matches your words: the title counts most (all the more if it
+// is just your words), then the text, then how high the site itself ranked it. From 0 to 1.
+function relevance(it, qw) {
+  if (!qw.length) return 0;
+  const cover = t => {
+    const ws = wordsOf(t).map(root);
+    return qw.filter(w => ws.some(x => x === w || (w.length >= 4 && x.startsWith(w)))).length / qw.length;
+  };
+  const title = Math.max(cover(`${it.title || ''} ${it.sub || ''}`), it.tagged ? 0.6 : 0);
+  const text = Math.max(cover(it.text || ''), it.tagged ? 1 : 0);
+  // The title is just your words ("Dog" for "dogs"): the thing itself, so it comes first.
+  const exact = it.title && wordsOf(it.title).map(root).join(' ') === qw.join(' ') ? 0.2 : 0;
+  return Math.min(1, 0.45 * title + exact + 0.2 * text + 0.15 / (1 + (it.rank || 0) / 8));
+}
+
+/* ---------- why: one card, and the whole thing ---------- */
+
+const FEAT = {
+  s: { wiki: 'Wikipedia', news: 'News links', social: 'Mastodon posts', tech: 'Hacker News', nature: 'Wildlife photos' },
+  k: { tfa: 'Featured articles', potd: 'Pictures of the day', onthisday: 'On this day', article: 'Wikipedia articles', link: 'Shared links', post: 'Popular posts', story: 'Tech stories', photo: 'Wildlife' },
+  t: { tech: 'Technology', film: 'Film and TV', sports: 'Sport' },
+};
+const featName = f => { const [t, k] = [f.slice(0, 1), f.slice(2)]; return FEAT[t]?.[k] || k.replace(/^./, c => c.toUpperCase()); };
+const pts = n => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}`;
+
+function why(it) {
+  const p = it.pick || { ...parts(it), adj: 0 };
+  const rows = [];
+  if (p.rel) rows.push(['search', `It matches “${it.q}”`, p.rel]);
+  rows.push(['bolt', p.pop >= 0.6 ? 'Very popular' : p.pop >= 0.3 ? 'Popular' : 'Not many people have seen it yet', p.pop, it.meta || '']);
+  for (const [f, w] of p.taste) {
+    if (Math.abs(w) < 0.04) continue;
+    rows.push([w > 0 ? 'heart' : 'eyeOff', `${w > 0 ? 'You like' : 'You often skip'} ${featName(f)}`, w, 'From what you’ve liked, opened, sent and stopped on']);
+  }
+  if (p.img) rows.push(['image', 'It has a picture', p.img]);
+  if (p.seen) rows.push(['clock', 'You’ve seen it before', p.seen]);
+  if (p.adj) rows.push(['infinity', p.adj > 0 ? 'Something different from the last few cards' : 'Like the last few cards, so a little lower', p.adj]);
+  if (p.rnd) rows.push(['sparkle', 'A little chance, so Encore isn’t always the same', p.rnd]);
+  const el = sheet(`<h2>Why this card?</h2>
+    <p class="sub">Encore gives every card points and shows the one with the most next. This one had ${(p.total + (p.adj || 0)).toFixed(2)}:</p>
+    <ul class="en-whys">${rows.map(([i, t, n, small]) => `<li>${icon(i)}<span>${esc(t)}${small ? `<small>${esc(small)}</small>` : ''}</span><b class="${n < 0 ? 'neg' : ''}">${pts(n)}</b></li>`).join('')}</ul>
+    <p class="fine">${icon('lock')}All of this is worked out on this device.</p>
+    <div class="actions"><button type="button" class="btn" data-ehow>How Encore works</button><button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'enwhy' });
+  el.querySelector('[data-ehow]').addEventListener('click', () => how());
+}
+
+// The rules, in full, and what Encore has learned about you.
+export function how() {
+  const learned = Object.entries(E.taste).filter(([, w]) => Math.abs(w) >= 0.1).sort((a, b) => b[1] - a[1]);
+  const likes = learned.filter(x => x[1] > 0).slice(0, 6), less = learned.filter(x => x[1] < 0).slice(-4).reverse();
+  const bar = ([f, w]) => `<li><span>${esc(featName(f))}</span><i class="${w < 0 ? 'neg' : ''}"><i style="width:${Math.round(Math.abs(w) / 3 * 100)}%"></i></i><b>${w > 0 ? '+' : '−'}${Math.abs(w).toFixed(1)}</b></li>`;
+  const el = sheet(`<h2>${icon('sparkle')}How Encore picks what you see</h2>
+    <ol class="ch-how en-how">
+      <li><b>Where the cards come from.</b> Wikipedia (what most people are reading, the featured article, the picture of the day, and on this day), Mastodon (the links and posts people share most), Hacker News (top stories) and iNaturalist (the most-liked wildlife photos of the last two months). Encore loads them straight from those sites.</li>
+      <li><b>Every card gets points.</b> Up to 0.8 for how popular it is, compared with what’s a lot on that site. For what you like: the site, the kind of card and up to three topics (space, music, food…) each add what Encore has learned about them × 0.45. A picture adds 0.25. Having seen it already takes away 1.2. And a little chance, up to 0.45, so it isn’t always the same.</li>
+      <li><b>Then some variety.</b> The card with the most points comes next, but it loses 0.3 for each of the last three cards from the same site, and 0.2 if the last card was the same kind. A site not shown in the last six cards gets 0.25 more. And at most two of any four cards in a row come from one site, while others have cards.</li>
+      <li><b>What teaches it.</b> Like: +1 (unlike: −1), and up to two cards like it come straight after. Send to a friend: +1.2. Open: +0.6. Tap the text to read it all: +0.3. Stop on a card for 2.5 seconds or more: up to +0.36, more the longer you stay. Scroll past in under 0.8 seconds: −0.04. Show less like this: −1.5. Searching for something: +0.2 for its topics, and +0.1 for each topic that at least two of the first six results share. Each lesson counts for the card’s site, kind and topics, older lessons fade a little each time it learns, and nothing goes past −3 or +3.</li>
+      <li><b>Searching.</b> Your words go to Wikipedia, Hacker News and iNaturalist, and to Mastodon as a hashtag. Each result gets up to 1.6 more points for how well it matches: your words in the title count most (a title that is just your words, most of all), then in the text, then how high the site ranked it.</li>
+      <li><b>Kept out.</b> Adult and violent things, posts marked sensitive, posts in other languages, and posts from bots.</li>
+      <li><b>Breaks.</b> After an hour (you can change it, or turn it off) Encore suggests a break. Come back after 30 minutes and it starts fresh.</li>
+      <li><b>What it keeps, on this device only.</b> The numbers it has learned, the last 1,500 cards you’ve seen and 500 you’ve liked, which sites are off, and the reminder. “Forget what Encore learned” clears it.</li>
+    </ol>
+    <h3 class="en-lh">What Encore has learned about you</h3>
+    ${likes.length || less.length ? `${likes.length ? `<p class="en-lsub">More of</p><ul class="en-learn">${likes.map(bar).join('')}</ul>` : ''}${less.length ? `<p class="en-lsub">Less of</p><ul class="en-learn">${less.map(bar).join('')}</ul>` : ''}`
+      : '<p class="fine">Nothing yet. Like, open or stop on a few cards and it will show here.</p>'}
+    <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'enhow chhow' });
+  return el;
 }
 
 /* ---------- watching what you look at ---------- */
@@ -394,6 +551,7 @@ export function prefs() {
     <p class="sub">Choose what shows up. Encore learns the rest from what you like, open and send.</p>
     <div class="sws">${Object.entries(SOURCES).map(([k, s]) => `<label class="sw"><span>${esc(s.name)}<small>${esc(s.note)}</small></span><input type="checkbox" data-esrc="${k}" ${E.off.includes(k) ? '' : 'checked'}><i></i></label>`).join('')}</div>
     <div class="field"><label class="lbl" for="enBrk">Break reminder</label><div class="selwrap"><select class="select" id="enBrk">${[[0, 'Never'], [30, 'After 30 minutes'], [60, 'After an hour'], [120, 'After two hours']].map(([v, t]) => `<option value="${v}" ${E.brk === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <button type="button" class="btn" id="enHow">${icon('sparkle')}How Encore picks what you see</button>
     <button type="button" class="btn" id="enReset">${icon('refresh')}Forget what Encore learned</button>
     <p class="fine">${icon('lock')}Encore loads straight from these sites. What it learns about you stays on this device.</p>
     <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'enprefs' });
@@ -405,6 +563,7 @@ export function prefs() {
     }
     if (e.target.id === 'enBrk') { E.brk = +e.target.value; E.nextBreak = E.brk ? E.used + E.brk * 60 : 0; E.dirty = true; save(); }
   });
+  el.querySelector('#enHow').addEventListener('click', () => how());
   el.querySelector('#enReset').addEventListener('click', () => {
     E.taste = {};
     E.seen.clear();
@@ -463,6 +622,8 @@ const TOPICS = [
   ['places', /\b(country|city|cities|travel\w*|island\w*|capital|village|mountain\w*|river\w*|lake\w*)\b/i],
 ];
 const topicsOf = text => TOPICS.filter(([, re]) => re.test(text || '')).map(([t]) => t).slice(0, 3);
+// A card's own topic first, then what its words are about: three at most, each once.
+const withTopic = (t, text) => [...new Set([t, ...topicsOf(text)])].slice(0, 3);
 
 // A Wikipedia picture, big enough for a phone (Wikimedia's own standard sizes).
 function wimg(p) {
@@ -501,7 +662,7 @@ async function wikiMore(st) {
     out.push({
       id: 'wp:' + im.title, src: 'wiki', kind: 'potd', title: 'Picture of the day', text: strip(im.description?.text || im.description?.html || ''),
       img: safeUrl(w > 960 ? im.thumbnail.source.replace(/\/\d+px-/, '/960px-') : im.image?.source || im.thumbnail.source), w, h, alt: strip(im.description?.text || 'Picture of the day'),
-      url: safeUrl(im.file_page || ''), meta: im.artist?.text ? `By ${strip(im.artist.text).slice(0, 80)}` : '', metaIcon: 'image', topics: ['art', ...topicsOf(im.description?.text)], pop: 4e5,
+      url: safeUrl(im.file_page || ''), meta: im.artist?.text ? `By ${strip(im.artist.text).slice(0, 80)}` : '', metaIcon: 'image', topics: withTopic('art', im.description?.text), pop: 4e5,
     });
   }
   for (const a of (r.mostread?.articles || []).slice(0, 30)) out.push(page(a, 'article', { meta: `${count(a.views || 0)} people read this ${when}`.trim() }));
@@ -512,7 +673,7 @@ async function wikiMore(st) {
     out.push({
       id: `otd:${ev.year}:${t}`, src: 'wiki', kind: 'onthisday', title: `${ev.year}: ${t}`, text: ev.text, img: im?.src || '', w: im?.w, h: im?.h, alt: t,
       url: safeUrl(p.content_urls?.mobile?.page || p.content_urls?.desktop?.page || ''), meta: `On this day, ${new Date().getFullYear() - ev.year} years ago`, metaIcon: 'clock',
-      topics: ['history', ...topicsOf(ev.text)].slice(0, 3), pop: 6e4,
+      topics: withTopic('history', ev.text), pop: 6e4,
     });
   }
   return out.filter(Boolean);
@@ -541,18 +702,20 @@ async function socialMore(st) {
   const r = await getJson(`https://mastodon.social/api/v1/trends/statuses?limit=20&offset=${off}`);
   st.cur = off + 20;
   if (!Array.isArray(r) || r.length < 20 || st.cur >= 120) st.done = true;
-  return (Array.isArray(r) ? r : []).filter(s => s && !s.sensitive && !s.spoiler_text && langOk(s.language) && !s.account?.bot && !s.reblog).map(s => {
-    const m = (s.media_attachments || []).find(x => ['image', 'gifv', 'video'].includes(x.type));
-    const text = textOf(s.content).slice(0, 700), a = s.account || {};
-    const meta = m?.meta?.small || m?.meta?.original;
-    return {
-      id: 's:' + s.uri, src: 'social', kind: 'post', by: strip(a.display_name || '') || a.username || '', handle: '@' + (a.acct || a.username || ''),
-      av: safeUrl(a.avatar_static || a.avatar || ''), text, img: m ? safeUrl(m.preview_url || m.url || '') : '', video: m && m.type !== 'image' ? safeUrl(m.url || '') : '',
-      w: meta?.width, h: meta?.height, alt: strip(m?.description || ''), url: safeUrl(s.url || s.uri || ''),
-      pop: (s.favourites_count || 0) + 2 * (s.reblogs_count || 0), meta: `${count(s.favourites_count || 0)} likes · ${count(s.reblogs_count || 0)} boosts`, metaIcon: 'heart',
-      topics: topicsOf(text),
-    };
-  }).filter(x => x.text || x.img);
+  return (Array.isArray(r) ? r : []).filter(okPost).map(postItem).filter(x => x.text || x.img);
+}
+const okPost = s => s && !s.sensitive && !s.spoiler_text && langOk(s.language) && !s.account?.bot && !s.reblog;
+function postItem(s) {
+  const m = (s.media_attachments || []).find(x => ['image', 'gifv', 'video'].includes(x.type));
+  const text = textOf(s.content).slice(0, 700), a = s.account || {};
+  const meta = m?.meta?.small || m?.meta?.original;
+  return {
+    id: 's:' + s.uri, src: 'social', kind: 'post', by: strip(a.display_name || '') || a.username || '', handle: '@' + (a.acct || a.username || ''),
+    av: safeUrl(a.avatar_static || a.avatar || ''), text, img: m ? safeUrl(m.preview_url || m.url || '') : '', video: m && m.type !== 'image' ? safeUrl(m.url || '') : '',
+    w: meta?.width, h: meta?.height, alt: strip(m?.description || ''), url: safeUrl(s.url || s.uri || ''),
+    pop: (s.favourites_count || 0) + 2 * (s.reblogs_count || 0), meta: `${count(s.favourites_count || 0)} likes · ${count(s.reblogs_count || 0)} boosts`, metaIcon: 'heart',
+    topics: topicsOf(text),
+  };
 }
 
 async function techMore(st) {
@@ -561,14 +724,15 @@ async function techMore(st) {
   if (p >= 30) st.done = true;
   const base = 'https://hn.algolia.com/api/v1/search?';
   const r = await getJson(base + (p === 0 ? qs({ tags: 'front_page', hitsPerPage: 30 }) : qs({ tags: 'story', numericFilters: 'points>300', hitsPerPage: 30, page: p - 1 })));
-  return (r.hits || []).filter(h => h.title).map(h => {
-    const item = `https://news.ycombinator.com/item?id=${encodeURIComponent(h.objectID)}`;
-    return {
-      id: 'hn:' + h.objectID, src: 'tech', kind: 'story', title: strip(h.title), text: h.story_text ? strip(h.story_text).slice(0, 400) : '',
-      url: safeUrl(h.url || '') || item, site: host(h.url || '') || 'news.ycombinator.com', pop: h.points || 0,
-      meta: `${count(h.points || 0)} points · ${count(h.num_comments || 0)} comments`, metaIcon: 'bolt', topics: ['tech', ...topicsOf(h.title)].slice(0, 3),
-    };
-  });
+  return (r.hits || []).filter(h => h.title).map(hnItem);
+}
+function hnItem(h) {
+  const item = `https://news.ycombinator.com/item?id=${encodeURIComponent(h.objectID)}`;
+  return {
+    id: 'hn:' + h.objectID, src: 'tech', kind: 'story', title: strip(h.title), text: h.story_text ? strip(h.story_text).slice(0, 400) : '',
+    url: safeUrl(h.url || '') || item, site: host(h.url || '') || 'news.ycombinator.com', pop: h.points || 0,
+    meta: `${count(h.points || 0)} points · ${count(h.num_comments || 0)} comments`, metaIcon: 'bolt', topics: withTopic('tech', h.title),
+  };
 }
 
 async function natureMore(st) {
@@ -579,15 +743,96 @@ async function natureMore(st) {
   const r = await getJson('https://api.inaturalist.org/v1/observations?' + qs({
     photos: true, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, d1, term_id: 17, term_value_id: 18, locale: lang,
   }));
-  return (r.results || []).filter(o => o.photos?.length && o.taxon).map(o => {
-    const ph = o.photos[0], dim = ph.original_dimensions, common = o.taxon.preferred_common_name || '';
-    const title = (common || o.taxon.name || '').replace(/^./, c => c.toUpperCase());
+  return (r.results || []).filter(o => o.photos?.length && o.taxon).map(natureItem).filter(x => x.img);
+}
+function natureItem(o) {
+  const ph = o.photos[0], dim = ph.original_dimensions, common = o.taxon.preferred_common_name || '';
+  const title = (common || o.taxon.name || '').replace(/^./, c => c.toUpperCase());
+  return {
+    id: 'n:' + o.id, src: 'nature', kind: 'photo', title, sub: common ? o.taxon.name : '', text: '',
+    img: safeUrl(String(ph.url || '').replace(/\/square\./, '/large.')), w: dim?.width, h: dim?.height, alt: title,
+    url: safeUrl(o.uri || `https://www.inaturalist.org/observations/${o.id}`), site: strip(o.place_guess || '').slice(0, 60),
+    pop: o.faves_count || 0, meta: `Photo by ${o.user?.login || 'someone'}${o.faves_count ? ` · ${count(o.faves_count)} faves` : ''}`, metaIcon: 'camera',
+    topics: ['nature', ({ Aves: 'birds', Mammalia: 'mammals', Insecta: 'insects', Plantae: 'plants', Reptilia: 'reptiles', Amphibia: 'amphibians', Fungi: 'fungi', Actinopterygii: 'fish', Mollusca: 'sea life', Arachnida: 'spiders' })[o.taxon.iconic_taxon_name] || 'wildlife'],
+  };
+}
+
+/* ---------- searching each site ---------- */
+
+// Wikipedia's own search, most relevant first, with how many people read each page last week.
+async function wikiFind(st, q) {
+  const off = st.cur || 0;
+  const r = await getJson('https://en.wikipedia.org/w/api.php?' + qs({
+    action: 'query', format: 'json', formatversion: 2, origin: '*', generator: 'search', gsrsearch: q, gsrlimit: 20, gsroffset: off, gsrenablerewrites: 1,
+    prop: 'extracts|pageimages|description|info|pageviews', exintro: 1, explaintext: 1, exsentences: 4, exlimit: 20, piprop: 'thumbnail|original', pithumbsize: 960, pilimit: 20, inprop: 'url', pvipdays: 7,
+  }));
+  st.cur = off + 20;
+  if (!r?.continue?.gsroffset || st.cur >= 200) st.done = true;
+  const pages = (r?.query?.pages || []).filter(p => p && p.ns === 0 && p.extract && !/\b(may|might) (also )?refer to\b/.test(p.extract)).sort((a, b) => (a.index || 0) - (b.index || 0));
+  return pages.map((p, i) => {
+    const th = p.thumbnail, or = p.original, views = Object.values(p.pageviews || {}).reduce((n, v) => n + (+v || 0), 0);
     return {
-      id: 'n:' + o.id, src: 'nature', kind: 'photo', title, sub: common ? o.taxon.name : '', text: '',
-      img: safeUrl(String(ph.url || '').replace(/\/square\./, '/large.')), w: dim?.width, h: dim?.height, alt: title,
-      url: safeUrl(o.uri || `https://www.inaturalist.org/observations/${o.id}`), site: strip(o.place_guess || '').slice(0, 60),
-      pop: o.faves_count || 0, meta: `Photo by ${o.user?.login || 'someone'}${o.faves_count ? ` · ${count(o.faves_count)} faves` : ''}`, metaIcon: 'camera',
-      topics: ['nature', ({ Aves: 'birds', Mammalia: 'mammals', Insecta: 'insects', Plantae: 'plants', Reptilia: 'reptiles', Amphibia: 'amphibians', Fungi: 'fungi', Actinopterygii: 'fish', Mollusca: 'sea life', Arachnida: 'spiders' })[o.taxon.iconic_taxon_name] || 'wildlife'],
+      id: 'w:' + p.title, src: 'wiki', kind: 'article', label: 'Wikipedia article', title: p.title, sub: p.description || '', text: p.extract,
+      img: safeUrl(th?.source || ''), w: or?.width || th?.width, h: or?.height || th?.height, alt: p.title,
+      url: safeUrl(p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`),
+      topics: topicsOf(`${p.description || ''} ${p.extract}`), pop: views, rank: off + i,
+      meta: views ? `${count(views)} people read this last week` : '', metaIcon: 'bolt',
     };
-  }).filter(x => x.img);
+  });
+}
+
+// Mastodon: the hashtag (“black holes” is #blackholes). Its links are News, the rest Posts;
+// both read the same pages of it, fetched once.
+const once = new Map();
+const fetchOnce = url => { if (!once.has(url)) once.set(url, getJson(url).catch(e => { once.delete(url); throw e; })); return once.get(url); };
+async function tagged(st, q) {
+  const tag = wordsOf(q).join('').slice(0, 60);
+  if (!tag) { st.done = true; return []; }
+  const r = await fetchOnce(`https://mastodon.social/api/v1/timelines/tag/${encodeURIComponent(tag)}?` + qs({ limit: 40, ...(st.max ? { max_id: st.max } : {}) }));
+  st.cur = (st.cur || 0) + 1;
+  if (!Array.isArray(r) || !r.length) { st.done = true; return []; }
+  st.max = r.at(-1).id;
+  if (r.length < 40 || st.cur >= 5) st.done = true;
+  const base = (st.cur - 1) * 40;
+  return r.map((x, i) => ({ s: x, rank: base + i }));
+}
+async function newsFind(st, q) {
+  return (await tagged(st, q)).filter(({ s }) => okPost(s) && s.card?.url && s.card?.title).map(({ s, rank }) => {
+    const c = s.card, title = strip(c.title), a = s.account || {};
+    return {
+      id: 'l:' + c.url, src: 'news', kind: 'link', label: 'Shared link', title, text: strip(c.description || '').slice(0, 500),
+      img: safeUrl(c.image || ''), w: c.width, h: c.height, alt: strip(c.image_description || ''),
+      url: safeUrl(c.url), site: strip(c.provider_name || '') || host(c.url), pop: (s.favourites_count || 0) + 2 * (s.reblogs_count || 0),
+      meta: `Shared on Mastodon by ${strip(a.display_name || '') || a.username || 'someone'} · ${count(s.favourites_count || 0)} likes · ${count(s.reblogs_count || 0)} boosts`, metaIcon: 'bolt',
+      topics: topicsOf(`${title} ${c.description || ''}`), tagged: true, rank,
+    };
+  });
+}
+async function socialFind(st, q) {
+  return (await tagged(st, q)).filter(({ s }) => okPost(s) && !(s.card?.url && s.card?.title)).map(({ s, rank }) => ({ ...postItem(s), tagged: true, rank })).filter(x => x.text || x.img);
+}
+
+// Hacker News: stories that match, as Hacker News's search ranks them.
+async function techFind(st, q) {
+  const p = st.cur || 0;
+  st.cur = p + 1;
+  const r = await getJson('https://hn.algolia.com/api/v1/search?' + qs({ query: q, tags: 'story', hitsPerPage: 20, page: p }));
+  if (!r.hits?.length || st.cur >= Math.min(r.nbPages || 1, 10)) st.done = true;
+  return (r.hits || []).filter(h => h.title).map((h, i) => ({ ...hnItem(h), label: 'Hacker News story', rank: p * 20 + i }));
+}
+
+// iNaturalist: the animal or plant your words name, then its most-liked photos.
+async function natureFind(st, q) {
+  if (st.taxon === undefined) {
+    const t = await getJson('https://api.inaturalist.org/v1/taxa/autocomplete?' + qs({ q, per_page: 5, locale: lang, is_active: true }));
+    const qw = qwords(q);
+    const named = x => { const ws = wordsOf(`${x.matched_term || ''} ${x.preferred_common_name || ''} ${x.name || ''}`).map(root); return qw.every(w => ws.some(y => y === w || (w.length >= 4 && y.startsWith(w)))); };
+    st.taxon = (t.results || []).find(x => x && x.observations_count > 0 && qw.length && named(x))?.id || 0;
+  }
+  if (!st.taxon) { st.done = true; return []; }
+  const page = (st.cur || 0) + 1;
+  st.cur = page;
+  const r = await getJson('https://api.inaturalist.org/v1/observations?' + qs({ taxon_id: st.taxon, photos: true, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, term_id: 17, term_value_id: 18, locale: lang }));
+  if (!r.results?.length || page >= 10 || page * 20 >= (r.total_results || 0)) st.done = true;
+  return (r.results || []).filter(o => o.photos?.length && o.taxon).map((o, i) => ({ ...natureItem(o), label: 'Wildlife photo', rank: (page - 1) * 20 + i })).filter(x => x.img);
 }

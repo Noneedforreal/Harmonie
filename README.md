@@ -21,7 +21,11 @@ No accounts, no phone numbers, and no server that keeps your messages.
 
 | Posts | Writing a post |
 | --- | --- |
-| ![Posts from friends and friends of friends, with photos, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it, the words, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
+| ![Posts from friends and friends of friends, with photos, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it, the words with a count of words and emojis, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
+
+| Post streak | Your streak |
+| --- | --- |
+| ![A pop-up with a flame and confetti: 3 days in a row, 15 emojis and 80 words unlocked](screenshots/phone-streak.png) | ![The streak sheet: the last 14 days, the best streak, and the limits that grow with the streak](screenshots/phone-streak-sheet.png) |
 
 | Hold the big button | Camera |
 | --- | --- |
@@ -40,9 +44,9 @@ No accounts, no phone numbers, and no server that keeps your messages.
 - **One big button** on the home screen:
   - **Tap it for the camera:** a photo, or a video of up to 15 seconds, with filters, sent to friends or posted in a few taps. See [The camera](#the-camera).
   - **Hold it**, and it splits into three. Slide to one and let go, or let go first and then tap one. On a computer, right-click it, or press the down arrow key on it.
-    - **Chorus** answers questions, and shows how many sources agree and which you can trust most. See [Chorus](#chorus).
+    - **Chorus** answers questions: it searches the web, reads the pages it finds, and shows how many sources agree and which you can trust most. See [Chorus](#chorus).
     - **Posts** from your friends and their friends. See [Posts](#posts).
-    - **Encore**: what the world is reading and sharing, one card after another. See [Encore](#encore).
+    - **Encore**: what the world is reading and sharing, one card after another, with a search, and **Why this card?** on every card. See [Encore](#encore).
 - **Friends bar** at the bottom of the screen. The glow around each friend shows where they are:
   - **Teal:** they have harmonie open right now.
   - **Amber:** their phone or computer is on, but harmonie is in the background or they stepped away.
@@ -55,7 +59,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - typing indicators, read receipts, search and unread badges;
   - **message effects:** write "happy birthday" and balloons float up the screen. Congratulations, I love you, happy new year, merry Christmas and good night have their own, and emoji sent on their own come alive.
 - **Groups**, with names, members and their own calls.
-- **Posts** for photos, videos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. See [Posts](#posts).
+- **Posts** for photos, videos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. Five big buttons along the bottom do what you need most (mute, camera, speaker or screen sharing, reactions and hanging up); your devices and a bigger call are at the top. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
@@ -385,7 +389,43 @@ Posts you've seen move down under **You're all caught up**, so new ones are alwa
 
 **How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. With **Friends of friends**, your friends pass it on to their friends. Each post, like and comment is signed by whoever made it, so nobody passing it on can change it or pretend to be someone else, and a friend only gets a post they're allowed to see. Posts are kept encrypted on each device, like messages.
 
-**Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, friends of friends' for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by friends of theirs: past that, their oldest posts make way.
+**Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), plus the emoji and word limits of your streak (see [Post streaks](#post-streaks)), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, friends of friends' for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by friends of theirs: past that, their oldest posts make way.
+
+### Post streaks
+
+Post at least once a day, and your streak grows by one. Miss a whole day, and it starts again. Your streak is at the top of **Posts**: tap it to see your last 14 days, your best streak and what you unlock next. A small flame with the count also shows next to **Posts** on the home screen.
+
+**Limits that grow with your streak.** A post can have only so many emojis and words. Keep your streak going, and you get more:
+
+| Streak | Level | Emojis | Words |
+|---|---|---|---|
+| Start | Spark | 10 | 50 |
+| 3 days | Flame | 15 | 80 |
+| 7 days | Blaze | 25 | 120 |
+| 14 days | Bonfire | 40 | 200 |
+| 30 days | Wildfire | 60 | 300 |
+| 100 days | Legend | no limit | no limit |
+
+- While you write, the counter under the box shows how many you've used, such as "12/50 words · 3/10 emojis".
+- Go over, and a pop-up says so, the counter turns red, and **Post** waits until you take some out.
+- An emoji with a skin tone, or a flag, counts as one.
+- The camera's caption has the same limits when you choose **Post**.
+- Limits are only for your own new posts. Messages have none, and friends' posts always show in full.
+- If your streak ends, you're back to Spark's limits, and you climb again from day 1.
+
+**Pop-ups.** Every post gets one, and the more you share, the more you get:
+
+- **The first post of the day:** your streak, with sparks, and confetti when it unlocks a level.
+- **A photo:** Photo bonus! Two or more: Album bonus! A video: Video bonus!
+- **10 words or more:** Detail bonus! 25 or more: Storyteller bonus!
+- **Pictures and plenty of words together** (a photo and 25 words, or two photos or a video and 10 words): Super post!, with confetti.
+- **Anything else:** a small Posted!
+
+Tap a pop-up to go to the next one. The sparks and confetti come with **Message effects** on, and the little sounds with **Play sounds** on (both in **Settings**).
+
+**Reminders.** If you have a streak and haven't posted yet today, harmonie reminds you after 5 pm, and again after 9 pm with how many hours are left. When a streak ends, it tells you once. Reminders show only while harmonie is open on the home screen or on Posts: never in a chat, a call or a sheet, and never as notifications.
+
+Your streak is kept on your device, encrypted like everything else, and goes with your backups and moves. Days go by your device's clock, from midnight to midnight where you are.
 
 ## The camera
 
@@ -402,7 +442,7 @@ The filters are drawn on your device. A photo or video goes to the friends you p
 
 Ask anything. Hold the big button, choose **Chorus**, type a question and tap **Ask**.
 
-Chorus asks several sources at once: Wikipedia, Wikidata (a database of facts), Wiktionary (a dictionary), research papers (through OpenAlex) and comments on Hacker News. Then it shows:
+Chorus looks your question up on the web, like a browser would, and reads the top pages it finds. At the same time, it asks a few sources straight from your device: Wikipedia, Wikidata (a database of facts), Wiktionary (a dictionary), research papers (through OpenAlex) and comments on Hacker News. Then it shows:
 
 - **The answer**, from the source that answers best, with a link to it.
 - **How many sources agree**, as a percentage and as, for example, "4 of 5 sources say the same". Each source is marked **Answer from here**, **Says the same**, **Partly the same**, **Says something different** or **Doesn't say**. Sources that don't give an answer aren't counted.
@@ -412,9 +452,22 @@ Chorus asks several sources at once: Wikipedia, Wikidata (a database of facts), 
 
 It also works out sums such as `15% of 80` or `sqrt 144` on your device, and opens a web address you type.
 
+**It understands questions.** It leaves out words like "hey, can you tell me", fixes spelling mistakes it's sure about, and works out what kind of answer you want:
+
+- **a number:** how tall, how far, how many, how old. Ask "in feet" or "in km", and it answers in those;
+- **a date:** when something happened, or someone was born;
+- **a name:** who painted it, who is the CEO;
+- **a list:** the planets in the solar system, the ingredients of pancakes. The things most pages list come first;
+- **steps:** how to do something, from the most trusted page that gives them;
+- **a comparison:** which is taller, older or bigger.
+
+For something that changes, such as who holds a job now, newer pages count for more.
+
+**Searching the web** needs harmonie's search helper, a small free program on Cloudflare. It searches with DuckDuckGo (or Bing), reads the top pages, and keeps nothing. See [search-helper/README.md](search-helper/README.md) to set it up in about 5 minutes. Without it, Chorus answers from its other sources, as before.
+
 **How sure is it?** Chorus compares the sources with simple rules. For numbers and dates, it checks whether they match, allowing for rounding and units. For words, it checks whether a source says the same key things. It doesn't understand the text the way a person does, so the percentage is a quick check, not a fact-checker: when it matters, open the sources. **How Chorus works**, under each answer, says the same.
 
-**Privacy:** your question goes from your device to those sites, and to no harmonie server. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
+**Privacy:** your question goes from your device to Wikipedia and the other sources, and through the search helper to a search engine. The helper reads the pages, so the search engine and the sites see the helper, not you, and the helper keeps nothing. Your device reads the pages without running anything on them, and keeps only their text. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
 
 ## Encore
 
@@ -424,11 +477,63 @@ Hold the big button and choose **Encore**: what the world is reading and sharing
 - **It learns what you like** from what you stop to read, open, like and send, and shows more of that, with something different now and then. It learns on your device, and what it learns stays there.
 - **Like** a card (or tap its picture twice) and more like it comes right after. **Send** it to a friend, or open it. **⋯** shows less like it, turns its source off, copies the link, or asks Chorus about it.
 - **The chips at the top** show everything (**For you**) or one kind: Wikipedia, News, Posts, Tech or Nature.
+- **Search Encore**, at the top: type anything, and Encore asks the same sites about it (Wikipedia articles, Mastodon links and posts, Hacker News stories and iNaturalist photos), best matches first. Scroll until it says **That's everything**, or tap **Back to For you**: your feed is just as you left it.
+- **Why this card?** under **⋯** on any card shows the points that brought it to you, line by line.
 - **Settings** (the sliders at the top): which sources to use, the break reminder, and **Forget what Encore learned**.
 - **A break reminder:** after an hour in Encore, a card says so, with **I'm done for now** and **Keep scrolling**. Change it to 30 minutes or 2 hours, or turn it off, in Encore's settings.
 - **Nothing for adults only:** posts marked sensitive are left out, and so are cards whose words are about sex or violence. Those checks are simple, so if something slips through, **⋯ → Show less like this** hides it.
 
-Encore loads from those sites straight from your device. Like any website you visit, they see your device's internet address, but not who you are on harmonie.
+Encore loads from those sites straight from your device, searches included. Like any website you visit, they see your device's internet address, but not who you are on harmonie.
+
+### How Encore picks what you see
+
+Encore keeps a pool of cards from its sources, gives each one points, and shows the card with the most points next. **⋯ → Why this card?** shows one card's points, and **How Encore picks what you see**, in Encore's settings, shows these rules and what Encore has learned about you.
+
+**Each card's points:**
+
+| | Points |
+|---|---|
+| **How popular it is,** compared with what's a lot on its site: a million readers on Wikipedia; on Mastodon, 3,000 shares for a link, or 4,000 for a post (its likes, plus its boosts counted twice); 1,500 points on Hacker News; 60 faves on iNaturalist | 0 to 0.8 |
+| **What you like:** its site, its kind (featured article, picture of the day, trending link, popular post, top story, wildlife…) and up to three topics, each adding 0.45 × what Encore has learned about it (−3 to +3) | −6.75 to +6.75 |
+| **It has a picture** | +0.25 |
+| **You've seen it before** | −1.2 |
+| **A little chance,** so Encore isn't always the same | 0 to 0.45 |
+
+The 14 topics are space, science, tech, games, sports, music, film, history, nature, politics, health, food, art and places, found from the card's words. Wildlife photos also get the kind of animal or plant, such as birds, insects or fungi.
+
+**Variety.** Just before it picks, Encore looks at the last few cards:
+
+- −0.3 for each of the last three that came from the same site;
+- −0.2 if it's the same kind as the card just before;
+- +0.25 if its site isn't among the last six;
+- and at most two of any four cards in a row come from one site, while others are there.
+
+**What it learns.** Encore keeps a score from −3 to +3 for each site, kind and topic. Everything you do with a card changes the scores of that card's site, kind and topics:
+
+| You… | Score |
+|---|---|
+| Send it to a friend | +1.2 |
+| Like it | +1 (unlike: −1) |
+| Open it | +0.6 |
+| Tap its text to read all of it | +0.3 |
+| Stop on it for 2.5 seconds or more | +0.075 to +0.36: the longer, the more, up to 12 seconds |
+| Scroll past it in under 0.8 seconds | −0.04 |
+| **⋯ → Show less like this** | −1.5, and it goes |
+| Search for something | +0.2 for its topics, and +0.1 for each topic that at least two of the first six results share |
+
+Before each change, the old score fades by 0.5%, so what you like now counts a little more than what you liked long ago. Like a card, and up to two more like it come right after.
+
+**When you search,** each result also gets up to 1.6 points for how well it matches: your words in its title count most, a title that is exactly your search a bit more, your words in its text less, and the site's own order a little. Cards you've seen lose only 0.3, and chance adds only up to 0.15, so the best matches stay on top.
+
+**Also:**
+
+- a card counts as seen once 60% of it has been on screen for 0.6 seconds;
+- Encore fetches more when fewer than 18 cards are left, so it never runs out;
+- a site that fails three times in a row is left alone for 5 minutes;
+- after more than 30 minutes away, Encore starts again with fresh cards;
+- the filters (adults only, violence, other languages, sensitive posts and bots) take cards out before any points.
+
+Everything Encore learns is kept on your device, encrypted like your messages: the scores, the last 1,500 cards you saw and the last 500 you liked, and your settings. **Forget what Encore learned**, in its settings, clears it.
 
 ## Updates
 
@@ -442,7 +547,7 @@ The first time you open a new version, **What's new** lists what changed. It sho
 
 ```js
 {
-  v: 16,
+  v: 18,
   date: 'January 2027',
   items: [
     { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -482,6 +587,8 @@ Open that address on your computer and on your phone. Then add each other with t
 **The content security policy** at the top of `index.html` lets the page run only its own files and the short theme script beside it, which it names by its SHA-256 hash. If you change that script, change the hash too, or the theme won't load.
 
 **Notifications when harmonie is closed** go through a push relay, which only accepts requests from harmonie's own page. For your own copy, set up your own relay ([`push-relay/README.md`](push-relay/README.md)) with your page's address in `PAGES`, and put the relay's address in `RELAY`, and your page's address in `SUB`, at the top of `js/push.js`.
+
+**Chorus's web search** goes through the search helper ([`search-helper/README.md`](search-helper/README.md)), another small Cloudflare Worker. harmonie finds it from the push relay's address: a relay at `https://harmonie-push.<subdomain>.workers.dev` means a helper at `https://harmonie-search.<subdomain>.workers.dev`. Put your page's address in its `PAGES` too.
 
 ## Optional: your own introduction server
 
@@ -541,8 +648,10 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/wall.js` | The Posts screen: the feed, writing a post, photos, sending a post to a friend, and the posts on the home screen |
 | `js/hub.js` | The big button: tap for the camera, hold for Chorus, Posts and Encore |
 | `js/camera.js` | The camera: photos, videos, the filters (drawn with WebGL), and sending or posting |
-| `js/chorus.js` | Chorus: asking the sources, finding the answer, how many agree, and how far to trust each |
-| `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, what it learns you like, and the break reminder |
+| `js/chorus.js` | Chorus: understanding the question, asking the sources and the web, finding the answer, how many agree, and how far to trust each |
+| `js/pages.js` | Web pages for Chorus: asking the search helper, reading each page safely, and how far to trust each site |
+| `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, searching it, what it learns you like, Why this card?, and the break reminder |
+| `js/streak.js` | Post streaks: counting the days, the emoji and word limits, the pop-ups and reminders, and the streak sheet |
 | `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
 | `js/guard.js` | Break-in alerts: checking files, look-alike names and links, wrong passwords, floods, and the list of what happened |
@@ -550,6 +659,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `fonts/` | The Inter and Outfit fonts, served with harmonie so nothing loads from elsewhere |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |
+| `search-helper/` | The search helper for Chorus, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |
 
 The fonts are [Inter](https://github.com/rsms/inter) and [Outfit](https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font License (in `fonts/`). The password lists come by way of [zxcvbn-ts](https://github.com/zxcvbn-ts/zxcvbn) (MIT): common passwords from Mark Burnett's ten million passwords (public domain), common words from OpenSubtitles via OPUS (ODC-BY), and first names; the words for suggested passwords are from the EFF's long word list (CC BY 4.0).
