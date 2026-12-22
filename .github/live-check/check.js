@@ -267,6 +267,14 @@ async function photo(u) {
 
 /* ---------- scenarios ---------- */
 
+// Since version 16, harmonie connects straight only to friends: before the
+// link makes them friends, they meet through the server, then switch.
+async function directSoon(A, idB, B, idA, ms = 30000) {
+  const t = Date.now();
+  while (Date.now() - t < ms && (await route(A, idB) !== 'direct' || await route(B, idA) !== 'direct')) await A.page.waitForTimeout(300);
+  log(`routes ${since(t)} after becoming friends: ${A.name} ${await route(A, idB)}, ${B.name} ${await route(B, idA)}`);
+}
+
 // One opens the other's invite link: friends at once.
 async function befriend(A, B, wantRoute) {
   await onboard(A, START);
@@ -279,6 +287,7 @@ async function befriend(A, B, wantRoute) {
   const idB = await A.page.$eval('#dock .f[data-open]', e => e.dataset.open);
   await friends(A, idB);
   log(`friends after ${since(t)}; routes: ${A.name} ${await route(A, idB)}, ${B.name} ${await route(B, idA)}`);
+  if (wantRoute === 'direct') await directSoon(A, idB, B, idA);
   if (wantRoute && (await route(A, idB) !== wantRoute || await route(B, idA) !== wantRoute)) throw new Error(`expected the ${wantRoute} route`);
   return { idA, idB };
 }
@@ -304,12 +313,26 @@ async function homeOf(u) {
   await u.page.locator('#top [data-home]:visible').first().click();
   await u.page.waitForSelector('#home:not([hidden])');
 }
+// The home screen is redrawn whenever something changes (a friend comes
+// online), which replaces the big button: find it again until it holds still.
+async function bigButton(u) {
+  let err = null;
+  for (let i = 0; i < 30; i++) {
+    try {
+      const l = u.page.locator('#home .hub.big');
+      await l.scrollIntoViewIfNeeded({ timeout: 5000 });
+      const b = await l.boundingBox();
+      if (b) return b;
+    } catch (e) { err = e; }
+    await u.page.waitForTimeout(100);
+  }
+  throw err || new Error('the big button never held still');
+}
 // Since version 15 the home screen's big button opens the camera, and held, it
 // splits into Chorus, Posts and Encore: slide to one and let go.
 async function holdFor(u, which) {
   await homeOf(u);
-  await u.page.locator('#home .hub.big').scrollIntoViewIfNeeded();
-  const b = await u.page.locator('#home .hub.big').boundingBox();
+  const b = await bigButton(u);
   await u.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await u.page.mouse.down();
   await u.page.waitForSelector(`.fan.open .fan-i.${which}`, { timeout: 5000 });
@@ -560,6 +583,7 @@ function chainProblems(u, e, problems) {
 // connection's sound to it (Web Audio).
 async function callDirect(A, B) {
   const { idA, idB } = await befriend(A, B);
+  await directSoon(A, idB, B, idA);
   const routes = [await route(A, idB), await route(B, idA)];
   if (routes.some(r => r !== 'direct')) { log(`  NOTE no direct connection here (${routes.join(', ')}), so nothing to check`); return; }
   await A.page.click(`#dock .f[data-open="${idB}"]`);
@@ -1166,8 +1190,7 @@ async function screensOf(u, problems) {
   await u.page.waitForTimeout(400);
   // Since version 15: the big button, held, splits into three.
   await homeOf(u);
-  await u.page.locator('#home .hub.big').scrollIntoViewIfNeeded();
-  const b = await u.page.locator('#home .hub.big').boundingBox();
+  const b = await bigButton(u);
   await u.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await u.page.mouse.down();
   if (await u.page.waitForSelector('.fan.open .fan-i.posts', { timeout: 5000 }).catch(() => null)) {
