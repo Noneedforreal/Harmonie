@@ -1110,6 +1110,8 @@ html.camopen, html.camopen body { overflow: hidden; }
 .camera { position: fixed; inset: 0; z-index: 58; background: #000; color: #fff; overscroll-behavior: contain; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .cam-stage { position: absolute; inset: 0; overflow: hidden; }
 .cam-view, .cam-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* The camera's own video: playing in sight (Safari's rule), but under the picture. */
+.cam-src { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cam-flash { position: absolute; inset: 0; background: #fff; z-index: 2; }
 .cam-msg { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 32px; text-align: center; color: #e7e7ea; font-size: 15px; line-height: 1.45; }
 .cam-msg > .i { width: 46px; height: 46px; opacity: .7; }
