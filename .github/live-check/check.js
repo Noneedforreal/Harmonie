@@ -591,7 +591,8 @@ async function callDirect(A, B) {
   await A.page.click('#top [data-act="call"]');
   await B.page.waitForSelector('.callin', { timeout: 30000 });
   await B.page.click('.callin [data-x="yes"]');
-  const up = (u, id) => u.page.waitForFunction(async id => (await import('./js/call.js')).streamOf(id) !== null, id, { timeout: 30000, polling: 500 }).then(() => true, () => false);
+  // Polled from here: waitForFunction doesn't wait for an async check (its Promise counts as true at once).
+  const up = async (u, id) => { const t = Date.now(); while (Date.now() - t < 30000) { if (await u.page.evaluate(async id => (await import('./js/call.js')).streamOf(id) !== null, id)) return true; await u.page.waitForTimeout(500); } return false; };
   const ok = await Promise.all([up(A, idB), up(B, idA)]);
   if (!ok.every(Boolean)) {
     const shows = await B.page.evaluate(id => document.querySelector(`#stage [data-tile="${id}"] .name`)?.textContent || '', idA);
