@@ -9,7 +9,7 @@
 <title>harmonie</title>
 <meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
 <meta name="theme-color" content="#111214">
-<meta name="harmonie-version" content="18">
+<meta name="harmonie-version" content="19">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -22,12 +22,37 @@
 <link rel="stylesheet" href="app.css">
 <script>try { const l = JSON.parse(localStorage.getItem('harmonie.look') || '{}'); if (l.t) document.documentElement.dataset.theme = l.t; if (l.x) document.documentElement.dataset.text = l.x; } catch {}</script>
 <script src="vendor/peerjs.min.js" defer></script>
+<!-- All of the app's scripts at once, instead of each waiting for the one that names it. -->
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/relay.js">
+<link rel="modulepreload" href="js/net.js">
+<link rel="modulepreload" href="js/call.js">
+<link rel="modulepreload" href="js/media.js">
+<link rel="modulepreload" href="js/ringtone.js">
+<link rel="modulepreload" href="js/push.js">
+<link rel="modulepreload" href="vendor/qrcode.mjs">
+<link rel="modulepreload" href="js/move.js">
+<link rel="modulepreload" href="js/posts.js">
+<link rel="modulepreload" href="js/wall.js">
+<link rel="modulepreload" href="js/news.js">
+<link rel="modulepreload" href="js/effects.js">
+<link rel="modulepreload" href="js/camera.js">
+<link rel="modulepreload" href="js/hub.js">
+<link rel="modulepreload" href="js/chorus.js">
+<link rel="modulepreload" href="js/pages.js">
+<link rel="modulepreload" href="js/encore.js">
+<link rel="modulepreload" href="js/pwcheck.js">
+<link rel="modulepreload" href="js/guard.js">
+<link rel="modulepreload" href="js/streak.js">
+<link rel="modulepreload" href="js/credits.js">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
   <div id="boot" class="boot"><div class="logo">harmonie<i>.</i></div><p id="bootMsg"></p></div>
 
-  <section id="welcome" class="welcome" hidden>
+  <section id="welcome" class="welcome" aria-label="Welcome to harmonie" hidden>
     <form id="hello" class="hello">
       <div class="logo big">harmonie<i>.</i></div>
       <p class="lede">Messages and calls that travel straight from your device to your friends'.</p>
@@ -69,7 +94,7 @@
     </form>
   </section>
 
-  <section id="auth" class="welcome" hidden>
+  <section id="auth" class="welcome" aria-label="Sign in" hidden>
     <form id="authForm" class="hello">
       <div class="logo">harmonie<i>.</i></div>
       <div id="authAv" class="hello-av"></div>
@@ -96,7 +121,7 @@
         <div id="posts" class="posts" aria-label="Posts" hidden></div>
         <div id="chorus" class="chorus" aria-label="Chorus" hidden></div>
         <div id="encore" class="encore" aria-label="Encore" hidden></div>
-        <div id="feed" class="feed" aria-live="polite" hidden></div>
+        <div id="feed" class="feed" role="log" aria-label="Messages" tabindex="0" hidden></div>
         <button type="button" id="jump" class="jump" data-act="bottom" aria-label="Jump to the latest message" hidden></button>
       </div>
       <div id="typing" class="typing" aria-live="polite"></div>

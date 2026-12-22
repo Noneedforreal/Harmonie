@@ -556,10 +556,15 @@ export async function aiMark(file) {
   try {
     const parts = [file.slice(0, 1 << 20)];
     if (file.size > 1 << 20) parts.push(file.slice(Math.max(1 << 20, file.size - (1 << 18))));
-    const dec = new TextDecoder('latin1');
+    const dec = new TextDecoder('latin1'), STEP = 1 << 18, OVER = 64; // marks are shorter than OVER
     for (const b of parts) {
-      const s = dec.decode(await b.arrayBuffer()).toLowerCase();
-      for (const [m, name] of AI_MARKS) if (s.includes(m)) return name;
+      const buf = new Uint8Array(await b.arrayBuffer());
+      // A quarter of a megabyte at a time, with a breath between, so the screen stays smooth.
+      for (let at = 0; at < buf.length; at += STEP) {
+        if (at) await new Promise(r => setTimeout(r, 0));
+        const s = dec.decode(buf.subarray(at, Math.min(buf.length, at + STEP + OVER))).toLowerCase();
+        for (const [m, name] of AI_MARKS) if (s.includes(m)) return name;
+      }
     }
   } catch {}
   return '';

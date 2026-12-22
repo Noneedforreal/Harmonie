@@ -3,15 +3,22 @@
 //
 // Browsers don't let one website read another's pages, so harmonie can't
 // search the web or open a page by itself. This Worker can. For each question
-// it asks a search engine (DuckDuckGo, or Bing if DuckDuckGo doesn't answer),
-// reads the top pages, and hands them to harmonie, which picks out the
-// answer on your device. It keeps nothing, and needs no keys or settings.
+// it asks Brave's search API (the official way for a program to search, with
+// your key), reads the top pages, and hands them to harmonie, which picks out
+// the answer on your device. It keeps nothing. Before it reads a page, it
+// asks the site's robots.txt, and leaves the page alone if the site says no.
 //
 // Setting it up: in the Cloudflare dashboard, go to Workers & Pages → Create
 // application → Start with Hello World!, name it harmonie-search (on the same
 // account as harmonie-push: harmonie finds it from the push relay's address)
 // and deploy. Then Edit code, replace everything with this file, and Deploy.
 // Open https://harmonie-search.<your-subdomain>.workers.dev/check to see it work.
+//
+// The key: get one at api-dashboard.search.brave.com (the Search plan). Then
+// in Cloudflare open harmonie-search → Settings → Variables and Secrets → Add:
+// type Secret, name BRAVE_KEY, and the key as the value. Deploy. Without a
+// key the helper says so, and Chorus answers from Wikipedia and its other
+// sources.
 
 // Pages that may use the helper: harmonie on GitHub Pages, and copies running
 // on your own computer for testing.
@@ -24,6 +31,10 @@ const MAX_PAGES = 8;
 const SEARCH_MS = 3500; // per search engine
 const ALL_MS = 7500; // the whole answer, pages included
 const PER_MINUTE = 30; // searches from one internet address
+
+// The name it goes by, for robots.txt (it's in UA too).
+const AGENT = 'harmonie-search';
+const ROBOTS_MS = 1500; // to fetch a site's robots.txt
 
 // Not worth reading: search engines, and sites that show a login wall or
 // little text to a program. They still appear in the results.
@@ -63,6 +74,9 @@ export default {
 
     const t0 = Date.now();
     const found = await search(q, lang, env);
+    if (found.nokey) return say(503, 'No search key yet: add BRAVE_KEY (see the notes at the top of this Worker).');
+    if (found.status === 429) return say(429, 'Brave asks to slow down. Try again in a minute.', { 'Retry-After': '60' });
+    if (found.status >= 400 && found.status < 500) return say(503, `Brave said ${found.status}: check the key, and the plan's credit.`);
     const pages = await readTop(found.results, n, skip, t0 + ALL_MS);
 
     // The answer: one line of JSON, then each page as it came, one after the
@@ -88,83 +102,17 @@ export default {
 
 /* ---------- searching ---------- */
 
-// The first search engine that gives at least three results.
+// Brave's search API, with your key: the official way to search from a
+// program (search engines don't allow programs to read their result pages).
 async function search(q, lang, env) {
-  const engines = [
-    env.BRAVE_KEY && ['brave', () => brave(q, lang, env.BRAVE_KEY)],
-    ['duckduckgo', () => duckduckgo(q, lang)],
-    ['bing', () => bing(q, lang)],
-  ].filter(Boolean);
-  const tried = [];
-  let best = { engine: '', results: [] };
-  for (const [engine, go] of engines) {
-    const t = Date.now();
-    let r;
-    try { r = await within(go(), SEARCH_MS); } catch (e) { r = { status: 0, results: [], error: e?.message === 'timeout' ? 'took too long' : 'could not connect' }; }
-    const results = dedupe(r.results.filter(x => okUrl(x.url) && x.title));
-    tried.push({ engine, status: r.status, n: results.length, ms: Date.now() - t, ...(r.error ? { error: r.error } : {}) });
-    if (results.length > best.results.length) best = { engine, results };
-    if (results.length >= 3) break;
-  }
-  return { ...best, tried };
+  if (!env.BRAVE_KEY) return { engine: '', results: [], nokey: true, tried: [{ engine: 'brave', status: 0, n: 0, ms: 0, error: 'no key yet (BRAVE_KEY)' }] };
+  const t = Date.now();
+  let r;
+  try { r = await within(brave(q, lang, env.BRAVE_KEY), SEARCH_MS); } catch (e) { r = { status: 0, results: [], error: e?.message === 'timeout' ? 'took too long' : 'could not connect' }; }
+  const results = dedupe(r.results.filter(x => okUrl(x.url) && x.title));
+  return { engine: 'brave', results, status: r.status, tried: [{ engine: 'brave', status: r.status, n: results.length, ms: Date.now() - t, ...(r.error ? { error: r.error } : {}) }] };
 }
 
-async function duckduckgo(q, lang) {
-  const r = await fetch('https://html.duckduckgo.com/html/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA, 'Accept': 'text/html', 'Accept-Language': lang, 'Referer': 'https://html.duckduckgo.com/' },
-    body: new URLSearchParams({ q, kl: 'wt-wt' }).toString(),
-  });
-  if (!r.ok) { r.body?.cancel(); return { status: r.status, results: [] }; }
-  const out = [];
-  let cur = null, ad = 0, field = '';
-  await new HTMLRewriter()
-    .on('.result--ad', { element(e) { ad++; e.onEndTag(() => { ad--; }); } })
-    .on('a.result__a', {
-      element(e) {
-        cur = null;
-        const u = unwrap(e.getAttribute('href') || '');
-        if (ad || !u) return;
-        cur = { url: u, title: '', snippet: '' };
-        out.push(cur);
-        field = 'title';
-        e.onEndTag(() => { field = ''; });
-      },
-      text(t) { if (cur && field === 'title') cur.title += t.text; },
-    })
-    .on('.result__snippet', {
-      element(e) { if (cur && !ad) { field = 'snippet'; e.onEndTag(() => { field = ''; }); } },
-      text(t) { if (cur && field === 'snippet') cur.snippet += t.text; },
-    })
-    .transform(r).arrayBuffer();
-  return { status: r.status, results: out.map(x => ({ url: x.url, title: clean(x.title), snippet: clean(x.snippet) })) };
-}
-// DuckDuckGo's links go through duckduckgo.com/l/?uddg=<the real address>.
-function unwrap(href) {
-  try {
-    const u = new URL(decode(href), 'https://duckduckgo.com/');
-    if (/(^|\.)duckduckgo\.com$/.test(u.hostname)) return u.pathname === '/l/' ? u.searchParams.get('uddg') || '' : '';
-    return u.href;
-  } catch { return ''; }
-}
-
-async function bing(q, lang) {
-  const r = await fetch('https://www.bing.com/search?' + new URLSearchParams({ format: 'rss', q, count: '10' }), {
-    headers: { 'User-Agent': UA, 'Accept': 'application/rss+xml, application/xml, text/xml', 'Accept-Language': lang },
-  });
-  if (!r.ok) { r.body?.cancel(); return { status: r.status, results: [] }; }
-  const xml = (await r.text()).slice(0, 400000), out = [];
-  for (const m of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
-    const get = tag => (m[1].match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i')) || [])[1] || '';
-    const cdata = s => s.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1');
-    // The feed's text is HTML written inside XML: decoded once for each.
-    const text = tag => clean(decode(cdata(get(tag))));
-    out.push({ url: decode(cdata(get('link'))).trim(), title: text('title'), snippet: text('description') });
-  }
-  return { status: r.status, results: out };
-}
-
-// Brave's search API, if you add a key (a variable named BRAVE_KEY). Optional.
 async function brave(q, lang, key) {
   const r = await fetch('https://api.search.brave.com/res/v1/web/search?' + new URLSearchParams({ q, count: '10' }), {
     headers: { 'Accept': 'application/json', 'X-Subscription-Token': key, 'Accept-Language': lang },
@@ -195,12 +143,25 @@ async function read(p, deadline) {
   const t = Date.now(), ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), Math.max(800, Math.min(5000, deadline - t)));
   try {
-    const r = await fetch(p.url, {
-      headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5', 'Accept-Language': 'en;q=0.8' },
-      redirect: 'follow', signal: ctl.signal,
-    });
+    // Each address on the way (a page can move): only where robots.txt allows.
+    let url = p.url, r;
+    for (let hop = 0; ; hop++) {
+      const u = new URL(url);
+      if (!mayRead(await robotsOf(u, deadline), u.pathname + u.search)) return { ...p, url, ms: Date.now() - t, error: 'the site’s robots.txt says no' };
+      r = await fetch(url, {
+        headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5', 'Accept-Language': 'en;q=0.8' },
+        redirect: 'manual', signal: ctl.signal,
+      });
+      const to = r.status >= 300 && r.status < 400 ? r.headers.get('Location') : '';
+      if (!to) break;
+      r.body?.cancel();
+      let next = '';
+      try { next = new URL(to, url).href; } catch {}
+      if (hop >= 4 || !okUrl(next)) return { ...p, url, status: r.status, ms: Date.now() - t, error: 'moved too often, or somewhere it can’t go' };
+      url = next;
+    }
     const type = (r.headers.get('Content-Type') || '').slice(0, 100);
-    const done = extra => ({ ...p, url: okUrl(r.url) ? r.url : p.url, status: r.status, type, ms: Date.now() - t, ...extra });
+    const done = extra => ({ ...p, url, status: r.status, type, ms: Date.now() - t, ...extra });
     if (!r.ok) { r.body?.cancel(); return done({ error: `the site said ${r.status}` }); }
     if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { r.body?.cancel(); return done({ error: 'not a web page' }); }
     const reader = r.body.getReader(), got = [];
@@ -221,6 +182,73 @@ async function read(p, deadline) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/* ---------- robots.txt ---------- */
+
+// What a site's robots.txt lets harmonie-search read (RFC 9309): its own
+// rules if the site has some for it, otherwise the ones for every program.
+// Kept for a day; a site that can't answer (an error, or too slow) is left
+// alone for ten minutes, as the standard asks.
+const ROBOTS = new Map(), NONE = 'none';
+async function robotsOf(u, deadline) {
+  const hit = ROBOTS.get(u.origin);
+  if (hit && Date.now() < hit.until) return hit.rules;
+  let rules = NONE, keep = 10 * 60e3;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), Math.max(400, Math.min(ROBOTS_MS, deadline - Date.now())));
+  try {
+    const r = await fetch(u.origin + '/robots.txt', { headers: { 'User-Agent': UA, 'Accept': 'text/plain' }, redirect: 'follow', signal: ctl.signal });
+    if (r.ok) { rules = robotsRules(await textUpTo(r, 500 * 1024)); keep = 864e5; }
+    else if (r.status >= 400 && r.status < 500) { r.body?.cancel(); rules = []; keep = 864e5; } // no robots.txt: nothing is off limits
+    else r.body?.cancel();
+  } catch {} finally { clearTimeout(timer); }
+  if (ROBOTS.size > 2000) ROBOTS.clear();
+  ROBOTS.set(u.origin, { rules, until: Date.now() + keep });
+  return rules;
+}
+function robotsRules(text) {
+  const groups = [];
+  let cur = null, agentLine = false;
+  for (const raw of String(text).split(/\r\n|\r|\n/)) {
+    const m = /^\s*([A-Za-z-]+)\s*:\s*([^#]*)/.exec(raw);
+    if (!m) continue;
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === 'user-agent') {
+      if (!cur || !agentLine) { cur = { agents: [], rules: [] }; groups.push(cur); }
+      cur.agents.push(v.toLowerCase());
+      agentLine = true;
+    } else if (k === 'allow' || k === 'disallow') {
+      if (cur && v) cur.rules.push({ allow: k === 'allow', path: v });
+      if (cur) agentLine = false;
+    }
+  }
+  const mine = groups.filter(g => g.agents.some(a => a === AGENT || a === 'harmonie'));
+  return (mine.length ? mine : groups.filter(g => g.agents.includes('*'))).flatMap(g => g.rules);
+}
+// The longest rule that matches wins; between equal ones, Allow.
+function mayRead(rules, path) {
+  if (rules === NONE) return false;
+  let best = null;
+  for (const r of rules) {
+    if (!robotsMatch(r.path, path)) continue;
+    if (!best || r.path.length > best.path.length || (r.path.length === best.path.length && r.allow)) best = r;
+  }
+  return !best || best.allow;
+}
+function robotsMatch(pattern, path) {
+  const end = pattern.endsWith('$'), body = end ? pattern.slice(0, -1) : pattern;
+  const re = '^' + body.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + (end ? '$' : '');
+  try { return new RegExp(re).test(path); } catch { return false; }
+}
+async function textUpTo(r, cap) {
+  const reader = r.body.getReader(), got = [];
+  let size = 0;
+  while (size < cap) { const { done, value } = await reader.read(); if (done) break; got.push(value); size += value.length; }
+  reader.cancel().catch(() => {});
+  const all = new Uint8Array(Math.min(size, cap));
+  let at = 0;
+  for (const g of got) { const k = Math.min(g.length, all.length - at); if (k <= 0) break; all.set(k === g.length ? g : g.subarray(0, k), at); at += k; }
+  return new TextDecoder().decode(all);
 }
 
 /* ---------- small helpers ---------- */
@@ -276,15 +304,27 @@ async function check(q, env) {
   const found = await search(question, 'en', env);
   const lines = [`harmonie search helper`, ``, `Searched for: ${question}`];
   for (const t of found.tried) lines.push(`  ${t.engine}: ${t.n} results${t.status ? ` (it answered ${t.status})` : ''}${t.error ? `, ${t.error}` : ''}, ${(t.ms / 1000).toFixed(1)} s`);
+  if (found.nokey) {
+    lines.push('', 'No search key yet. Add one named BRAVE_KEY (see the notes at the top of this Worker). Until then, Chorus answers from Wikipedia and its other sources.');
+    return lines.join('\n');
+  }
+  if (found.status === 429) {
+    lines.push('', 'Brave asks to slow down: the plan’s searches per second, or its credit for the month, is used up. Chorus answers from Wikipedia and its other sources until then.');
+    return lines.join('\n');
+  }
+  if (found.status >= 400 && found.status < 500) {
+    lines.push('', `Brave refused the search (${found.status}). Check that BRAVE_KEY is the key from Brave’s dashboard, and that the plan has credit left.`);
+    return lines.join('\n');
+  }
   if (!found.results.length) {
-    lines.push('', 'No search engine gave results, so Chorus will answer from Wikipedia and its other sources for now.');
+    lines.push('', 'Brave gave no results, so Chorus will answer from Wikipedia and its other sources for now.');
     return lines.join('\n');
   }
   const pages = await readTop(found.results, 3, [], t0 + ALL_MS);
   lines.push('', `Read ${pages.filter(p => p.bytes).length} of ${pages.length} pages:`);
   const size = n => n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`;
   for (const p of pages) lines.push(`  ${new URL(p.url).hostname}: ${p.bytes ? size(p.bytes.length) : p.error}, ${(p.ms / 1000).toFixed(1)} s`);
-  lines.push('', `Top results from ${found.engine}:`);
+  lines.push('', 'Top results from Brave:');
   found.results.slice(0, 5).forEach((r, i) => lines.push(`  ${i + 1}. ${r.title} (${new URL(r.url).hostname})`));
   lines.push('', pages.some(p => p.bytes) ? 'It works: Chorus can search the web.' : 'The search works, but no page could be read.');
   return lines.join('\n');

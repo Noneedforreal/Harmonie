@@ -26,7 +26,7 @@
   --theirs: #f1f0ec;
   --accent: #ff5a4e;
   --on: #1fd1b2;
-  --on-ink: #0b8a74;
+  --on-ink: #0a7a67;
   --idle: #ffb13b;
   --dock: #111214;
   --dock-ink: #eceae6;
@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 18; /* the release; app.js checks it matches */
+  --harmonie: 19; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -112,12 +112,17 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   width: var(--s); height: var(--s);
   border-radius: 50%;
   display: inline-grid; place-items: center;
-  background: var(--c); color: #fff;
+  /* Initials in a deep shade of the colour itself: readable on all of them. */
+  background: var(--c); color: #0e0f12; color: color-mix(in srgb, var(--c) 10%, #000);
   font: 600 calc(var(--s) * .38)/1 var(--display);
   overflow: hidden; flex: none; user-select: none;
 }
+/* Initials are drawn like a picture: the name is in the button or beside it. */
+.av[data-i]::before { content: attr(data-i); }
+.badge[data-n]::before { content: attr(data-n); }
 .av img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .av.sq { border-radius: 32%; }
+.av.ico { color: #fff; }
 .av.ico .i { width: 22px; height: 22px; }
 
 .ring { display: inline-grid; border-radius: 50%; padding: 2px; flex: none; transition: box-shadow .5s, opacity .5s, transform .3s ease-out; }
@@ -735,6 +740,7 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 /* ---------- conversation ---------- */
 
 .feed { padding: 12px max(16px, calc((100% - var(--col)) / 2)) 10px; display: flex; flex-direction: column; }
+.feed:focus-visible { outline-offset: -3px; }
 .intro { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 36px 12px 22px; color: var(--mute); }
 .intro h2 { font: 600 26px/1.15 var(--display); color: var(--ink); margin-top: 6px; }
 .intro p { margin: 0; max-width: 44ch; }
@@ -1312,7 +1318,9 @@ html.camopen, html.camopen body { overflow: hidden; }
   background: linear-gradient(120deg, #ff5a4e, #ff8a3d 30%, #c45fe0 70%, #6c6cff); box-shadow: 0 10px 24px -12px rgba(120, 40, 120, .75); transition: transform .15s, opacity .2s; }
 .hub:active, .hub.pressing { transform: scale(.96); }
 .hub.split { opacity: .35; transform: scale(.92); }
-.hub .badge { background: #fff; color: #7a3cd8; box-shadow: none; }
+.hub .badge { background: #fff; color: #7a3cd8; box-shadow: none; text-shadow: none; }
+/* A soft shadow keeps the white words readable on the bright colours. */
+.hub.big .hub-t, .hub.pill > span { text-shadow: 0 1px 2px rgba(70, 12, 40, .3); }
 /* While held, the button fills up: let go before it's full for the camera. */
 .hub::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; }
 .hub.big { overflow: hidden; }
@@ -1435,6 +1443,9 @@ html.camopen, html.camopen body { overflow: hidden; }
 .ch-ans.calc .ch-head { font-size: clamp(34px, 9vw, 54px); }
 .ch-text { margin: 0; font-size: 17px; line-height: 1.5; }
 .ch-from { margin: 0; font-size: 13.5px; color: var(--mute); }
+.ch-credit { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; }
+.ch-side .ch-credit { margin: 0; }
+.ch-lic { margin-top: 10px; }
 .ch-from a, .ch-link { color: var(--ink2); font-weight: 600; text-decoration: none; }
 .ch-from a:hover, .ch-link:hover { text-decoration: underline; }
 .ch-from .i, .ch-link .i { width: 13px; height: 13px; margin-left: 3px; vertical-align: -1px; }
@@ -1453,8 +1464,8 @@ html.camopen, html.camopen body { overflow: hidden; }
 .ch-meter.none { --c: var(--soft2); }
 .ch-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ch-acts a.btn { text-decoration: none; }
-.ch-list h3, .ch-more h3 { display: flex; align-items: center; gap: 8px; font: 600 17px var(--display); margin: 8px 0 10px; }
-.ch-list h3 .i, .ch-more h3 .i { color: #19b9a8; }
+.ch-list h2, .ch-more h2 { display: flex; align-items: center; gap: 8px; font: 600 17px var(--display); margin: 8px 0 10px; }
+.ch-list h2 .i, .ch-more h2 .i { color: #19b9a8; }
 .ch-src { display: grid; gap: 8px; padding: 14px; margin-bottom: 10px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg); }
 .ch-src header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .ch-fav { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; font: 700 16px var(--display); color: #fff; background: #8a8f98; }
@@ -1553,7 +1564,7 @@ html.camopen, html.camopen body { overflow: hidden; }
 .s-nature .en-dot { background: #3fbf7f; }
 .en-site { text-transform: none; letter-spacing: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .en-site::before { content: "·"; margin-right: 6px; }
-.en-card h3 { margin: 0; font: 600 20px/1.25 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.en-card h2 { margin: 0; font: 600 20px/1.25 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .en-sub { margin: 0; color: var(--mute); font-size: 14px; }
 .k-photo .en-sub { font-style: italic; }
 .en-text { margin: 0; color: var(--ink2); font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
@@ -1561,6 +1572,9 @@ html.camopen, html.camopen body { overflow: hidden; }
 .k-post .en-text { color: var(--ink); -webkit-line-clamp: 8; }
 .en-meta { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 13px; font-weight: 600; color: var(--mute); }
 .en-meta .i { width: 15px; height: 15px; color: #ff8a3d; flex: none; }
+/* Who made the picture and the words, and the license (see credits.js). */
+.en-credit { display: grid; gap: 2px; margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; }
+.en-credit a, .ch-credit a, .ch-lic a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
 .en-bar { display: flex; gap: 2px; padding: 4px 8px 8px; }
 .en-b { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 42px; border-radius: 12px; font-weight: 600; font-size: 14px; color: var(--ink2); text-decoration: none; }
 .en-b:hover { background: var(--soft); }
@@ -1572,7 +1586,7 @@ html.camopen, html.camopen body { overflow: hidden; }
 .en-who b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .en-who small { color: var(--mute); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .en-av { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; background: var(--soft2); }
-.en-tag { flex: none; height: 24px; padding: 0 9px; border-radius: 12px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; background: #6364ff; }
+.en-tag { flex: none; height: 24px; padding: 0 9px; border-radius: 12px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; background: #5a5bf5; }
 .k-post .en-media { border-radius: 16px; margin-top: 4px; }
 .k-story .en-body { padding-top: 16px; }
 .k-story h3 { font-size: 19px; }
@@ -1624,7 +1638,7 @@ html.camopen, html.camopen body { overflow: hidden; }
 @media (max-width: 420px) {
   .en-in { padding: 0 8px 32px; }
   .en-card { border-radius: 20px; }
-  .en-card h3 { font-size: 18.5px; }
+  .en-card h2 { font-size: 18.5px; }
   .en-b { font-size: 13.5px; gap: 5px; }
 }
 @media (max-width: 340px) { .en-b span { display: none; } }
@@ -1661,3 +1675,7 @@ html.camopen, html.camopen body { overflow: hidden; }
 .seclog li.bad { box-shadow: inset 3px 0 0 var(--accent); }
 .seclog small { color: var(--mute); font-size: 12.5px; }
 .seclist .note .i { width: 16px; height: 16px; vertical-align: -3px; color: var(--on-ink); }
+
+/* Credits and licenses (Settings › Profile). */
+.creditsheet .credits { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; line-height: 1.45; color: var(--ink2); }
+.creditsheet .credits a { color: inherit; text-underline-offset: 2px; }

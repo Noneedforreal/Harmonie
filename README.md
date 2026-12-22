@@ -309,6 +309,13 @@ Version 16 came from attacking it again, this time as someone with a copy of you
 | Guessing your password on your device | As fast as you can type | Slower after five tries, and you're told |
 | After **Erase and start again**, the old account's notifications keep coming | Worked | Erasing stops them |
 
+Version 19 was checked again before going public:
+
+- **No harmful code:** every file is scanned for viruses with ClamAV on each update (none found). harmonie only runs its own scripts (its Content Security Policy blocks any others, and it never runs code made from text), and files from friends are checked before they open.
+- **The libraries** are byte for byte the published PeerJS 1.5.5 and qrcode-generator 2.0.4, with no known vulnerabilities (`npm audit`).
+- **Everyone can use it:** every screen was checked with [axe](https://github.com/dequelabs/axe-core), with no problems left. Every button says what it does to a screen reader, each dialog has a name, and light text is dark enough to read.
+- **Speed:** on a slow phone on 4G, harmonie scores 87 to 88 for performance in Lighthouse, and 100 for accessibility, best practices and SEO. It fetches all its parts at once, and the password lists only when you choose a password.
+
 ### What harmonie can't protect against
 
 - **The introduction server sees metadata:** when you're online, your IP address, and who you connect to. Never what you say. Your own server (below) keeps that to you.
@@ -483,11 +490,13 @@ It also works out sums such as `15% of 80` or `sqrt 144` on your device, and ope
 
 For something that changes, such as who holds a job now, newer pages count for more.
 
-**Searching the web** needs harmonie's search helper, a small free program on Cloudflare. It searches with DuckDuckGo (or Bing), reads the top pages, and keeps nothing. See [search-helper/README.md](search-helper/README.md) to set it up in about 5 minutes. Without it, Chorus answers from its other sources, as before.
+**Searching the web** needs harmonie's search helper, a small program on Cloudflare. It searches with Brave Search's official API (with your own key), reads the top pages, except from sites whose `robots.txt` asks programs not to, and keeps nothing. See [search-helper/README.md](search-helper/README.md) to set it up in about 10 minutes. Without it, Chorus answers from its other sources, as before.
+
+**Credits:** a picture from Wikipedia names who made it and its license, as in Encore, and the sources say when text from Wikipedia or Wiktionary is under CC BY-SA 4.0. Web results are marked **Web results by Brave Search**.
 
 **How sure is it?** Chorus compares the sources with simple rules. For numbers and dates, it checks whether they match, allowing for rounding and units. For words, it checks whether a source says the same key things. It doesn't understand the text the way a person does, so the percentage is a quick check, not a fact-checker: when it matters, open the sources. **How Chorus works**, under each answer, says the same.
 
-**Privacy:** your question goes from your device to Wikipedia and the other sources, and through the search helper to a search engine. The helper reads the pages, so the search engine and the sites see the helper, not you, and the helper keeps nothing. Your device reads the pages without running anything on them, and keeps only their text. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
+**Privacy:** your question goes from your device to Wikipedia and the other sources, and through the search helper to Brave Search. The helper reads the pages, so Brave and the sites see the helper, not you, and the helper keeps nothing. Your device reads the pages without running anything on them, and keeps only their text. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
 
 ## Encore
 
@@ -502,6 +511,7 @@ Hold the big button and choose **Encore**: what the world is reading and sharing
 - **Settings** (the sliders at the top): which sources to use, the break reminder, and **Forget what Encore learned**.
 - **A break reminder:** after an hour in Encore, a card says so, with **I'm done for now** and **Keep scrolling**. Change it to 30 minutes or 2 hours, or turn it off, in Encore's settings.
 - **Nothing for adults only:** posts marked sensitive are left out, and so are cards whose words are about sex or violence. Those checks are simple, so if something slips through, **⋯ → Show less like this** hides it.
+- **Every picture is credited:** each one names who made it and its license, with links, and only pictures under free licenses are shown. Wikipedia's pictures come from Wikimedia Commons, which gives their author and license (a picture it can't credit, or one kept on Wikipedia under "fair use", isn't shown), and iNaturalist photos only under CC0, CC BY or CC BY-SA. Wikipedia's text is under CC BY-SA 4.0, and each card says so. News links show their headline and a short bit, without the site's photo.
 
 Encore loads from those sites straight from your device, searches included. Like any website you visit, they see your device's internet address, but not who you are on harmonie.
 
@@ -671,6 +681,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/chorus.js` | Chorus: understanding the question, asking the sources and the web, finding the answer, how many agree, and how far to trust each |
 | `js/pages.js` | Web pages for Chorus: asking the search helper, reading each page safely, and how far to trust each site |
 | `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, searching it, what it learns you like, Why this card?, and the break reminder |
+| `js/credits.js` | Credits for what Encore and Chorus show: who made each picture and its license, from Wikimedia Commons and iNaturalist |
 | `js/streak.js` | Post streaks: counting the days, the emoji and word limits, texts and call time, the pop-ups and reminders, and the streak sheet |
 | `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
@@ -682,4 +693,17 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `search-helper/` | The search helper for Chorus, a Cloudflare Worker, and how to set it up |
 | `vendor/` | [PeerJS](https://github.com/peers/peerjs) 1.5.5 and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), both MIT licensed |
 
-The fonts are [Inter](https://github.com/rsms/inter) and [Outfit](https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font License (in `fonts/`). The password lists come by way of [zxcvbn-ts](https://github.com/zxcvbn-ts/zxcvbn) (MIT): common passwords from Mark Burnett's ten million passwords (public domain), common words from OpenSubtitles via OPUS (ODC-BY), and first names; the words for suggested passwords are from the EFF's long word list (CC BY 4.0).
+## Credits and licenses
+
+harmonie's own code, design and ringtone are original. It's built with these, under their licenses (the app lists them too, in **Settings → Profile → Credits and licenses**):
+
+- [PeerJS](https://github.com/peers/peerjs) 1.5.5, © 2015 Michelle Bu and Eric Zhang, MIT license (`vendor/peerjs.LICENSE`).
+- [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4, © 2009 Kazuhiko Arase, MIT license. QR Code is a registered trademark of DENSO WAVE INCORPORATED.
+- The fonts [Inter](https://github.com/rsms/inter) and [Outfit](https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font License 1.1 (in `fonts/`).
+- The password lists, by way of [zxcvbn-ts](https://github.com/zxcvbn-ts/zxcvbn) (MIT): common passwords from Mark Burnett's ten million passwords (public domain), common words from OpenSubtitles via OPUS (ODC-BY), and first names; the words for suggested passwords are from the EFF's long word list (CC BY 4.0).
+
+What Encore and Chorus show belongs to the people who made it, and each card or source links to where it's from:
+
+- Text from Wikipedia and Wiktionary is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- Pictures from Wikimedia Commons and photos from iNaturalist show their author and license, and only free licenses are shown (see [Encore](#encore)).
+- Facts from Wikidata and research from OpenAlex are CC0. Posts and links from Mastodon and stories from Hacker News belong to the people who shared them. Web results come from Brave Search's API, which has its own terms: see [search-helper/README.md](search-helper/README.md).

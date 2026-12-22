@@ -49,7 +49,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 18;
+const VERSION = 19;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -146,7 +146,7 @@ function snippet(m) {
 }
 
 function groupAv(cv, size) {
-  return `<span class="av sq" style="--s:${size}px;--c:${COLORS[hash(cv.id) % COLORS.length]}">${esc(initials(convName(cv)))}</span>`;
+  return `<span class="av sq" style="--s:${size}px;--c:${COLORS[hash(cv.id) % COLORS.length]}" data-i="${esc(initials(convName(cv)))}" aria-hidden="true"></span>`;
 }
 const ringAv = (pid, size) => `<span class="ring ${presence(pid)}">${avatar(contact(pid), size)}</span>`;
 const convAv = (cv, size) => (cv.kind === 'dm' ? ringAv(others(cv)[0], size) : groupAv(cv, size));
@@ -288,6 +288,27 @@ const newsOut = () => NEWS.filter(n => n.v <= VERSION).sort((a, b) => b.v - a.v)
 const newsLatest = () => newsOut()[0]?.v || 0;
 
 // since: the version they had before, after an update. What came after it is new.
+// What harmonie is made with, and whose words and pictures Encore and Chorus
+// show: their licenses ask for this credit.
+function creditsSheet() {
+  const a = (u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+  sheet(`<h2>Credits and licenses</h2>
+    <p class="sub">harmonie’s own code, design and ringtone are original. It’s built with these, used under their licenses:</p>
+    <ul class="credits">
+      <li><b>${a('https://peerjs.com/', 'PeerJS')} 1.5.5</b>, connections between devices. © 2015 Michelle Bu and Eric Zhang, ${a('vendor/peerjs.LICENSE', 'MIT license')}.</li>
+      <li><b>${a('https://github.com/kazuhikoarase/qrcode-generator', 'QR Code Generator')} 2.0.4</b>. © 2009 Kazuhiko Arase, MIT license. QR Code is a registered trademark of DENSO WAVE INCORPORATED.</li>
+      <li><b>${a('https://rsms.me/inter/', 'Inter')}</b> © 2016 The Inter Project Authors, and <b>${a('https://github.com/Outfitio/Outfit-Fonts', 'Outfit')}</b> © 2021 The Outfit Project Authors: ${a('fonts/Inter-OFL.txt', 'SIL Open Font License 1.1')}.</li>
+      <li><b>The password check’s lists</b>: common passwords from Mark Burnett (public domain) and names, via ${a('https://github.com/zxcvbn-ts/zxcvbn', 'zxcvbn-ts')} (MIT); common words from OpenSubtitles via ${a('https://opus.nlpl.eu/', 'OPUS')} (ODC-BY); and the ${a('https://www.eff.org/dice', 'EFF’s long wordlist')} (${a('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}).</li>
+    </ul>
+    <h3>What Encore and Chorus show</h3>
+    <ul class="credits">
+      <li>Text from <b>Wikipedia</b> and <b>Wiktionary</b>, by their editors, under ${a('https://creativecommons.org/licenses/by-sa/4.0/', 'CC BY-SA 4.0')}. Each card and source links to its page.</li>
+      <li>Pictures from <b>Wikimedia Commons</b> and photos from <b>iNaturalist</b>: each one names who made it and its license, and only free licenses are shown.</li>
+      <li>Facts from <b>Wikidata</b> and research from <b>OpenAlex</b> (CC0). Posts and links from <b>Mastodon</b> and stories from <b>Hacker News</b> belong to the people who shared them, each with a link. Web results by <b>Brave Search</b>.</li>
+    </ul>
+    <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'creditsheet' });
+}
+
 function newsSheet(since = null) {
   const list = newsOut();
   if (!list.length) return;
@@ -331,7 +352,7 @@ async function stalePage() {
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
     'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js',
-    'js/pages.js', 'js/streak.js'];
+    'js/pages.js', 'js/streak.js', 'js/credits.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -356,7 +377,6 @@ function pwProblem(pw, pw2) {
 // Under a new password: how long it would hold on a stolen phone, and a
 // suggestion. Returns check(): a reason it can't be used, or ''.
 function pwGuide(pw, pw2, extra = () => []) {
-  pwc.load();
   let m = pw2.nextElementSibling?.classList.contains('pwm') ? pw2.nextElementSibling : null;
   if (!m) {
     m = document.createElement('div');
@@ -372,8 +392,12 @@ function pwGuide(pw, pw2, extra = () => []) {
     m.dataset.l = r.level;
     m.innerHTML = `<span class="pwm-bar" aria-hidden="true"><i></i><i></i><i></i><i></i></span><p class="pwm-t">${esc(r.text)}</p>${r.hint ? `<p class="pwm-h">${esc(r.hint)} <button type="button" class="link" data-pwsuggest>Suggest one</button></p>` : ''}`;
   };
+  // The word lists (75 kB) load once a password is being chosen, not with the screen.
+  const want = () => { if (!pwc.ready()) pwc.load().then(draw); };
   let t = 0;
-  pw.addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 120); });
+  pw.addEventListener('focus', want);
+  pw2.addEventListener('focus', want);
+  pw.addEventListener('input', () => { want(); clearTimeout(t); t = setTimeout(draw, 120); });
   m.addEventListener('click', async e => {
     if (!e.target.closest('[data-pwsuggest]')) return;
     await pwc.load();
@@ -384,7 +408,7 @@ function pwGuide(pw, pw2, extra = () => []) {
     draw();
     m.insertAdjacentHTML('beforeend', '<p class="pwm-h"><b>Write it down</b> or keep it in your password manager: it can’t be recovered.</p>');
   });
-  pwc.load().then(draw);
+  if (document.activeElement === pw || document.activeElement === pw2) want();
   draw();
   return async () => {
     await Promise.race([pwc.load(), sleep(4000)]);
@@ -2901,17 +2925,17 @@ function renderDock() {
   const friend = c => {
     const pres = presence(c.id), cid = dmId(c.id), cv = S.convs[cid];
     const unread = cv?.unread || 0;
-    return `<button class="f ${pres} ${S.conv === cid ? 'sel' : ''} ${c.they ? '' : 'pending'}" data-open="${c.id}" title="${esc(label(c, pres))}" aria-label="${esc(label(c, pres))}">
+    return `<button class="f ${pres} ${S.conv === cid ? 'sel' : ''} ${c.they ? '' : 'pending'}" data-open="${c.id}" title="${esc(label(c, pres))}" aria-label="${esc(label(c, pres))}${unread ? `, ${unread} unread` : ''}">
       <span class="ring">${avatar(c, 48)}</span>
-      ${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+      ${unread ? `<span class="badge" data-n="${unread > 99 ? '99+' : unread}" aria-hidden="true"></span>` : ''}
       ${inCallAnywhere(c.id) ? `<span class="incall">${icon('headset')}</span>` : pres !== 'off' && devOf(c.id) ? `<span class="devb ${pres}">${icon(DEV_ICON[devOf(c.id)])}</span>` : ''}
       ${isTyping(cid, c.id) ? '<span class="tdots"><i></i><i></i><i></i></span>' : ''}
       <span class="dl">${esc(dn(c) ? firstName(dn(c)) : 'New friend')}</span>
     </button>`;
   };
-  const group = cv => `<button class="f grp ${S.conv === cv.id ? 'sel' : ''}" data-conv="${cv.id}" title="${esc(convName(cv))}" aria-label="${esc(convName(cv))}, group">
+  const group = cv => `<button class="f grp ${S.conv === cv.id ? 'sel' : ''}" data-conv="${cv.id}" title="${esc(convName(cv))}" aria-label="${esc(convName(cv))}, group${cv.unread ? `, ${cv.unread} unread` : ''}">
       <span class="ring">${groupAv(cv, 48)}</span>
-      ${cv.unread ? `<span class="badge">${cv.unread > 99 ? '99+' : cv.unread}</span>` : ''}
+      ${cv.unread ? `<span class="badge" data-n="${cv.unread > 99 ? '99+' : cv.unread}" aria-hidden="true"></span>` : ''}
       ${S.calls[cv.id]?.size || rtc.call.conv === cv.id ? `<span class="incall">${icon('headset')}</span>` : ''}
       <span class="dl">${esc(convName(cv))}</span>
     </button>`;
@@ -2922,7 +2946,7 @@ function renderDock() {
 
   const empty = !friends.length && !groups.length && !reqs.length;
   d.innerHTML = `<div class="dock-in">
-    <button class="self ${meGlow}" data-act="me" title="You · ${esc(connText())}" aria-label="Your profile and settings">
+    <button class="self ${meGlow}" data-act="me" title="You · ${esc(connText())}" aria-label="You: profile and settings">
       <span class="ring">${avatar(S.me, 40)}</span><span class="dl">You</span>
     </button>
     <span class="vr"></span>
@@ -3028,9 +3052,10 @@ function renderTop() {
     <button class="ib back" data-home aria-label="Back">${icon('back')}</button>
     <button class="brand wide-only" data-home>harmonie<i>.</i></button>
     <span class="vr wide-only"></span>
-    <button class="who" data-act="info" aria-label="Details">
+    <h1 class="sr">${esc(convName(cv))}</h1>
+    <button class="who" data-act="info">
       ${convAv(cv, 38)}
-      <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${sub.dev ? icon(DEV_ICON[sub.dev]) : ''}${subWords(sub)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span>
+      <span class="tt"><b>${esc(convName(cv))}</b> <small class="${sub.cls}">${sub.dev ? icon(DEV_ICON[sub.dev]) : ''}${subWords(sub)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span><span class="sr">. Details</span>
     </button>
     <span class="grow"></span>
     <button class="ib wide-only" data-act="search" aria-label="Search messages">${icon('search')}</button>
@@ -4527,7 +4552,7 @@ function addSheet() {
       ${navigator.share ? `<button class="btn" data-x="share">${icon('share')}Share link</button>` : ''}
       <button class="link reset" data-x="reset">Shared it with the wrong person? Get a new link</button></div></div>
     <div class="field"><label for="code">Got a friend's link?</label><div class="rowx"><input class="input" id="code" placeholder="Paste it here" autocomplete="off"><button class="btn primary" data-x="addcode">Add</button></div></div>
-    <button class="crow" data-x="group"><span class="av sq ico" style="--s:44px;--c:#2a2c31">${icon('users')}</span><span class="tx"><b>Start a group</b><small class="wrap">Chat and call with several friends at once</small></span></button>`);
+    <button class="crow" data-x="group"><span class="av sq ico" style="--s:44px;--c:#2a2c31" aria-hidden="true">${icon('users')}</span><span class="tx"><b>Start a group</b><small class="wrap">Chat and call with several friends at once</small></span></button>`);
   const addCode = () => {
     const v = el.querySelector('#code').value.trim();
     const id = (/h[a-z2-7]{25}/.exec(v) || [])[0];
@@ -4639,7 +4664,7 @@ function viewImage(id) {
   const m = S.index.get(id), url = m?.file && urls.get(m.file.id);
   if (!url) return;
   sheet(`<img src="${url}" alt="">
-    <div class="rowx"><span class="grow name">${esc(m.file.name)}</span><a class="btn" href="${url}" download="${esc(m.file.name)}">${icon('download')}Save</a><button class="btn" data-close>Close</button></div>`, { cls: 'viewer' });
+    <div class="rowx"><span class="grow name">${esc(m.file.name)}</span><a class="btn" href="${url}" download="${esc(m.file.name)}">${icon('download')}Save</a><button class="btn" data-close>Close</button></div>`, { cls: 'viewer', label: 'Picture' });
 }
 
 let installPrompt = null;
@@ -5079,7 +5104,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="linkbox"><input class="input" readonly value="${esc(myLink())}" aria-label="Your link"><button class="btn" data-x="copy">${icon('copy')}Copy</button></div>
       <p class="fine mono">Your ID ${esc(me())}</p>
       <h3>harmonie ${VERSION}</h3>
-      <div class="rowx sec"><button class="btn" data-x="news">${icon('gift')}What’s new</button></div>
+      <div class="rowx sec"><button class="btn" data-x="news">${icon('gift')}What’s new</button><button class="btn" data-x="credits">${icon('heart')}Credits and licenses</button></div>
     </div>
 
     <div class="pane" id="pane-av" role="tabpanel" aria-labelledby="tab-av" data-pane="av" hidden>
@@ -5155,7 +5180,7 @@ function settingsSheet(tab = 'profile', part = '') {
         <div class="rowx"><button class="btn" data-x="reconnect">Save and reconnect</button><button class="btn" data-x="check">Check connection</button></div>
       </details>
       <div class="danger-zone"><button class="btn danger" data-x="erase">Erase harmonie from this device</button></div>
-    </div>`, { cls: 'settings', onClose: () => { stopMic(); stopCam(); navigator.mediaDevices?.removeEventListener?.('devicechange', fillDevices); } });
+    </div>`, { cls: 'settings', label: 'Settings', onClose: () => { stopMic(); stopCam(); navigator.mediaDevices?.removeEventListener?.('devicechange', fillDevices); } });
 
   const $in = q => el.querySelector(q);
   const show = k => {
@@ -5355,6 +5380,7 @@ function settingsSheet(tab = 'profile', part = '') {
     }
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
     else if (x === 'news') newsSheet();
+    else if (x === 'credits') creditsSheet();
     else if (x === 'feedover') {
       confirmSheet('Start the feed over?', 'It forgets what it learned about what you like. Your posts, likes and comments stay.', 'Start over', () => {
         posts.forget();

@@ -15,11 +15,16 @@
 
 import { $, esc, icon, toast, sheet } from './ui.js';
 import { search as helperSearch, read as readPage, decode as decodePage, hostOf, whyOf, noHandlers } from './pages.js';
+import { creditPics, creditHtml, WIKI_TEXT } from './credits.js';
 
 let A = null; // what the app lends (see app.js)
 const C = { n: 0, q: '', res: null, ctl: null, recent: [], webOff: 0 };
 const WIKI = 'https://en.wikipedia.org/w/api.php', WD = 'https://www.wikidata.org/w/api.php';
 const TIMEOUT = 8000;
+// Wikipedia's pictures are shown only with their author and license, from
+// Commons (credits.js), asked alongside Wikidata. A picture whose credit isn't
+// back in this time is left out, so the answer never waits long for it.
+const PIC_MS = 2500;
 
 export function init(hooks) {
   A = hooks;
@@ -123,13 +128,13 @@ export async function ask(raw) {
     const side = t => ({ ...qa, topic: t, tStems: [...stems(t)], full: '', loose: false });
     const tag = k => r => r.map(d => ({ ...d, side: k }));
     const wa = wikipedia(side(qa.a), sig), wb = wikipedia(side(qa.b), sig);
-    jobs.push({ k: 'wikipedia', name: 'Wikipedia', p: Promise.all([wa.then(tag('a'), () => []), wb.then(tag('b'), () => [])]).then(([x, y]) => { if (!x.length && !y.length) throw new Error('none'); return [...x.slice(0, 2), ...y.slice(0, 2)]; }) });
+    jobs.push({ k: 'wikipedia', name: 'Wikipedia', p: Promise.all([wa.then(tag('a'), () => []), wb.then(tag('b'), () => [])]).then(([x, y]) => { if (!x.length && !y.length) throw new Error('none'); return creditPics([...x.slice(0, 2), ...y.slice(0, 2)], sig, PIC_MS); }) });
     jobs.push({ k: 'wikidata', name: 'Wikidata', p: Promise.all([
       wa.then(r => wikidata(side(qa.a), r, sig)).then(tag('a'), () => []), wb.then(r => wikidata(side(qa.b), r, sig)).then(tag('b'), () => []),
     ]).then(([x, y]) => [...x, ...y]) });
   } else {
     const wp = wikipedia(qa, sig);
-    jobs.push({ k: 'wikipedia', name: 'Wikipedia', p: wp }, { k: 'wikidata', name: 'Wikidata', p: wp.then(r => wikidata(qa, r, sig)) });
+    jobs.push({ k: 'wikipedia', name: 'Wikipedia', p: wp.then(r => creditPics(r, sig, PIC_MS)) }, { k: 'wikidata', name: 'Wikidata', p: wp.then(r => wikidata(qa, r, sig)) });
   }
   if (qa.word) jobs.push({ k: 'wiktionary', name: 'Wiktionary', p: wiktionary(qa, sig) });
   jobs.push({ k: 'research', name: 'Research', p: research(qa, sig) }, { k: 'hn', name: 'Hacker News', p: hackerNews(qa, sig) });
@@ -1027,7 +1032,7 @@ function compareAnswer(qa, docs, links) {
     const wd = docs.find(d => d.src === 'wikidata' && d.side === k);
     const wp = docs.filter(d => d.src === 'wikipedia' && d.side === k).sort((x, y) => x.rank - y.rank)[0];
     const f = wd?.facts?.find(f => (!qa.props.length || qa.props.includes(f.p)) && f.nums.length);
-    return { name: wd?.title || wp?.title || qa[k], wd, wp, f, desc: wp?.sents?.[0] ? tidy(wp.sents[0].t) : wd?.desc || '', img: wp?.img || '', url: wp?.url || wd?.url || '' };
+    return { name: wd?.title || wp?.title || qa[k], wd, wp, f, desc: wp?.sents?.[0] ? tidy(wp.sents[0].t) : wd?.desc || '', img: wp?.img || '', credit: wp?.credit || null, url: wp?.url || wd?.url || '' };
   };
   const A = side('a'), B = side('b');
   if (!A.wp && !B.wp && !A.wd && !B.wd) return null;
@@ -1056,7 +1061,7 @@ function compareAnswer(qa, docs, links) {
   if (!text) return null;
   const ad = head ? (A.wd || A.wp) : diff?.d || A.wp || B.wp || A.wd || B.wd;
   const key = nums.length ? { nums, names: [], concepts: [] } : null;
-  return finish(qa, docs, links, { ad, text, head, key, sides: [A, B].map(x => ({ name: x.name, desc: x.desc, value: x.f ? `${x.f.name}: ${x.f.value}` : '', img: x.img, url: x.url })) });
+  return finish(qa, docs, links, { ad, text, head, key, sides: [A, B].map(x => ({ name: x.name, desc: x.desc, value: x.f ? `${x.f.name}: ${x.f.value}` : '', img: x.img, credit: x.credit, url: x.url })) });
 }
 
 /* Everything else (what is…, why…, how…): the clearest sentence, and which
@@ -1189,9 +1194,9 @@ function finish(qa, docs, links, o) {
   if (qa.fresh && counted.length) note += ' This may change, so check the dates.';
   const used = new Set(voices.map(x => x.d));
   const more = [...docs.filter(d => !used.has(d) && d.src !== 'hn' && d.url), ...links].slice(0, 10);
-  const wpImg = [...wpMain][0]?.img || '';
+  const pic = ad.img ? ad : [...wpMain][0];
   return {
-    kind: 'answer', q: qa.q, type: qa.type, head: o.head || '', text, from: ad, img: ad.img || wpImg, voices, counted: counted.length, agree, partly, pct, note, more,
+    kind: 'answer', q: qa.q, type: qa.type, head: o.head || '', text, from: ad, img: pic?.img || '', credit: pic?.credit || null, voices, counted: counted.length, agree, partly, pct, note, more,
     silent: voices.length - counted.length, fixed: qa.fixed || '', items: o.items || null, steps: o.steps || null, ingredients: o.ingredients || null, sides: o.sides || null,
     web: docs.some(d => d.src === 'web') || links.some(d => d.web),
   };
@@ -1250,13 +1255,15 @@ function render(res, extra = {}) {
         ${res.ingredients ? `<details class="ch-ing"><summary>Ingredients (${res.ingredients.length})</summary><ul>${res.ingredients.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
         ${res.steps ? `<ol class="ch-steps">${res.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
         <p class="ch-from">From ${out(res.from.url, `${esc(res.from.site)}${res.from.title && res.from.site !== res.from.title ? `: ${esc(res.from.title)}` : ''}${icon('external')}`)}</p>
+        ${res.img && res.credit && !res.sides ? `<p class="ch-credit">${creditHtml(res.credit, 'Picture')}</p>` : ''}
       </div>
-      ${res.img && !res.sides ? `<img class="ch-img" src="${esc(res.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+      ${res.img && res.credit && !res.sides ? `<img class="ch-img" src="${esc(res.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
     </div>
     ${res.sides ? `<div class="ch-sides">${res.sides.map(x => `<article class="ch-side">
-      ${x.img ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+      ${x.img && x.credit ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
       <b>${esc(x.name)}</b>${x.value ? `<span class="ch-val">${esc(x.value)}</span>` : ''}
       ${x.desc ? `<p>${esc(x.desc.length > 220 ? x.desc.slice(0, 220) + '…' : x.desc)}</p>` : ''}
+      ${x.img && x.credit ? `<p class="ch-credit">${creditHtml(x.credit, 'Picture')}</p>` : ''}
       ${x.url ? out(x.url, `Read more${icon('external')}`, 'ch-link') : ''}
     </article>`).join('')}</div>` : ''}
     <div class="ch-agree${pct === null ? ' solo' : ''}">
@@ -1270,12 +1277,20 @@ function render(res, extra = {}) {
     </div>
   </section>
   <section class="ch-list">
-    <h3>${icon('shield')}Sources, most trusted first</h3>
+    <h2>${icon('shield')}Sources, most trusted first</h2>
     ${res.voices.map(x => voiceHtml(x, res)).join('')}
     ${res.silent ? `<p class="fine">Sources marked “Doesn’t say” talk about this but don’t give an answer, so they aren’t counted.</p>` : ''}
+    ${wikiText(res) ? `<p class="fine ch-lic">Text from ${wikiText(res)} is shared under ${out(WIKI_TEXT.licUrl, WIKI_TEXT.lic)}. Follow a source’s link to see who wrote it.</p>` : ''}
   </section>
   ${moreHtml(res.more)}
-  <p class="fine ch-foot">${icon('lock')}${res.web ? 'Your question went from this device to Wikipedia and the other sources, and through harmonie’s search helper to a search engine, which found the web pages.' : 'Your question went straight from this device to these sites.'} <button type="button" class="link" data-how>How Chorus works</button></p>`;
+  <p class="fine ch-foot">${icon('lock')}${res.web ? 'Your question went from this device to Wikipedia and the other sources, and through harmonie’s search helper to Brave Search, which found the web pages.' : 'Your question went straight from this device to these sites.'} <button type="button" class="link" data-how>How Chorus works</button></p>`;
+}
+
+// Wikipedia and Wiktionary text is CC BY-SA: say so where it's quoted.
+function wikiText(res) {
+  const all = [res.from, ...(res.voices || []).map(x => x.d), ...(res.sides || [])].filter(Boolean);
+  const n = [...new Set(all.map(d => d.src === 'wiktionary' ? 'Wiktionary' : d.src === 'wikipedia' || (!d.src && d.url && /\.wikipedia\.org\//.test(d.url)) ? 'Wikipedia' : '').filter(Boolean))];
+  return n.join(' and ');
 }
 
 function meter(pct) {
@@ -1303,11 +1318,12 @@ const day = iso => { const t = Date.parse(iso); return Number.isFinite(t) ? new 
 
 function moreHtml(list) {
   if (!list.length) return '';
-  return `<section class="ch-more"><h3>${icon('globe')}More results</h3>
+  return `<section class="ch-more"><h2>${icon('globe')}More results</h2>
     ${list.map(d => `<a class="ch-res" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">
       <small>${esc(host(d.url))}</small><b>${esc(d.title || d.site)}</b>
       ${d.text ? `<span>${esc(tidy(sentences(d.text)[0] || '').slice(0, 180))}</span>` : d.snippet ? `<span>${esc(d.snippet.slice(0, 180))}</span>` : `<span>${esc(d.kind || '')}</span>`}
     </a>`).join('')}
+    ${list.some(d => d.web || d.src === 'web') ? '<p class="fine ch-by">Web results by <a href="https://search.brave.com/" target="_blank" rel="noopener noreferrer">Brave Search</a></p>' : ''}
   </section>`;
 }
 
@@ -1325,7 +1341,7 @@ function how() {
     <ol class="ch-how">
       <li><b>It works out what you’re asking.</b> It leaves out words like “hey, can you tell me”, and works out what kind of answer you want: a number, a date, a name, a list, steps, or two things compared. It also fixes spelling mistakes it’s sure about.</li>
       <li><b>It asks several sources at once.</b> Your question goes straight from this device to Wikipedia, Wikidata, Wiktionary, OpenAlex (a catalogue of research papers) and Hacker News.</li>
-      <li><b>It searches the whole web.</b> ${web ? 'harmonie’s search helper, a small program on Cloudflare, asks a search engine (DuckDuckGo, or Bing if DuckDuckGo doesn’t answer) and fetches the top pages. Your device reads them, without running anything on them, and keeps only their text. The helper keeps nothing. The sites see the helper, not you.' : 'This needs harmonie’s search helper, which isn’t set up for this copy of harmonie, so Chorus uses the sources above.'}</li>
+      <li><b>It searches the whole web.</b> ${web ? 'harmonie’s search helper, a small program on Cloudflare, asks Brave Search through its official API, and fetches the top pages, except from sites whose robots.txt asks programs not to. Your device reads them, without running anything on them, and keeps only their text. The helper keeps nothing. The sites see the helper, not you.' : 'This needs harmonie’s search helper, which isn’t set up for this copy of harmonie, so Chorus uses the sources above.'}</li>
       <li><b>Every source votes.</b> For a number, a date or a name, each source’s answer counts once, and sources that are usually more reliable count for more. The answer with the most support wins. For a list, the things most pages list come first. For steps, they come from the most trusted page that gives them.</li>
       <li><b>It checks who agrees.</b> For every source that talks about your question, it looks for the same numbers, dates and names, or the same key words. That gives the % that agree. Sources that don’t say either way aren’t counted.</li>
       <li><b>Trust is a rough guide</b> from the kind of source: encyclopedias, government and university sites, fact databases, news agencies and research that other research cites a lot score high; forums, blogs and readers’ comments score low. It doesn’t prove a source right or wrong.</li>
