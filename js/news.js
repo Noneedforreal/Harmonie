@@ -7,7 +7,7 @@
 // At the start of each update, copy this to the top of the list and fill it in:
 //
 //   {
-//     v: 16,                  // the new version: the same number as VERSION in js/app.js
+//     v: 18,                  // the new version: the same number as VERSION in js/app.js
 //     date: 'January 2027',   // optional
 //     items: [
 //       { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -18,6 +18,19 @@
 // higher than VERSION waits: it shows once that version is out.
 
 export const NEWS = [
+  {
+    v: 17,
+    date: 'December 2026',
+    items: [
+      { icon: 'flame', title: 'Post streaks', text: 'Post every day to keep your streak going. It’s at the top of Posts: tap it to see your days and what you unlock next.' },
+      { icon: 'gift', title: 'Limits that grow with your streak', text: 'A post starts with up to 10 emojis and 50 words. Keep your streak going for more: 15 emojis and 80 words at day 3, and no limits at all at day 100.' },
+      { icon: 'sparkle', title: 'Bonus pop-ups', text: 'Every post gets a pop-up. Add a photo or a video, or tell a little more, and you get bigger ones.' },
+      { icon: 'globe', title: 'Chorus searches the web', text: 'Chorus looks your question up on the web, reads the pages it finds and answers from them, with how many agree. It understands questions better too: how tall, when, who, how many, lists, steps and comparisons.' },
+      { icon: 'search', title: 'Search Encore', text: 'Look for anything in Encore: articles, what people are sharing, tech stories and nature photos.' },
+      { icon: 'infinity', title: 'Why this card?', text: 'Tap ⋯ on any Encore card to see why it was picked for you. How Encore picks what you see, in Encore’s settings, explains the whole recipe and what it has learned.' },
+      { icon: 'phone', title: 'Steadier calls', text: 'When your connection gets better in the middle of a call, the sound no longer stops while the call switches over.' },
+    ],
+  },
   {
     v: 16,
     date: 'December 2026',

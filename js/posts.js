@@ -619,6 +619,8 @@ export function nameOf(pid) {
   return name || 'Someone';
 }
 export const get = id => P.posts[id] || null;
+// When you posted the posts of yours this device has (for the streak's first count).
+export const mine = () => Object.values(P.posts).filter(r => r.p.by === me()).map(r => r.p.at);
 
 // You saw a post (for a second or more): it stops counting as new.
 export function seen(id) {

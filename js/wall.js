@@ -3,6 +3,7 @@
 
 import { $, $$, esc, icon, avatar, markup, ago, toast, sheet, closeSheet, menu } from './ui.js';
 import * as posts from './posts.js';
+import * as streak from './streak.js';
 
 let A = null; // what the app lends this screen (see app.js)
 const W = { list: null, shown: 0, pending: 0, ai: 0, open: new Set(), more: new Set(), draft: '' };
@@ -49,6 +50,7 @@ export function show(o = {}) {
   const tip = !A.pref('postTip');
   root.innerHTML = `<div class="posts-in">
     <button type="button" class="pnew" data-pnew>${avatar(A.meC(), 38)}<span>What’s new, ${esc(A.first())}?</span><span class="pnew-i">${icon('image')}</span></button>
+    ${streak.bar()}
     ${tip && list.length ? `<section class="howto"><div><b>How to post</b>${steps()}<p>${esc(whoSees)}</p></div><button type="button" class="ib sm" data-ptip aria-label="Got it, hide these steps">${icon('x')}</button></section>` : ''}
     <button type="button" class="ppill" id="ppill" data-prefresh hidden></button>
     <div class="pl" id="pl">${list.length ? '' : empty()}</div>
@@ -182,6 +184,7 @@ function onClick(e) {
   if (!el) return;
   const d = el.dataset;
   if ('pnew' in d) return compose();
+  if ('pstreak' in d) return streak.open();
   if ('prefresh' in d) return show();
   if ('ptip' in d) { A.setPref('postTip', true); el.closest('.howto')?.remove(); return; }
   if ('pai' in d) return A.settings();
@@ -393,6 +396,8 @@ function resume() {
   for (const el of $$('#posts .post')) io.observe(el);
 }
 export function hidden() { stopAll(); }
+// The streak bar, again (after a post, or when the day changes).
+export function streakChanged() { const el = $('#posts .pstreak'); if (el) el.outerHTML = streak.bar(); }
 export function shown() { resume(); }
 
 function tick() {
@@ -409,7 +414,7 @@ const swHtml = (id, label, note) => `<label class="sw"><span>${label}<small>${es
 export function compose() {
   const st = { pics: [], aud: A.pref('postAud') === 'friends' ? 'friends' : 'fof', busy: false, done: false };
   const el = sheet(`
-    <h2>New post</h2>
+    <div class="pc-h"><h2>New post</h2>${streak.chip()}</div>
     <div class="pc-who">${avatar(A.meC(), 40)}
       <div class="seg" role="radiogroup" aria-label="Who can see it" data-seg="aud">
         <button type="button" role="radio" data-v="fof" aria-checked="${st.aud === 'fof'}">${icon('users')}Friends of friends</button>
@@ -417,8 +422,9 @@ export function compose() {
       </div>
     </div>
     <textarea class="input pc-text" id="pcText" maxlength="${posts.LIMITS.text}" rows="4" placeholder="What’s new? Write something, or add a photo." aria-label="Your post">${esc(W.draft)}</textarea>
+    <div class="pc-meta" id="pcMeta" hidden><p class="pc-over" id="pcOver" role="status" hidden></p><small id="pcCount" class="pc-count"></small></div>
     <div class="pc-pics" id="pcPics" hidden></div>
-    <div class="pc-tools" id="pcTools"><button type="button" class="btn sm" data-x="pic" id="pcAddPics">${icon('image')}Add photos</button><button type="button" class="btn sm" data-x="cam" id="pcCam">${icon('camera')}Camera</button><span class="grow"></span><small id="pcCount" class="pc-count"></small></div>
+    <div class="pc-tools" id="pcTools"><button type="button" class="btn sm" data-x="pic" id="pcAddPics">${icon('image')}Add photos</button><button type="button" class="btn sm" data-x="cam" id="pcCam">${icon('camera')}Camera</button></div>
     ${swHtml('pcAi', `${icon('sparkle')}Made with AI`, 'Turn this on if AI made the pictures or the words.')}
     <p class="note" id="pcAiNote" hidden></p>
     <p class="fine pc-aud" id="pcAud"></p>
@@ -427,15 +433,27 @@ export function compose() {
   { cls: 'compose', onClose: () => { W.draft = st.done ? '' : ta.value; for (const x of st.pics) URL.revokeObjectURL(x.url); } });
   const $in = q => el.querySelector(q), ta = $in('#pcText'), ai = $in('#pcAi');
 
+  // The streak's limits: words and emojis, counted as you write (js/streak.js).
+  const lim = () => streak.over(ta.value);
+  const meter = (n, most) => `<span class="${most && n > most ? 'bad' : most && n >= most * 0.8 ? 'near' : ''}">${n}${most ? `/${most}` : ''}</span>`;
   const sync = () => {
-    const text = ta.value.trim();
-    $in('#pcGo').disabled = st.busy || (!text && !st.pics.length);
+    const text = ta.value.trim(), o = lim();
+    $in('#pcGo').disabled = st.busy || (!text && !st.pics.length) || o.any;
     const left = ta.value.length > posts.LIMITS.text - 200 ? `${posts.LIMITS.text - ta.value.length} left` : '';
-    $in('#pcCount').textContent = left;
+    const unit = (n, most, one) => most || n !== 1 ? one + 's' : one; // "1/50 words", but "1 word" with no limit
+    const count = text ? `${meter(o.w, o.lv.words)} ${unit(o.w, o.lv.words, 'word')} · ${meter(o.e, o.lv.emojis)} ${unit(o.e, o.lv.emojis, 'emoji')}${left ? ` · ${left}` : ''}` : '';
+    $in('#pcCount').innerHTML = count;
+    $in('#pcMeta').hidden = !count && !o.any;
+    $in('#pcOver').hidden = !o.any;
+    $in('#pcOver').textContent = streak.fix(o);
+    // Going over a limit: a friendly pop-up, once each time.
+    if (o.oe && !st.oe) streak.limitPop('emojis');
+    else if (o.ow && !st.ow) streak.limitPop('words');
+    st.oe = o.oe > 0; st.ow = o.ow > 0;
     // With photos in, the + tile adds more.
     $in('#pcAddPics').hidden = st.pics.length > 0;
     $in('#pcCam').hidden = st.pics.length > 0;
-    $in('#pcTools').hidden = st.pics.length > 0 && !left;
+    $in('#pcTools').hidden = st.pics.length > 0;
     $in('#pcAud').innerHTML = `${icon(st.aud === 'friends' ? 'user' : 'users')}${st.aud === 'friends' ? 'Only your friends can see this post.' : 'Your friends and their friends can see this post.'}`;
     const marked = st.pics.find(x => x.ai);
     if (marked) ai.checked = true;
@@ -473,6 +491,7 @@ export function compose() {
     if (b.dataset.x === 'pic') return $in('#pcFile').click();
     if (b.dataset.x === 'cam') { W.draft = ta.value; closeSheet(); return A.camera(); }
     if (b.dataset.x === 'post') {
+      if (lim().any) return sync();
       st.busy = true;
       b.textContent = 'Posting…';
       sync();
@@ -492,6 +511,7 @@ export function compose() {
       }
     }
   });
+  { const o = lim(); st.oe = o.oe > 0; st.ow = o.ow > 0; } // a draft already over: said below it, without a pop-up
   sync();
   setTimeout(() => ta.focus({ preventScroll: true }), 60);
 }
@@ -514,7 +534,7 @@ export function homeHtml() {
   const f = posts.feed(), n = posts.unseen(), ids = [...f.top, ...f.earlier].slice(0, 2);
   if (!ids.length && !A.hasFriends()) return '';
   return `<section class="hposts" aria-label="Posts">
-    <div class="hp-h"><h2>Posts</h2>${n ? `<span class="hp-n">${n} new</span>` : ''}<span class="grow"></span>${ids.length ? `<button type="button" class="link" data-act="posts">See all</button>` : ''}</div>
+    <div class="hp-h"><h2>Posts</h2>${streak.chip()}${n ? `<span class="hp-n">${n} new</span>` : ''}<span class="grow"></span>${ids.length ? `<button type="button" class="link" data-act="posts">See all</button>` : ''}</div>
     ${ids.length ? `<div class="hp-list">${ids.map(id => mini(posts.get(id))).join('')}</div>`
       : `<div class="hp-empty"><p>Share a moment with your friends. It takes three taps:</p>${steps()}</div>`}
     <button type="button" class="btn sm hp-new" data-act="newpost">${icon('plus')}New post</button>

@@ -196,6 +196,7 @@ export function leave() {
   for (const rx of call.relayed.values()) rx.close();
   call.relayed.clear();
   metAt.clear();
+  flowing.clear();
   for (const t of [call.micTrack, call.blank, call.camTrack, call.scrTrack]) t?.stop();
   Object.assign(call, { local: null, micTrack: null, blank: null, camTrack: null, scrTrack: null, cam: false, scr: false, mic: true, speaker: true });
   earpieceOut = '';
@@ -582,20 +583,26 @@ export function mesh() {
 let cap = null, grab = null, sentAt = 0, outQ = 0, busy = false, wantedAt = 0;
 const theirOpus = new Map(); // pid -> whether their browser decodes Opus
 const metAt = new Map();     // pid -> when they turned up in this call
+const flowing = new Set();   // pids the sound and picture go to now, not through a call connection
 
 // Everyone in the call without a media connection of their own: those we reach
 // only through the server, and, after a few seconds, those whose call
 // connection doesn't come up even though messages go directly (then the
-// sound and picture go along with the messages).
+// sound and picture go along with the messages). Someone they already go to
+// keeps getting them until the call's own connection is up: when the network
+// opens in the middle of a call, the sound doesn't stop while it switches.
 function viaServer() {
   if (!call.conv || !call.local) return [];
   const now = Date.now();
-  return [...H.parts(call.conv)].filter(pid => {
+  const to = [...H.parts(call.conv)].filter(pid => {
     if (pid === H.me || call.peers.get(pid)?.up) return false;
     if (!metAt.has(pid)) metAt.set(pid, now);
     const r = net.route(pid);
-    return r === 'relay' || (r === 'direct' && now - metAt.get(pid) > 8000);
+    return r === 'relay' || (r === 'direct' && (flowing.has(pid) || now - metAt.get(pid) > 8000));
   });
+  flowing.clear();
+  for (const pid of to) flowing.add(pid);
+  return to;
 }
 
 // Messages found a direct way to them: try the call's own connection now too.

@@ -24,6 +24,7 @@ import * as chorus from './chorus.js';
 import * as encore from './encore.js';
 import * as pwc from './pwcheck.js';
 import * as guard from './guard.js';
+import * as streak from './streak.js';
 
 /* ---------- state ---------- */
 
@@ -48,7 +49,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 16;
+const VERSION = 17;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -241,6 +242,7 @@ async function main() {
   }
   wall.init(wallHooks);
   fx.setup({ on: () => S.settings.effects !== false, sounds: () => !!S.settings.sounds, repaint: () => paint('feed') });
+  streak.init(streakHooks);
   camera.init(camHooks);
   hub.init(hubHooks);
   chorus.init(chorusHooks);
@@ -270,6 +272,9 @@ async function main() {
   keepStorage();
   pushStart().catch(e => console.warn('harmonie: push', e));
   newsWatch();
+  streak.start(); // the first time: the days you already posted count
+  setTimeout(streakCheck, 5000);
+  setInterval(streakCheck, 60e3);
 }
 
 /* ---------- what's new ---------- */
@@ -321,7 +326,8 @@ async function stalePage() {
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
-    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js'];
+    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js',
+    'js/pages.js', 'js/streak.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -2759,7 +2765,7 @@ function activity() {
   addEventListener('pointermove', () => { if (now() - mv > 3000) { mv = now(); bump(); } }, { passive: true });
   document.addEventListener('visibilitychange', () => {
     checkState();
-    if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); }
+    if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); setTimeout(streakCheck, 2000); }
     else { if (dirty.size) flushSave(); posts.flush(); secFlush(); mirrorNow(); } // the page may be closing
   });
   addEventListener('focus', () => { checkState(); markReadSoon(); });
@@ -3654,6 +3660,7 @@ function openPosts(focus, first) {
   wall.show({ focus, first });
   renderTop();
   wall.shown();
+  if (!first) setTimeout(streakCheck, 900);
 }
 
 const isFriend = pid => mutual(pid) && !S.blocked.includes(pid);
@@ -3729,8 +3736,36 @@ const wallHooks = {
   posted: id => {
     if (S.page !== 'posts' || S.conv) openPosts(null, id);
     postedToast('Posted.');
+    celebrate(id);
   },
+  streakOpen: () => streak.open(),
 };
+
+// The streak (js/streak.js): kept in the settings, so it goes with backups.
+const streakHooks = {
+  get: () => S.settings.streak,
+  set: v => { S.settings.streak = v; save('settings'); },
+  mine: () => posts.mine(),
+  compose: () => { if (S.page !== 'posts' || S.conv) openPosts(); wall.compose(); },
+  fx: () => S.settings.effects !== false,
+  play: name => fx.play(name),
+  sounds: () => !!S.settings.sounds,
+};
+// After a post of yours: the streak's pop-ups, more for a post that shares more.
+function celebrate(id) {
+  const p = posts.get(id)?.p;
+  if (!p) return;
+  streak.posted({ text: p.text, pics: p.pics.length, video: p.pics.some(x => posts.isVideo(x.type)) });
+  wall.streakChanged();
+  paint('home');
+}
+// While harmonie is in front, on the home screen or Posts, with nothing else
+// open: a reminder before the streak runs out, or a word once it has.
+function streakCheck() {
+  if (S.page === 'posts') wall.streakChanged(); // a new day: what it says changes
+  if (!S.me || document.hidden || $('#shell').hidden || S.conv || (S.page && S.page !== 'posts') || sheetOpen() || S.ring || rtc.call.conv || $('.menu') || streak.popping()) return;
+  streak.check();
+}
 
 // Sending a post to friends: the post goes to each of them, and a message
 // with it in your chat, so it opens from there.
@@ -3802,7 +3837,11 @@ const hubHooks = {
   unseen: () => posts.unseen(),
 };
 const keep = k => ({ load: () => db.get('kv', k), save: v => db.put('kv', v, k).catch(e => console.error(e)) });
-const chorusHooks = { ...keep('chorus'), share: (text, title) => shareSheet(text, title) };
+// Chorus searches the web through harmonie's search helper: a Cloudflare Worker
+// named harmonie-search on the same Cloudflare account as the push relay (see
+// search-helper/README.md). If it isn't set up, Chorus uses its other sources.
+const SEARCH_HELPER = /^https:\/\/harmonie-push\./.test(push.RELAY) ? push.RELAY.replace(/^https:\/\/harmonie-push\./, 'https://harmonie-search.').replace(/\/+$/, '') : '';
+const chorusHooks = { ...keep('chorus'), share: (text, title) => shareSheet(text, title), helper: SEARCH_HELPER };
 const encoreHooks = { ...keep('encore'), share: (text, title) => shareSheet(text, title), home: () => goHome(), chorus: q => openPage('chorus', { q }) };
 
 // Sends a bit of text (an answer, a link) to the friends and groups you pick.
@@ -3869,7 +3908,7 @@ const camHooks = {
     const names = to.map(id => (S.convs[id] ? firstName(convName(S.convs[id])) : '')).filter(Boolean);
     const sent = names.length ? `Sent to ${names.length <= 2 ? names.join(' and ') : `${names.length} chats`}` : '';
     const later = friendIds().some(net.isOnline) ? '' : ' Your friends get it when they’re online.';
-    if (postId) postedToast(sent ? `${sent} and posted.` : 'Posted.');
+    if (postId) { postedToast(sent ? `${sent} and posted.` : 'Posted.'); celebrate(postId); }
     else toast(`${sent}.${later}`);
     if (from && from !== 'post') return; // back to the chat it was taken from
     if (postId) openPosts(null, postId);
