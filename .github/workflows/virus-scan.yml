@@ -1,0 +1,24 @@
+# Scans every file of harmonie with ClamAV, an open-source antivirus, using its
+# latest virus signatures. The live check makes sure the live site serves these
+# same files, so this covers what people download when they open harmonie.
+name: Virus scan
+on:
+  push:
+    branches: [live-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clamav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan every file with ClamAV
+        run: |
+          # The official ClamAV image comes with the virus signatures of the day.
+          docker run --rm --mount type=bind,source="$PWD",target=/scandir,readonly \
+            clamav/clamav:stable \
+            clamscan --recursive --scan-archive=yes --alert-broken=yes --alert-macros=yes /scandir \
+            | grep -v ': OK$' | tee clamav.txt
+          grep -q '^Infected files: 0$' clamav.txt
