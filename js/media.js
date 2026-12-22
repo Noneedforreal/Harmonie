@@ -262,19 +262,35 @@ export class Capture {
 // in what's left of a packet.
 export class Grabber {
   constructor() {
-    const v = this.v = document.createElement('video');
+    this.v = Grabber.video();
+    this.c = document.createElement('canvas');
+    this.g = this.c.getContext('2d');
+    this.q = 0.6;
+    this.scale = 1;
+    this.track = null;
+    this.stuck = 0;
+    this.stats = { made: 0, waited: 0, from: '', renewed: 0 };
+  }
+  static video() {
+    const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
     v.setAttribute('playsinline', '');
     // In the page (some phones don't play a video that isn't), but not in sight.
     v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1';
     document.body.append(v);
-    this.c = document.createElement('canvas');
-    this.g = this.c.getContext('2d');
-    this.q = 0.6;
-    this.scale = 1;
-    this.track = null;
-    this.stats = { made: 0, waited: 0, from: '' };
+    return v;
+  }
+  // A video that got the camera as it was starting can stay stuck with no
+  // picture (seen in Safari's engine), while a new one shows it at once.
+  renew() {
+    const old = this.v;
+    this.v = Grabber.video();
+    this.stuck = 0;
+    this.stats.renewed++;
+    if (this.track) { this.v.srcObject = new MediaStream([this.track]); this.v.play().catch(() => {}); }
+    old.srcObject = null;
+    old.remove();
   }
   // Safari won't play a video nobody can see, so the pictures come from the
   // call's own "You" tile where it shows this camera, and from the hidden
@@ -289,6 +305,7 @@ export class Grabber {
   use(track) {
     if (track === this.track) return;
     this.track = track;
+    this.stuck = 0;
     this.v.srcObject = track ? new MediaStream([track]) : null;
     if (track) this.v.play().catch(() => {});
   }
@@ -296,7 +313,15 @@ export class Grabber {
     if (!this.track || this.track.readyState !== 'live') return null;
     const v = this.source();
     this.stats.from = v === this.v ? 'hidden' : 'tile';
-    if (v.readyState < 2 || !v.videoWidth) { this.stats.waited++; if (v.paused) v.play().catch(() => {}); return null; }
+    if (v.readyState < 2 || !v.videoWidth) {
+      this.stats.waited++;
+      if (v.paused) v.play().catch(() => {});
+      // No picture after about two seconds (pictures are asked for 5 times a
+      // second): a new video. After three, every ten seconds.
+      if (v === this.v && ++this.stuck >= (this.stats.renewed < 3 ? 10 : 50)) this.renew();
+      return null;
+    }
+    this.stuck = 0;
     const max = (wide ? 480 : 320) * this.scale, s = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
     const w = Math.max(16, Math.round(v.videoWidth * s)), h = Math.max(16, Math.round(v.videoHeight * s));
     if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; }
