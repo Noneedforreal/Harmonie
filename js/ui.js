@@ -68,6 +68,19 @@ const ICONS = {
   sparkle: P('M11 3l1.8 4.9L17.7 9.7l-4.9 1.8L11 16.4l-1.8-4.9L4.3 9.7l4.9-1.8zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z'),
   posts: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   eyeOff: P('M17.9 17.9A10 10 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.1-5.9M9.9 4.2A9.1 9.1 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M1 1l22 22'),
+  mobile: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/>' + P('M10.5 18.5h3'),
+  tablet: '<rect x="4" y="2.5" width="16" height="19" rx="2.5"/>' + P('M10.5 18.5h3'),
+  laptop: '<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/>' + P('M2 19h20'),
+  wifi: P('M2.5 8.8a14 14 0 0 1 19 0M5.5 12.2a9.5 9.5 0 0 1 13 0M8.6 15.5a5 5 0 0 1 6.8 0M12 19h.01'),
+  wifiOff: P('M3 3l18 18M8.6 15.5a5 5 0 0 1 6.8 0M12 19h.01M5.5 12.2a9.5 9.5 0 0 1 4-2.2M2.5 8.8a14 14 0 0 1 4.3-2.7M13.8 9.6a9.5 9.5 0 0 1 4.7 2.6M10.2 5.1a14 14 0 0 1 11.3 3.7'),
+  balloon: '<path d="M12 3.5c3.3 0 5.8 2.7 5.8 6.1 0 3.7-2.9 7.1-5.8 7.1S6.2 13.3 6.2 9.6c0-3.4 2.5-6.1 5.8-6.1z"/>' + P('M11 16.6l1 1.4 1-1.4M12 18c-.8 1.4.8 2.2 0 3.5'),
+  bolt: P('M13 2 3 14h8l-1 8 10-12h-8l1-8z'),
+  globe: '<circle cx="12" cy="12" r="9"/>' + P('M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z'),
+  external: P('M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'),
+  refresh: P('M20 11a8 8 0 0 0-14.7-4.3L4 8M4 4v4h4M4 13a8 8 0 0 0 14.7 4.3L20 16M20 20v-4h-4'),
+  shield: P('M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM9 12l2 2 4-4'),
+  clock: '<circle cx="12" cy="12" r="9"/>' + P('M12 7v5l3 2'),
+  infinity: P('M12 12c-2-2.6-3.6-4-5.6-4a4 4 0 0 0 0 8c2 0 3.6-1.4 5.6-4zm0 0c2 2.6 3.6 4 5.6 4a4 4 0 0 0 0-8c-2 0-3.6 1.4-5.6 4z'),
   gift: '<rect x="3.5" y="8" width="17" height="4.5" rx="1.2"/><path d="M5 12.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6.5M12 8v12.5M12 8c-1-2.7-2.7-4.5-4.5-4.5a2.25 2.25 0 0 0 0 4.5M12 8c1-2.7 2.7-4.5 4.5-4.5a2.25 2.25 0 0 1 0 4.5"/>',
 };
 export const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -307,6 +320,21 @@ export const sfx = {
   join: () => tone([523.3, 659.3, 784], { dur: 0.22, gap: 0.08 }),
   leave: () => tone([784, 659.3, 523.3], { dur: 0.22, gap: 0.08 }),
   out: () => tone([659.3], { dur: 0.08, vol: 0.025 }),
+  // A camera's click: a short burst of noise.
+  shutter: () => {
+    try {
+      const a = audioCtx();
+      if (a.state !== 'running' || !snd.vol) return;
+      const n = Math.floor(a.sampleRate * 0.08), b = a.createBuffer(1, n, a.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+      const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+      f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.7;
+      g.gain.value = 0.3 * snd.vol;
+      s.buffer = b;
+      s.connect(f).connect(g).connect(a.destination);
+      s.start();
+    } catch {}
+  },
 };
 
 /* ---------- the band ---------- */

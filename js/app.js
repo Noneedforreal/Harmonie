@@ -17,6 +17,11 @@ import * as move from './move.js';
 import * as posts from './posts.js';
 import * as wall from './wall.js';
 import { NEWS } from './news.js';
+import * as fx from './effects.js';
+import * as camera from './camera.js';
+import * as hub from './hub.js';
+import * as chorus from './chorus.js';
+import * as encore from './encore.js';
 
 /* ---------- state ---------- */
 
@@ -41,14 +46,22 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 14;
+const VERSION = 15;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
 const CONV_RE = /^(d:h[a-z2-7]{25}~h[a-z2-7]{25}|g:[a-z2-7]{16})$/;
 const MSG_RE = /^[a-z2-7]{16}$/;
 const SAFE_TYPE = /^(image\/(jpeg|png|gif|webp)|audio\/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)|video\/(mp4|webm|quicktime))$/;
-const PRES_LABEL = { on: 'On harmonie', idle: 'Computer on', off: 'Offline' };
+// The kind of device harmonie runs on here, for friends to see.
+const DEVICES = ['phone', 'tablet', 'computer'];
+const DEVICE = (() => {
+  const ua = navigator.userAgent || '';
+  if (/iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) return 'tablet';
+  if (navigator.userAgentData?.mobile || /iPhone|iPod|Android|Mobile|Windows Phone/i.test(ua)) return 'phone';
+  return 'computer';
+})();
+const DEV_ICON = { phone: 'mobile', tablet: 'tablet', computer: 'laptop' };
 
 const now = () => Date.now();
 const me = () => S.me.id;
@@ -76,8 +89,20 @@ const inCallAnywhere = pid => Object.values(S.calls).some(m => m.has(pid));
 const onlinePeers = () => Object.keys(S.contacts).filter(net.isOnline);
 const reactOk = e => (typeof e === 'string' && e.length <= 16 && /\p{Extended_Pictographic}/u.test(e) ? e : null);
 
+// No network at all (Wi-Fi and mobile data off): the browser knows at once.
+const noNet = () => navigator.onLine === false;
+const devOf = pid => (DEVICES.includes(S.contacts[pid]?.dev) ? S.contacts[pid].dev : '');
+// Teal: on harmonie now, on their phone or computer. Amber: harmonie is open
+// in the background ("Phone on"). Friends on versions before 15 don't say which.
+function presWord(pid, p = presence(pid)) {
+  const d = devOf(pid);
+  if (p === 'off') return 'Offline';
+  if (p === 'on') return d ? `On their ${d}` : 'On harmonie';
+  return d ? `${cap(d)} on` : 'Away';
+}
+
 function presence(pid) {
-  if (!net.isOnline(pid)) return 'off';
+  if (!net.isOnline(pid) || noNet()) return 'off';
   if (inCallAnywhere(pid) || S.pres[pid] !== 'away') return 'on';
   return 'idle';
 }
@@ -101,12 +126,13 @@ function statusText(pid) {
   if (inCallAnywhere(pid)) return 'In a call';
   const p = presence(pid);
   if (p === 'off') return c.seen ? `Offline · seen ${ago(c.seen)}` : 'Offline';
-  return PRES_LABEL[p];
+  return presWord(pid, p);
 }
 
 function snippet(m) {
   if (!m) return '';
   if (m.del) return 'Deleted message';
+  if (m.post && !m.post.note) return `Sent a post by ${m.post.by === me() ? 'you' : firstName(dn(S.contacts[m.post.by]) || m.post.name || 'someone')}`;
   if (m.text) return m.text.slice(0, 140);
   const f = m.file;
   if (!f) return '';
@@ -205,9 +231,16 @@ async function main() {
   for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
   bind();
   wall.init(wallHooks);
+  fx.setup({ on: () => S.settings.effects !== false, sounds: () => !!S.settings.sounds, repaint: () => paint('feed') });
+  camera.init(camHooks);
+  hub.init(hubHooks);
+  chorus.init(chorusHooks);
+  encore.init(encoreHooks);
   rtc.init(callHooks);
   net.setHandler(onPacket);
   net.on('status', () => { paint('top', 'dock', 'home'); checkState(true); });
+  // Wi-Fi or mobile data gone, or back: say so at once, before the server notices.
+  for (const ev of ['offline', 'online']) addEventListener(ev, () => paint('top', 'dock', 'home', 'feed'));
   net.on('online', pid => { S.pres[pid] ||= 'active'; paint('dock', 'top', 'feed', 'home'); });
   net.on('offline', gone);
   net.on('ready', onReady);
@@ -276,7 +309,7 @@ async function stalePage() {
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
-    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js'];
+    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -758,7 +791,7 @@ const coMember = pid => Object.values(S.convs).some(cv => cv.kind === 'group' &&
 const shares = pid => !S.blocked.includes(pid) && (!!S.contacts[pid]?.friend || coMember(pid));
 function introduce(pid) {
   net.send(pid, { t: 'prof', p: profile() });
-  net.send(pid, { t: 'pres', s: myState });
+  net.send(pid, { t: 'pres', s: myState, d: DEVICE });
 }
 
 function onReady(pid, pub) {
@@ -819,10 +852,13 @@ async function onPacket(pid, d) {
     case 'prof': return gotProfile(pid, d.p);
     case 'rel': return gotRel(pid, d);
     case 'kx': return gotOldKey(pid);
-    case 'pres':
+    case 'pres': {
       S.pres[pid] = d.s === 'away' ? 'away' : 'active';
+      const c = S.contacts[pid];
+      if (DEVICES.includes(d.d) && c.dev !== d.d) { c.dev = d.d; save('contacts'); }
       paint('dock', 'top', 'home');
       return;
+    }
     case 'typing': return gotTyping(pid, d);
     case 'msg': return gotMsg(pid, d);
     case 'file': return gotFile(pid, d);
@@ -959,6 +995,12 @@ function cleanFile(f) {
   };
 }
 
+// A post sent in a chat: which post, and a little of it for older versions and lists.
+function cleanPostRef(x) {
+  if (!x || typeof x !== 'object' || !/^[a-z2-7]{16}$/.test(x.id || '') || !ID_RE.test(x.by || '')) return null;
+  return { id: x.id, by: x.by, name: str(x.name, 40), snip: str(x.snip, 160), kind: ['photo', 'video', 'text'].includes(x.kind) ? x.kind : 'text', note: !!x.note };
+}
+
 async function gotMsg(pid, d, quiet) {
   const m = d.m;
   if (!m || typeof m !== 'object' || !MSG_RE.test(m.id || '') || m.from !== pid || !CONV_RE.test(m.conv || '')) { ack(pid, d); return; }
@@ -969,6 +1011,8 @@ async function gotMsg(pid, d, quiet) {
       id: m.id, conv: cv.id, from: pid, ts: Math.min(num(m.ts) || now(), now() + 6e4), text: str(m.text, 8000),
       reply: MSG_RE.test(m.reply || '') ? m.reply : null, file: cleanFile(m.file), re: {}, edit: 0, del: false,
     };
+    const ref = cleanPostRef(m.post);
+    if (ref) msg.post = ref;
     S.clock = Math.max(S.clock, msg.ts);
     insert(msgsOf(cv.id), msg);
     await db.put('msgs', msg);
@@ -978,6 +1022,7 @@ async function gotMsg(pid, d, quiet) {
     save('convs');
     S.typing[cv.id]?.delete(pid);
     if (!quiet) alertMsg(cv, msg, looking);
+    if (!quiet && looking) fx.message(msg, isBig(msg), 'got');
     paint('feed', 'dock', 'top', 'typing', 'home');
     updateTitle();
     if (looking) markReadSoon();
@@ -1195,7 +1240,7 @@ async function gotConv(pid, d) {
 
 /* ---------- sending ---------- */
 
-const wireMsg = m => ({ id: m.id, conv: m.conv, from: m.from, ts: m.ts, text: m.text, reply: m.reply, file: m.file });
+const wireMsg = m => ({ id: m.id, conv: m.conv, from: m.from, ts: m.ts, text: m.text, reply: m.reply, file: m.file, ...(m.post ? { post: m.post } : {}) });
 
 async function post(cv, fields) {
   const m = { id: uid(), conv: cv.id, from: me(), ts: stamp(), text: '', reply: null, file: null, re: {}, edit: 0, del: false, dl: [], ...fields };
@@ -1273,7 +1318,8 @@ async function submit() {
     await sendFile(cv, t.file, { reply: i === 0 ? reply : null, text: i === files.length - 1 ? text : '' });
     if (t.url) URL.revokeObjectURL(t.url);
   }
-  if (!files.length) await post(cv, { text, reply });
+  if (!files.length) fx.message(await post(cv, { text, reply }), !reply && bigEmoji(text), 'sent');
+  else if (text) fx.message({ id: 'cap' + now(), text }, false, 'sent');
   scrollBottom();
 }
 
@@ -2184,7 +2230,7 @@ function checkState(force) {
   if (s === myState && !force) return;
   const changed = s !== myState;
   myState = s;
-  if (changed) for (const pid of onlinePeers()) if (shares(pid)) net.send(pid, { t: 'pres', s });
+  if (changed) for (const pid of onlinePeers()) if (shares(pid)) net.send(pid, { t: 'pres', s, d: DEVICE });
   paint('dock');
 }
 
@@ -2232,11 +2278,11 @@ function renderDock() {
   const d = $('#dock');
   const scroll = $('#people')?.scrollLeft || 0;
   const st = net.status;
-  const meGlow = st === 'online' ? 'on' : st === 'connecting' ? 'idle' : 'off';
+  const meGlow = noNet() ? 'off' : st === 'online' ? 'on' : st === 'connecting' ? 'idle' : 'off';
   const reqs = Object.values(S.contacts).filter(c => c.they && !c.friend && !c.declined && !S.blocked.includes(c.id));
   const groups = Object.values(S.convs).filter(c => c.kind === 'group' && !c.left).sort((a, b) => (b.last || 0) - (a.last || 0));
   const friends = Object.values(S.contacts).filter(c => c.friend && !S.blocked.includes(c.id)).sort(byPresence);
-  const label = (c, pres) => `${dn(c) || 'New friend'}: ${c.they ? (inCallAnywhere(c.id) ? 'in a call' : PRES_LABEL[pres].toLowerCase()) : 'request sent'}${c.status ? ' · ' + c.status : ''}`;
+  const label = (c, pres) => `${dn(c) || 'New friend'}: ${c.they ? (inCallAnywhere(c.id) ? 'in a call' : presWord(c.id, pres).toLowerCase()) : 'request sent'}${c.status ? ' · ' + c.status : ''}`;
 
   const friend = c => {
     const pres = presence(c.id), cid = dmId(c.id), cv = S.convs[cid];
@@ -2244,7 +2290,7 @@ function renderDock() {
     return `<button class="f ${pres} ${S.conv === cid ? 'sel' : ''} ${c.they ? '' : 'pending'}" data-open="${c.id}" title="${esc(label(c, pres))}" aria-label="${esc(label(c, pres))}">
       <span class="ring">${avatar(c, 48)}</span>
       ${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}
-      ${inCallAnywhere(c.id) ? `<span class="incall">${icon('headset')}</span>` : ''}
+      ${inCallAnywhere(c.id) ? `<span class="incall">${icon('headset')}</span>` : pres !== 'off' && devOf(c.id) ? `<span class="devb ${pres}">${icon(DEV_ICON[devOf(c.id)])}</span>` : ''}
       ${isTyping(cid, c.id) ? '<span class="tdots"><i></i><i></i><i></i></span>' : ''}
       <span class="dl">${esc(dn(c) ? firstName(dn(c)) : 'New friend')}</span>
     </button>`;
@@ -2268,7 +2314,7 @@ function renderDock() {
     <span class="vr"></span>
     <div class="people" id="people">
       ${reqs.map(req).join('')}${groups.map(group).join('')}${friends.map(friend).join('')}
-      ${empty ? '<p class="empty">Friends show up here. A teal glow means they are on harmonie, amber means their computer is on.</p>' : ''}
+      ${empty ? '<p class="empty">Friends show up here. A teal glow means they are on harmonie, amber means their phone or computer is on, with harmonie in the background.</p>' : ''}
     </div>
     <button class="add" data-act="add" aria-label="Add friends or start a group"><span class="plus">${icon('plus')}</span><span class="dl">Add</span></button>
   </div>`;
@@ -2276,6 +2322,7 @@ function renderDock() {
 }
 
 function connText() {
+  if (noNet()) return 'offline';
   return {
     online: 'connected', connecting: 'connecting…', offline: 'offline', off: 'starting…',
     elsewhere: 'open in another tab', taken: 'could not sign in', unsupported: 'this browser cannot connect directly',
@@ -2291,15 +2338,32 @@ function connNote() {
   if (s === 'unsupported') return 'This browser can’t connect to your friends. Try another one, like Chrome, Safari or Firefox.';
   return s === 'offline' ? 'You’re offline. harmonie reconnects when your internet is back.' : 'Connecting…';
 }
-let connSince = 0, connLater = 0;
+// No internet: at once, and plainly. Back: "Back online" for a moment.
+let connSince = 0, connLater = 0, connShown = false, connBack = 0;
 function renderConn() {
-  const el = $('#connbar'), s = net.status;
-  if (s === 'online' || s === 'off') { connSince = 0; clearTimeout(connLater); el.hidden = true; el.innerHTML = ''; return; }
+  const el = $('#connbar'), s = net.status, off = noNet() || s === 'offline';
+  const later = ms => { clearTimeout(connLater); connLater = setTimeout(() => paint('top'), ms); };
+  const show = (cls, html) => { el.className = `connbar ${cls}`; el.innerHTML = html; el.hidden = false; };
+  if (!off && (s === 'online' || s === 'off')) {
+    connSince = 0;
+    if (connShown && s === 'online') { connShown = false; connBack = Date.now(); }
+    if (connBack && Date.now() - connBack < 2500) { later(2600 - (Date.now() - connBack)); return show('ok', `${icon('wifi')}<b>Back online</b>`); }
+    connBack = 0;
+    el.hidden = true; el.innerHTML = '';
+    return;
+  }
   connSince ||= Date.now();
-  const wait = ['elsewhere', 'taken', 'unsupported'].includes(s) ? 0 : 1500 - (Date.now() - connSince);
-  if (wait > 0) { clearTimeout(connLater); connLater = setTimeout(() => paint('top'), wait); el.hidden = true; return; }
-  el.innerHTML = connNote();
-  el.hidden = false;
+  connBack = 0;
+  const waited = Date.now() - connSince;
+  const wait = noNet() || ['elsewhere', 'taken', 'unsupported'].includes(s) ? 0 : 1500 - waited;
+  if (wait > 0) { later(wait); el.hidden = true; return; }
+  if (off) { connShown = true; return show('off', `${icon('wifiOff')}<span><b>No internet connection.</b> What you send goes out when you’re back online.</span>`); }
+  if (s === 'connecting') {
+    if (waited < 12000) { later(12050 - waited); return show('', connNote()); }
+    connShown = true;
+    return show('off', `${icon('wifiOff')}<span><b>Can’t connect right now.</b> Check your Wi-Fi or mobile data: harmonie keeps trying.</span>`);
+  }
+  show('', connNote());
 }
 
 function subtitle(cv) {
@@ -2308,7 +2372,7 @@ function subtitle(cv) {
     const pid = others(cv)[0], c = S.contacts[pid];
     if (typers.length) return { t: 'typing…', cls: 'live' };
     const via = net.route(pid) === 'relay' && mutual(pid);
-    return { t: statusText(pid) + (c?.status && presence(pid) !== 'off' ? ' · ' + c.status : ''), cls: presence(pid), via };
+    return { t: statusText(pid) + (c?.status && presence(pid) !== 'off' ? ' · ' + c.status : ''), cls: presence(pid), via, dev: presence(pid) !== 'off' && !inCallAnywhere(pid) ? devOf(pid) : '' };
   }
   if (cv.left) return { t: 'You left this group', cls: '' };
   if (typers.length) return { t: `${typers.map(p => firstName(nameOf(p))).join(', ')} ${typers.length > 1 ? 'are' : 'is'} typing…`, cls: 'live' };
@@ -2316,24 +2380,32 @@ function subtitle(cv) {
   return { t: `${cv.members.length} members · ${on} online`, cls: '' };
 }
 
+// The chat's status. On the narrowest phones the device's icon says which one,
+// so the words can be short: "Online" for "On their computer", "Away" for "Phone on".
+function subWords(sub) {
+  const short = sub.dev && /^(On their \w+|\w+ on)$/.test(sub.t) ? (sub.cls === 'on' ? 'Online' : 'Away') : '';
+  return short ? `<span class="sw-long">${esc(sub.t)}</span><span class="sw-short">${short}</span>` : esc(sub.t);
+}
+
 function renderTop() {
   const t = $('#top'), cv = cur();
   renderConn();
-  if (!cv && S.page === 'posts') {
+  if (!cv && S.page) {
+    const pg = S.page, title = { posts: 'Posts', chorus: 'Chorus', encore: 'Encore' }[pg];
     t.innerHTML = `<button class="ib back" data-home aria-label="Back">${icon('back')}</button>
       <button class="brand wide-only" data-home>harmonie<i>.</i></button>
       <span class="vr wide-only"></span>
-      <h1 class="ptitle">Posts</h1><span class="grow"></span>
-      <button class="ib" data-act="postprefs" aria-label="What your feed shows" title="What your feed shows">${icon('sliders')}</button>
-      <button class="btn primary sm pnewbtn" data-act="newpost">${icon('plus')}New post</button>`;
+      <h1 class="ptitle pt-${pg}">${pg === 'chorus' ? chorus.mark() : pg === 'encore' ? icon('infinity') : ''}${title}</h1><span class="grow"></span>
+      ${pg === 'posts' ? `<button class="ib" data-act="postprefs" aria-label="What your feed shows" title="What your feed shows">${icon('sliders')}</button>` : ''}
+      ${pg === 'encore' ? `<button class="ib" data-act="encoreprefs" aria-label="What Encore shows" title="What Encore shows">${icon('sliders')}</button>` : ''}
+      ${hub.button('top', pg === 'posts' ? 0 : posts.unseen())}
+      ${pg === 'posts' ? `<button class="btn primary sm pnewbtn" data-act="newpost" aria-label="New post">${icon('plus')}<span>New post</span></button>` : ''}`;
     return;
   }
   if (!cv) {
-    const n = posts.unseen();
     t.innerHTML = `<button class="brand" data-home>harmonie<i>.</i></button><span class="grow"></span>
-      <button class="postsbtn" data-act="posts" aria-label="Posts${n ? `, ${n} new` : ''}">${icon('posts')}<span>Posts</span>${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</button>
-      <button class="ib" data-act="search" aria-label="Search messages">${icon('search')}</button>
-      <button class="ib" data-act="add" aria-label="Add friends">${icon('userPlus')}</button>`;
+      <button class="ib search-top" data-act="search" aria-label="Search messages">${icon('search')}</button>
+      ${hub.button('pill', posts.unseen())}`;
     return;
   }
   const sub = subtitle(cv);
@@ -2344,7 +2416,7 @@ function renderTop() {
     <span class="vr wide-only"></span>
     <button class="who" data-act="info" aria-label="Details">
       ${convAv(cv, 38)}
-      <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${esc(sub.t)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span>
+      <span class="tt"><b>${esc(convName(cv))}</b><small class="${sub.cls}">${sub.dev ? icon(DEV_ICON[sub.dev]) : ''}${subWords(sub)}${sub.via ? '<span class="via"> · via server</span>' : ''}</small></span>
     </button>
     <span class="grow"></span>
     <button class="ib wide-only" data-act="search" aria-label="Search messages">${icon('search')}</button>
@@ -2509,29 +2581,35 @@ function renderStage() {
   for (const t of tiles.children) t.classList.toggle('lead', t.dataset.tile === sharer);
   layoutTiles(st, tiles, sharer);
   const n = ids.length;
-  st.querySelector('.stage-top').innerHTML = `<span class="dot live"></span><span>${esc(convName(S.convs[cid]))}</span><span class="tm" data-since="${callSince(cid)}"></span><span>· ${n - (dial ? 1 : 0)} ${n - (dial ? 1 : 0) === 1 ? 'person' : 'people'}</span>`;
   const md = rtc.media(), sp = rtc.speaker(), big = S.stageFull || st.classList.contains('tall');
+  // At the top: who, how long, and the two buttons used now and then (devices,
+  // a bigger call). At the bottom: the five used all the time, big enough to hit.
+  st.querySelector('.stage-top').innerHTML = `<span class="dot live"></span><span>${esc(convName(S.convs[cid]))}</span><span class="tm" data-since="${callSince(cid)}"></span><span>· ${n - (dial ? 1 : 0)} ${n - (dial ? 1 : 0) === 1 ? 'person' : 'people'}</span><span class="grow"></span>
+    <button class="cb tb" data-call="dev" aria-label="Microphone, speaker and camera" title="Microphone, speaker and camera">${icon('sliders')}</button>
+    <button class="cb tb" data-call="full" aria-label="${big ? 'Show messages' : 'Make the call bigger'}" title="${big ? 'Show messages' : 'Make the call bigger'}">${icon(big ? 'shrink' : 'expand')}</button>`;
   st.querySelector('.controls').innerHTML = `
-    <button class="cb ${md.mic ? '' : 'off'}" data-call="mic" aria-label="${md.mic ? 'Mute microphone' : 'Unmute microphone'}">${icon(md.mic ? 'mic' : 'micOff')}</button>
+    <button class="cb ${md.mic ? '' : 'off'}" data-call="mic" aria-label="${md.mic ? 'Mute microphone' : 'Unmute microphone'}" title="${md.mic ? 'Mute' : 'Unmute'}">${icon(md.mic ? 'mic' : 'micOff')}</button>
+    <button class="cb ${md.cam ? 'on' : ''}" data-call="cam" aria-label="${md.cam ? 'Turn camera off' : 'Turn camera on'}" title="${md.cam ? 'Camera off' : 'Camera on'}">${icon(md.cam ? 'video' : 'videoOff')}</button>
     ${sp.show ? `<button class="cb ${sp.on ? 'on' : ''}" data-call="speaker" aria-pressed="${sp.on}" aria-label="Speaker" title="${sp.on ? 'Speaker on' : 'Speaker off'}">${icon(sp.on ? 'speaker' : 'speakerOff')}</button>` : ''}
-    <button class="cb ${md.cam ? 'on' : ''}" data-call="cam" aria-label="${md.cam ? 'Turn camera off' : 'Turn camera on'}">${icon(md.cam ? 'video' : 'videoOff')}</button>
-    ${rtc.canShare() ? `<button class="cb ${md.scr ? 'on' : ''}" data-call="screen" aria-label="${md.scr ? 'Stop sharing' : 'Share your screen'}">${icon('screen')}</button>` : ''}
-    <button class="cb" data-call="react" aria-label="Send a reaction">${icon('smile')}</button>
-    <button class="cb" data-call="dev" aria-label="Microphone, speaker and camera" title="Microphone, speaker and camera">${icon('sliders')}</button>
-    <button class="cb" data-call="full" aria-label="${big ? 'Show messages' : 'Make the call bigger'}">${icon(big ? 'shrink' : 'expand')}</button>
-    <button class="cb end" data-call="leave" aria-label="Leave call">${icon('hangup')}</button>`;
+    ${rtc.canShare() ? `<button class="cb ${md.scr ? 'on' : ''}" data-call="screen" aria-label="${md.scr ? 'Stop sharing' : 'Share your screen'}" title="${md.scr ? 'Stop sharing' : 'Share your screen'}">${icon('screen')}</button>` : ''}
+    <button class="cb" data-call="react" aria-label="Send a reaction" title="React">${icon('smile')}</button>
+    <button class="cb end" data-call="leave" aria-label="Leave call" title="Leave">${icon('hangup')}</button>`;
   tickClocks();
 }
 
 function renderView() {
-  const cv = cur(), onPosts = !cv && S.page === 'posts';
-  $('#home').hidden = !!cv || onPosts;
-  $('#posts').hidden = !onPosts;
+  const cv = cur(), pg = cv ? null : S.page;
+  $('#home').hidden = !!cv || !!pg;
+  for (const k of ['posts', 'chorus', 'encore']) $('#' + k).hidden = pg !== k;
   $('#feed').hidden = !cv;
   $('#main').classList.toggle('chat', !!cv);
+  $('#main').dataset.page = pg || '';
   if (cv) renderFeed(true);
   else {
-    if (onPosts) { if (!$('#posts').childElementCount) wall.show(); } else renderHome();
+    if (pg === 'posts') { if (!$('#posts').childElementCount) wall.show(); }
+    else if (pg === 'chorus') chorus.show();
+    else if (pg === 'encore') encore.show();
+    else renderHome();
     $('#jump').hidden = true;
   }
 }
@@ -2547,14 +2625,16 @@ function qrSvg(text) {
 }
 
 function renderHome() {
-  if (S.page === 'posts') return; // behind the Posts page: drawn when you come back
+  if (S.page) return; // behind Posts, Chorus or Encore: drawn when you come back
   const h = $('#home');
   const hr = new Date().getHours();
   const greet = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
   const friends = Object.values(S.contacts).filter(c => c.friend && c.they);
-  const on = friends.filter(c => presence(c.id) === 'on').length, idle = friends.filter(c => presence(c.id) === 'idle').length;
+  const on = friends.filter(c => presence(c.id) === 'on').length, idle = friends.filter(c => presence(c.id) === 'idle');
+  const idleOn = d => idle.filter(c => (devOf(c.id) || 'x') === d).length, atComputer = idleOn('computer'), phoneOn = idleOn('phone') + idleOn('tablet'), away = idleOn('x');
   const line = !friends.length ? 'Add a friend to get started.' :
-    on || idle ? [on && `${on} ${on === 1 ? 'friend is' : 'friends are'} on harmonie`, idle && `${idle} at the computer`].filter(Boolean).join(' · ') :
+    on || idle.length ? [on && `${on} ${on === 1 ? 'friend is' : 'friends are'} on harmonie`, atComputer && `${atComputer} at the computer`,
+      phoneOn && `${phoneOn} with their phone on`, away && `${away} away`].filter(Boolean).join(' · ') :
       'None of your friends are online right now.';
   const convs = Object.values(S.convs).filter(c => (c.kind === 'group' && !c.left) || S.msgs[c.id]?.some(m => !m.sys)).sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 12);
   const row = cv => {
@@ -2581,18 +2661,30 @@ function renderHome() {
       <h1>${greet}, ${esc(firstName(S.me.name))}</h1>
       <p class="sub">${esc(line)}</p>
     </header>
+    ${bigButton()}
     ${noteCard()}
     ${friends.length ? '' : invite}
     ${wall.homeHtml()}
-    ${convs.length ? `<section class="recent"><h2>Conversations</h2><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
+    ${convs.length ? `<section class="recent"><div class="rh"><h2>Conversations</h2><button class="ib sm" data-act="search" aria-label="Search messages">${icon('search')}</button></div><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
     ${friends.length ? invite : ''}
     <section class="legend" aria-label="What the glows mean">
       <span><i class="g on"></i>Teal glow: on harmonie now</span>
-      <span><i class="g idle"></i>Amber glow: computer on, harmonie in the background</span>
+      <span><i class="g idle"></i>Amber glow: phone or computer on, harmonie in the background</span>
+      <span><i class="g dev">${icon('mobile')}</i>On a phone</span>
+      <span><i class="g dev">${icon('laptop')}</i>On a computer</span>
       <span><i class="g off"></i>No glow: offline</span>
     </section>
     <p class="fine">${icon('lock')}Messages, files and calls travel directly between devices, encrypted, and are kept only on the devices in the conversation.</p>
     <p class="fine hver">harmonie ${VERSION}<span aria-hidden="true">·</span><button class="link" data-act="news">What’s new</button></p>
+  </div>`;
+}
+
+// The big way in: a tap for the camera; hold it for Chorus, Posts and Encore.
+function bigButton() {
+  const tip = !S.settings.hubTip;
+  return `<div class="hubwrap">${hub.button('big', posts.unseen())}
+    ${tip ? `<div class="hubtip" role="note"><span>${icon('sparkle')}<b>New:</b> hold the button for Chorus (ask anything), Posts and Encore.</span>
+      <button type="button" class="btn sm" data-act="hubshow">Show me</button><button type="button" class="ib sm" data-act="hubtip" aria-label="Got it, hide this">${icon('x')}</button></div>` : ''}
   </div>`;
 }
 
@@ -2658,6 +2750,7 @@ function renderFeed(fresh) {
   if (stick) el.scrollTop = el.scrollHeight; else el.scrollTop = top;
   $('#jump').hidden = stick;
   voiceUi();
+  fx.after(el);
 }
 
 function intro(cv) {
@@ -2689,6 +2782,8 @@ function intro(cv) {
   return `<div class="intro"><span class="ring ${presence(pid)}">${avatar(c, 76)}</span><h2>${esc(dn(c) || 'New friend')}</h2><p>${esc(note)}</p>${acts ? `<div class="intro-acts">${acts}</div>` : ''}</div>`;
 }
 
+const isBig = m => !m.del && !m.file && !m.reply && !m.post && bigEmoji(m.text);
+
 function bubble(cv, m, first, last) {
   const mine = m.from === me(), grp = cv.kind === 'group', c = contact(m.from);
   let inner = '';
@@ -2698,10 +2793,11 @@ function bubble(cv, m, first, last) {
   } else {
     if (m.reply) inner += quote(cv, m.reply);
     if (m.file) { inner += fileHtml(m); media = /^(image|video)\//.test(m.file.type) && !m.file.voice; }
-    if (m.text) inner += `<div class="txt">${markup(m.text)}${m.edit ? '<span class="edited">edited</span>' : ''}</div>`;
+    if (m.post) inner += wall.chatCard(m.post);
+    if (m.text && (!m.post || m.post.note || m.edit)) inner += `<div class="txt">${markup(m.text)}${m.edit ? '<span class="edited">edited</span>' : ''}</div>`;
   }
-  const big = !m.del && !m.file && !m.reply && bigEmoji(m.text);
-  const cls = ['bub', big && 'big', m.del && 'del', media && (m.text || m.reply ? 'withmedia' : 'media'), m.file?.voice && 'voicebub'].filter(Boolean).join(' ');
+  const big = isBig(m), neon = !big && !m.del && !m.file && fx.secret(m.text);
+  const cls = ['bub', big && 'big', neon && 'neon', m.del && 'del', m.post && !m.del && 'withpost', media && (m.text || m.reply ? 'withmedia' : 'media'), m.file?.voice && 'voicebub'].filter(Boolean).join(' ');
   const rx = reactions(m);
   return `<div class="msg ${mine ? 'me' : 'them'} ${first ? 'first' : ''} ${last ? 'last' : ''} ${rx ? 'hasrx' : ''}" data-id="${m.id}">
     ${grp && !mine && first ? `<div class="from">${esc(nameOf(m.from))}</div>` : ''}
@@ -2764,11 +2860,12 @@ function receipt(cv, m) {
   if (cv.kind === 'dm') {
     const p = oth[0], n = known(p) || 'your friend';
     t = m.file && net.isHeld(p, m.file.id) ? 'The file is too big to go through the server: it waits for a direct connection'
-      : read.length ? 'Seen' : dl.length ? 'Delivered' : !mutual(p) ? (contact(p)?.key ? `Delivered once ${n} is online` : `Delivered once ${n} accepts your request`)
+      : read.length ? 'Seen' : dl.length ? 'Delivered' : noNet() || net.status === 'offline' ? 'Sends when you’re back online'
+      : !mutual(p) ? (contact(p)?.key ? `Delivered once ${n} is online` : `Delivered once ${n} accepts your request`)
       : net.isOnline(p) ? 'Sending…' : `Waiting for ${n} to come online`;
   } else {
     t = read.length === oth.length ? 'Seen by everyone' : read.length ? `Seen by ${read.map(p => firstName(nameOf(p))).join(', ')}` :
-      dl.length === oth.length ? 'Delivered' : dl.length ? `Delivered to ${dl.length} of ${oth.length}` : 'Waiting for the group to come online';
+      dl.length === oth.length ? 'Delivered' : dl.length ? `Delivered to ${dl.length} of ${oth.length}` : noNet() || net.status === 'offline' ? 'Sends when you’re back online' : 'Waiting for the group to come online';
   }
   return `<div class="rcpt">${esc(t)}</div>`;
 }
@@ -2811,6 +2908,7 @@ function syncSend() {
   const has = !!($('#text').value.trim() || S.tray.length || S.edit);
   $('#sendBtn').hidden = !has;
   $('#micBtn').hidden = has;
+  $('#camBtn').hidden = has;
 }
 
 function autosize() {
@@ -2941,7 +3039,7 @@ function openConv(cid, focusId) {
   const cv = S.convs[cid];
   if (!cv) return;
   hidePop(cid);
-  if (S.page === 'posts') { wall.hidden(); S.page = null; }
+  leavePage();
   if (S.conv !== cid) {
     if (S.conv && !S.edit) { S.drafts[S.conv] = $('#text').value; saveDrafts(); }
     S.conv = cid;
@@ -2953,6 +3051,7 @@ function openConv(cid, focusId) {
     S.stageFull = S.stageSmall = false;
     const theirs = msgsOf(cid).filter(m => m.from !== me() && !m.sys);
     S.newFrom = cv.unread ? theirs[Math.max(0, theirs.length - cv.unread)]?.ts || 0 : 0;
+    if (cv.unread) fx.opened(theirs.slice(-Math.min(cv.unread, 30)), isBig);
     $('#text').value = S.drafts[cid] || '';
   }
   for (const p of others(cv)) if (!net.isOnline(p)) net.poke(p);
@@ -2973,9 +3072,26 @@ function goHome() {
   if (S.conv && !S.edit) { S.drafts[S.conv] = $('#text').value; saveDrafts(); }
   S.conv = null;
   S.reply = S.edit = null;
-  if (S.page === 'posts') wall.hidden();
-  S.page = null;
+  leavePage();
   paint('all');
+}
+
+// Posts, Chorus and Encore: pages in place of the home screen.
+const PAGES = { posts: wall, chorus, encore };
+function leavePage() {
+  if (S.page) PAGES[S.page]?.hidden();
+  S.page = null;
+}
+function openPage(k, o = {}) {
+  if (k === 'posts') return openPosts(o.focus, o.first);
+  if (!PAGES[k]) return;
+  if (S.conv) goHome();
+  if (S.page !== k) leavePage();
+  S.page = k;
+  renderView();
+  renderTop();
+  PAGES[k].shown();
+  if (o.q) chorus.show(o);
 }
 
 /* ---------- posts (js/posts.js, js/wall.js) ---------- */
@@ -2984,6 +3100,7 @@ function goHome() {
 // to; first: one to put first (yours, just posted).
 function openPosts(focus, first) {
   if (S.conv) goHome();
+  if (S.page !== 'posts') leavePage();
   S.page = 'posts';
   renderView();
   wall.show({ focus, first });
@@ -3027,12 +3144,21 @@ const postHooks = {
   durable: (pid, k, p) => net.durable(pid, k, p),
   chat: closeness,
   pref: k => (k === 'ai' ? !!S.settings.aiPosts : k === 'fof' ? S.settings.fofPosts !== false : false),
-  changed: (what, ids, extra) => { wall.changed(what, ids, extra); paint('top', 'home'); },
+  changed: (what, ids, extra) => {
+    wall.changed(what, ids, extra);
+    paint('top', 'home');
+    if (what === 'new' && S.wantPost && ids.includes(S.wantPost)) { const id = S.wantPost; S.wantPost = ''; untoast('wantpost'); openPostLink(id); }
+    if (what === 'new' && extra !== 'mine') newPosts(ids);
+    if (S.conv && what !== 'pic' && ids.some(id => S.msgs[S.conv]?.some(m => m.post?.id === id))) paint('feed');
+  },
   heard: heardPosts,
   unpic: fid => wall.unpic(fid),
 };
 
 const wallHooks = {
+  camera: () => camera.open({ to: 'post' }),
+  sharePost,
+  friendList: () => camTargets().filter(t => t.pid).map(t => ({ id: t.pid, name: t.name, av: avatar(contact(t.pid), 44) })),
   me: () => S.me.id,
   meC: () => S.me,
   first: () => firstName(S.me.name),
@@ -3053,7 +3179,152 @@ const wallHooks = {
   showing: () => S.page === 'posts' && !S.conv,
   posted: id => {
     if (S.page !== 'posts' || S.conv) openPosts(null, id);
-    toast(friendIds().some(net.isOnline) ? 'Posted' : 'Posted. Your friends get it when they’re online.');
+    postedToast('Posted.');
+  },
+};
+
+// Sending a post to friends: the post goes to each of them, and a message
+// with it in your chat, so it opens from there.
+async function sharePost(pids, id, note) {
+  const rec = posts.get(id);
+  if (!rec) return;
+  const p = rec.p, who = wallHooks.who(p.by, p.name, p.color);
+  const kind = p.pics.length ? (posts.isVideo(p.pics[0].type) ? 'video' : 'photo') : 'text';
+  const snip = p.text.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const ref = { id: p.id, by: p.by, name: str(p.name, 40), snip, kind, note: !!note };
+  // What older versions of harmonie show instead of the post.
+  const plain = `📮 ${p.by === me() ? 'My post' : `${who.first}’s post`}${snip ? `: “${snip.length > 100 ? snip.slice(0, 100) + '…' : snip}”` : kind === 'text' ? '' : ` (a ${kind})`}`;
+  const sent = [];
+  for (const pid of pids) {
+    if (!posts.give(pid, id)) continue;
+    await post(ensureDm(pid), { text: note || plain, post: ref });
+    sent.push(firstName(nameOf(pid)));
+  }
+  if (sent.length) toast(`Sent to ${sent.length <= 2 ? sent.join(' and ') : `${sent.length} friends`}`);
+}
+
+// After posting. With only a few friends, a nudge to invite more: posts are
+// better with more people to see them.
+function postedToast(text) {
+  const few = friendIds().length < 3;
+  if (few) return toast(`${text} Invite friends, so more people see your posts.`, { key: 'posted', action: 'Invite', onAction: invite, ms: 7000 });
+  toast(text + (friendIds().some(net.isOnline) ? '' : ' Your friends get it when they’re online.'), { key: 'posted' });
+}
+function invite() {
+  if (navigator.share) return navigator.share({ title: 'harmonie', text: `Add me on harmonie, ${S.me.name}`, url: myLink() }).catch(() => {});
+  copy(myLink(), 'Your link is copied: send it to a friend');
+}
+
+// A friend posted: say so now and then, while harmonie is in front and Posts isn't open.
+let lastPostNote = 0;
+function newPosts(ids) {
+  if (document.hidden || (S.page === 'posts' && !S.conv) || camera.isOpen()) return;
+  const t = now();
+  const list = ids.map(id => posts.get(id)).filter(rec => rec && isFriend(rec.p.by) && t - rec.p.at < 6 * 3600e3 && posts.visible(rec.p.id));
+  if (!list.length || t - lastPostNote < 3 * 60e3) return;
+  lastPostNote = t;
+  const p = list[0].p, who = firstName(nameOf(p.by));
+  const what = p.pics.length ? (posts.isVideo(p.pics[0].type) ? 'a video' : p.pics.length > 1 ? `${p.pics.length} photos` : 'a photo') : 'something new';
+  toast(list.length > 1 ? `${list.length} new posts from your friends` : `${who} posted ${what}`, { key: 'newpost', action: 'See', onAction: () => openPosts(p.id, p.id) });
+}
+
+// A post someone sent in a chat: open it, or ask them for it first.
+function openPostLink(id, from) {
+  const rec = posts.get(id);
+  if (rec) {
+    if (!posts.visible(id)) return toast(rec.p.ai && !S.settings.aiPosts ? 'This post was made with AI, and your Posts settings hide those.' : 'Your Posts settings hide this post.');
+    return openPosts(id, id);
+  }
+  S.wantPost = id;
+  if (from && posts.ask(from, id)) toast('Getting the post…', { key: 'wantpost' });
+  else toast(`The post comes once ${from ? firstName(nameOf(from)) : 'your friend'} is online`);
+}
+
+// What the camera borrows (js/camera.js): who you can send to, and sending.
+function camTargets() {
+  const out = [];
+  for (const pid of friendIds()) out.push({ id: dmId(pid), pid, name: nameOf(pid), av: avatar(contact(pid), 50), last: S.convs[dmId(pid)]?.last || 0 });
+  for (const cv of Object.values(S.convs)) if (cv.kind === 'group' && !cv.left) out.push({ id: cv.id, name: convName(cv), av: convAv(cv, 50), last: cv.last || 0 });
+  return out.sort((a, b) => b.last - a.last).slice(0, 40);
+}
+const hubHooks = {
+  camera: () => camera.open({ to: S.page === 'posts' ? 'post' : S.conv || '' }),
+  go: k => openPage(k),
+  unseen: () => posts.unseen(),
+};
+const keep = k => ({ load: () => db.get('kv', k), save: v => db.put('kv', v, k).catch(e => console.error(e)) });
+const chorusHooks = { ...keep('chorus'), share: (text, title) => shareSheet(text, title) };
+const encoreHooks = { ...keep('encore'), share: (text, title) => shareSheet(text, title), home: () => goHome(), chorus: q => openPage('chorus', { q }) };
+
+// Sends a bit of text (an answer, a link) to the friends and groups you pick.
+function shareSheet(text, title = 'Send to a friend') {
+  const list = camTargets();
+  if (!list.length) return toast('Add a friend first, then you can send them things.');
+  const pick = new Set();
+  const el = sheet(`<h2>${esc(title)}</h2>
+    <p class="shprev">${esc(text.length > 300 ? text.slice(0, 300) + '…' : text)}</p>
+    <div class="sendto">${list.map(t => `<button type="button" class="sto" data-sto="${esc(t.id)}" aria-pressed="false">${t.av}<span class="nm">${esc(t.name)}</span><span class="ck">${icon('check')}</span></button>`).join('')}</div>
+    <input class="input" id="shNote" maxlength="500" placeholder="Add a message (if you like)" aria-label="Message" enterkeyhint="send">
+    <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="shGo" disabled>${icon('send')}<span>Send</span></button></div>`, { cls: 'psend' });
+  const go = el.querySelector('#shGo');
+  const send = async () => {
+    if (!pick.size) return;
+    const note = el.querySelector('#shNote').value.trim(), body = (note ? `${note}\n\n${text}` : text).slice(0, 4000);
+    closeSheet();
+    const names = [];
+    for (const id of pick) {
+      let cv = S.convs[id];
+      if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
+      if (!cv || !canWrite(cv)) continue;
+      await post(cv, { text: body });
+      names.push(firstName(convName(cv)));
+    }
+    if (names.length) toast(`Sent to ${names.length <= 2 ? names.join(' and ') : `${names.length} chats`}.${friendIds().some(net.isOnline) ? '' : ' Your friends get it when they’re online.'}`);
+  };
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-sto]');
+    if (b) {
+      const id = b.dataset.sto;
+      if (pick.has(id)) pick.delete(id); else pick.add(id);
+      b.setAttribute('aria-pressed', String(pick.has(id)));
+      go.disabled = !pick.size;
+      go.querySelector('span').textContent = pick.size > 1 ? `Send to ${pick.size}` : 'Send';
+      return;
+    }
+    if (e.target.closest('#shGo')) send();
+  });
+  el.querySelector('#shNote').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+}
+
+const camHooks = {
+  busy: () => (rtc.call.conv ? 'You can use the camera once the call ends.' : ''),
+  camId: () => S.settings.dev?.cam || '',
+  why: e => mediaHelp('cam', e),
+  aiMark: f => posts.aiMark(f),
+  maxFile: MAX_FILE,
+  maxPost: t => posts.maxPost(t),
+  targets: camTargets,
+  sound: () => { if (S.settings.sounds) sfx.shutter(); },
+  async send(id, file, text, m) {
+    let cv = S.convs[id];
+    if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
+    if (cv && canWrite(cv)) await sendFile(cv, file, { text, dur: m.dur });
+  },
+  async post(m, text, ai) {
+    const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: S.settings.postAud === 'friends' ? 'friends' : 'fof', ai: !!ai });
+    S.settings.postTip = true;
+    save('settings');
+    return rec?.p.id || '';
+  },
+  done({ to, postId, from }) {
+    const names = to.map(id => (S.convs[id] ? firstName(convName(S.convs[id])) : '')).filter(Boolean);
+    const sent = names.length ? `Sent to ${names.length <= 2 ? names.join(' and ') : `${names.length} chats`}` : '';
+    const later = friendIds().some(net.isOnline) ? '' : ' Your friends get it when they’re online.';
+    if (postId) postedToast(sent ? `${sent} and posted.` : 'Posted.');
+    else toast(`${sent}.${later}`);
+    if (from && from !== 'post') return; // back to the chat it was taken from
+    if (postId) openPosts(null, postId);
+    else if (to.length === 1 && !from) openConv(to[0]);
   },
 };
 
@@ -3282,6 +3553,7 @@ function msgMenu(id, anchor) {
     canWrite(cv) && { label: 'Reply', icon: 'reply', on: () => startReply(id) },
     m.text && { label: 'Copy text', icon: 'copy', on: () => copy(m.text) },
     mine && m.text && { label: 'Edit', icon: 'edit', on: () => startEdit(id) },
+    S.settings.effects !== false && (fx.effectOf(m.text) || isBig(m)) && { label: 'Replay effect', icon: 'sparkle', on: () => fx.message(m, isBig(m), 'again') },
     url && { label: 'Save file', icon: 'download', on: () => { const a = Object.assign(document.createElement('a'), { href: url, download: m.file.name }); a.click(); } },
     mine && { label: 'Delete for everyone', icon: 'trash', danger: true, on: () => confirmDelete(id) },
   ];
@@ -3989,7 +4261,7 @@ const DEFAULTS = {
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
-  aiPosts: false, fofPosts: true, postAud: 'fof', postTip: false,
+  aiPosts: false, fofPosts: true, postAud: 'fof', postTip: false, effects: true, hubTip: false,
 };
 
 // Puts the saved choices to work: look, sounds and devices.
@@ -4113,6 +4385,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="tprev" aria-hidden="true"><div class="msg them first last"><div class="line"><div class="bub">Dinner at 8? I’ll bring dessert 🍰</div></div></div><div class="msg me first last"><div class="line"><div class="bub">Perfect, see you then!</div></div></div></div>
       <h3>Writing</h3>
       ${swHtml('sEnter', 'Enter sends the message', s.enter, coarse() ? 'On this device the send button sends, and Enter adds a new line.' : 'Shift + Enter adds a new line. When off, Ctrl + Enter sends.')}
+      ${swHtml('sFx', 'Message effects', s.effects !== false, 'Balloons for “happy birthday”, confetti, hearts and more, and emoji that move. Tap one to see it again.')}
       ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
       <h3 id="postsSet">Posts</h3>
       ${swHtml('sAiPosts', 'Show posts made with AI', !!s.aiPosts, 'Off: posts marked Made with AI stay hidden.')}
@@ -4268,6 +4541,7 @@ function settingsSheet(tab = 'profile', part = '') {
 
   /* chats & look */
   $in('#sEnter').addEventListener('change', e => { s.enter = e.target.checked; save('settings'); });
+  $in('#sFx').addEventListener('change', e => { s.effects = e.target.checked; save('settings'); });
   const feedPrefs = () => { save('settings'); posts.prefsChanged(); paint('top', 'home'); if (S.page === 'posts') wall.show({ keep: true }); };
   $in('#sAiPosts').addEventListener('change', e => { s.aiPosts = e.target.checked; feedPrefs(); });
   $in('#sFofPosts').addEventListener('change', e => { s.fofPosts = e.target.checked; feedPrefs(); });
@@ -4403,6 +4677,20 @@ async function devMenu(anchor) {
 
 function bind() {
   document.addEventListener('click', onClick);
+  // A video this device can't play (made by a phone that records another kind):
+  // in a chat it becomes a file to download; in a post it says so.
+  document.addEventListener('error', e => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || v.dataset.bad) return;
+    if (v.matches('video.clip')) {
+      const a = document.createElement('a');
+      a.className = 'file';
+      a.href = v.currentSrc || v.src;
+      a.download = 'video';
+      a.innerHTML = `${icon('video')}<span><b>This video can’t play here</b><small>Download it to watch</small></span>${icon('download')}`;
+      v.replaceWith(a);
+    } else if (v.closest('.ppic')) { v.dataset.bad = 1; v.closest('.ppic').classList.add('bad'); }
+  }, true);
   $('#composer').addEventListener('submit', e => { e.preventDefault(); submit(); });
   const ta = $('#text');
   ta.addEventListener('input', () => { afterType(); typed(); if (S.conv && !S.edit) { S.drafts[S.conv] = ta.value; saveDrafts(); } });
@@ -4480,6 +4768,10 @@ function tickClocks() {
 }
 
 function onClick(e) {
+  const pl = e.target.closest('#feed [data-postlink]');
+  if (pl) return openPostLink(pl.dataset.postlink, S.index.get(msgIdOf(pl))?.from);
+  const fun = e.target.closest('#feed .bub.big, #feed .bub.neon');
+  if (fun) { const m = S.index.get(msgIdOf(fun)); if (m) fx.message(m, isBig(m), 'again'); return; }
   const el = e.target.closest('button, a, [data-open], [data-conv]');
   if (!el) return;
   const d = el.dataset;
@@ -4540,6 +4832,8 @@ function act(a, el) {
     case 'call': return startCall(false);
     case 'video': return startCall(true);
     case 'copylink': return copy(myLink(), 'Link copied');
+    case 'invite': return invite();
+    case 'camera': return camera.open({ to: el?.dataset.to || S.conv || '' });
     case 'notifyon': return turnOnNotes();
     case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
     case 'homescreen': return homeScreenSheet();
@@ -4554,6 +4848,11 @@ function act(a, el) {
     case 'cancelcx': return cancelCx();
     case 'conncheck': return connCheck();
     case 'posts': return openPosts(el?.dataset.post);
+    case 'chorus': return openPage('chorus');
+    case 'encore': return openPage('encore');
+    case 'encoreprefs': return encore.prefs();
+    case 'hubtip': S.settings.hubTip = true; save('settings'); return paint('home');
+    case 'hubshow': { S.settings.hubTip = true; save('settings'); paint('home'); const b = $('#home [data-hub]'); return b && hub.reveal(b); }
     case 'newpost': return wall.compose();
     case 'postprefs': return settingsSheet('look', 'posts');
     case 'news': return newsSheet();

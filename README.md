@@ -23,6 +23,10 @@ No accounts, no phone numbers, and no server that keeps your messages.
 | --- | --- |
 | ![Posts from friends and friends of friends, with photos, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it, the words, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
 
+| Hold the big button | Camera |
+| --- | --- |
+| ![Holding the big button splits it into Chorus, Posts and Encore](screenshots/phone-hub.png) | ![The camera, with filters to swipe through and friends to send to](screenshots/phone-camera.png) |
+
 | Hold a friend | Sound & video |
 | --- | --- |
 | ![Holding a friend opens a menu to message, call, rename, mute, remove or block them](screenshots/phone-hold-menu.png) | ![Settings for microphone, speaker, camera and sounds](screenshots/desktop-settings-sound.png) |
@@ -33,17 +37,26 @@ No accounts, no phone numbers, and no server that keeps your messages.
 
 ## What it does
 
+- **One big button** on the home screen:
+  - **Tap it for the camera:** a photo, or a video of up to 15 seconds, with filters, sent to friends or posted in a few taps. See [The camera](#the-camera).
+  - **Hold it**, and it splits into three. Slide to one and let go, or let go first and then tap one. On a computer, right-click it, or press the down arrow key on it.
+    - **Chorus** answers questions, and shows how many sources agree and which you can trust most. See [Chorus](#chorus).
+    - **Posts** from your friends and their friends. See [Posts](#posts).
+    - **Encore**: what the world is reading and sharing, one card after another. See [Encore](#encore).
 - **Friends bar** at the bottom of the screen. The glow around each friend shows where they are:
   - **Teal:** they have harmonie open right now.
-  - **Amber:** their computer is on, but harmonie is in the background or they stepped away.
+  - **Amber:** their phone or computer is on, but harmonie is in the background or they stepped away.
   - **No glow:** they are offline.
+
+  A small badge on each friend shows whether they're on their phone or their computer.
 - **Chats**, with:
   - replies, reactions, editing (press ↑ to edit your last message) and deleting;
-  - photos and files up to 25 MB, and voice messages;
-  - typing indicators, read receipts, search and unread badges.
+  - photos, videos and files up to 25 MB, and voice messages;
+  - typing indicators, read receipts, search and unread badges;
+  - **message effects:** write "happy birthday" and balloons float up the screen. Congratulations, I love you, happy new year, merry Christmas and good night have their own, and emoji sent on their own come alive.
 - **Groups**, with names, members and their own calls.
-- **Posts** for photos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. See [Posts](#posts).
-- **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
+- **Posts** for photos, videos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. See [Posts](#posts).
+- **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. Five big buttons along the bottom do what you need most (mute, camera, speaker or screen sharing, reactions and hanging up); your devices and a bigger call are at the top. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
 - **Joining a call that is already going:** a banner shows who is in the call, and anyone in the chat can join.
@@ -60,7 +73,8 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - **Sound & video:** microphone (with a level meter), speaker (with a test sound), camera (with a preview), noise reduction, automatic volume, ringtone, message sound, volume, and notifications (with or without the message text).
   - **Chats & look:** light, dark or automatic theme; message text size; whether Enter sends the message; and what your Posts feed shows.
   - **Privacy:** read receipts, typing indicator, the people you blocked, requests you declined, your password, moving to another device, backups, and connection settings.
-- **Switching devices during a call:** the sliders button in a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
+- **Switching devices during a call:** the sliders button at the top of a call changes the microphone, speaker or camera without hanging up. On phones it also flips between the front and back camera.
+- **No internet?** A strip under the top bar says so straight away. What you send goes out as soon as you're back online.
 - **A connection check** that tells you, step by step, why a friend can't be reached.
 - **A password** that locks harmonie and encrypts everything it keeps on your device.
 - **Sign in on another device**, from your other device with a code, or from a backup file.
@@ -145,7 +159,7 @@ Since version 13:
   - Phones film upright, so a friend on a phone fills your screen.
   - A computer's wide picture shows whole, with dark bars above and below.
   - Turned sideways, the call still takes most of the screen.
-  - **Show messages** (the arrows button) makes the call smaller and brings back the chat and the friends bar. **Make the call bigger** goes back.
+  - **Show messages** (the arrows button at the top of the call) makes the call smaller and brings back the chat and the friends bar. **Make the call bigger** goes back.
   - A message that arrives while the call covers the chat pops up at the top. Tap it to see the chat.
 - **On a computer**, a friend's upright phone picture now shows whole, instead of being cut down to a strip across their face.
 - **Calls through the server on an iPhone** are no longer turned down while the microphone is on.
@@ -287,7 +301,7 @@ If one of you tapped **Decline** in an earlier version, that blocked the other p
 
 ## Posts
 
-Share photos and what you're up to with your friends. Tap **Posts** at the top of the home screen. The newest posts also show on the home screen.
+Share photos, videos and what you're up to with your friends. Hold the big button on the home screen and choose **Posts**, or tap **See all** under the newest posts on the home screen.
 
 **To post, in three taps:**
 
@@ -301,6 +315,10 @@ Share photos and what you're up to with your friends. Tap **Posts** at the top o
 - **Only friends:** just your friends.
 - Nobody else. There's no public page and no search: posts only go from friend to friend. harmonie remembers which one you chose last.
 - Like anything you send, a friend could still pass a post on, for example with a screenshot.
+
+**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post shared with **Only friends** can't be sent on to someone who isn't the author's friend.
+
+**From the camera.** Choose **Post** among the people to send a photo or video to, and it's posted (videos up to 15 seconds).
 
 **Likes and comments.** Tap **Like**, or write a comment under a post. You can delete your own comments, and any comment on your posts. Deleting a post takes it, its photos, likes and comments off your friends' devices too, the next time they connect. Tap **⋯** on someone else's post to message them, hide the post, or hide everything from them (**Settings → Chats & look** brings them back).
 
@@ -323,6 +341,49 @@ Posts you've seen move down under **You're all caught up**, so new ones are alwa
 
 **Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, friends of friends' for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by friends of theirs: past that, their oldest posts make way.
 
+## The camera
+
+Tap the big button on the home screen. The camera is also in the message box, and at the top of Posts, Chorus and Encore.
+
+- **Tap the round button** for a photo. **Hold it** for a video, up to 15 seconds.
+- **Swipe** across the picture, or tap one under it, to change the filter. There are 16, from Golden and Noir to Comic, Thermal and Kaleido, and a video keeps its filter.
+- **Switch** between the front and back camera, or choose a photo or video from your device.
+- Then pick who gets it: friends and groups (the ones you talk to most come first), and **Post** for Posts. Tap **Send**.
+
+The filters are drawn on your device. A photo or video goes to the friends you picked like any message: from your device to theirs, end-to-end encrypted, and no harmonie server keeps it.
+
+## Chorus
+
+Ask anything. Hold the big button, choose **Chorus**, type a question and tap **Ask**.
+
+Chorus asks several sources at once: Wikipedia, Wikidata (a database of facts), Wiktionary (a dictionary), research papers (through OpenAlex) and comments on Hacker News. Then it shows:
+
+- **The answer**, from the source that answers best, with a link to it.
+- **How many sources agree**, as a percentage and as, for example, "4 of 5 sources say the same". Each source is marked **Answer from here**, **Says the same**, **Partly the same**, **Says something different** or **Doesn't say**. Sources that don't give an answer aren't counted.
+- **Which to trust most:** each source has a trust rating (very high, high, medium or low) that says why. An encyclopedia and a database of facts rate high, a research paper higher the more it has been cited, and a comment low. The most trusted come first.
+- **More results**, like a search engine, and a link to search the whole web.
+- **Send to a friend** puts the answer, with where it's from, in a chat.
+
+It also works out sums such as `15% of 80` or `sqrt 144` on your device, and opens a web address you type.
+
+**How sure is it?** Chorus compares the sources with simple rules. For numbers and dates, it checks whether they match, allowing for rounding and units. For words, it checks whether a source says the same key things. It doesn't understand the text the way a person does, so the percentage is a quick check, not a fact-checker: when it matters, open the sources. **How Chorus works**, under each answer, says the same.
+
+**Privacy:** your question goes from your device to those sites, and to no harmonie server. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
+
+## Encore
+
+Hold the big button and choose **Encore**: what the world is reading and sharing, one card after another, for as long as you like.
+
+- **Where it comes from:** Wikipedia (the most-read articles, the featured article, the picture of the day, and what happened on this day), links and posts people are sharing on Mastodon, top stories on Hacker News, and wildlife photos from iNaturalist.
+- **It learns what you like** from what you stop to read, open, like and send, and shows more of that, with something different now and then. It learns on your device, and what it learns stays there.
+- **Like** a card (or tap its picture twice) and more like it comes right after. **Send** it to a friend, or open it. **⋯** shows less like it, turns its source off, copies the link, or asks Chorus about it.
+- **The chips at the top** show everything (**For you**) or one kind: Wikipedia, News, Posts, Tech or Nature.
+- **Settings** (the sliders at the top): which sources to use, the break reminder, and **Forget what Encore learned**.
+- **A break reminder:** after an hour in Encore, a card says so, with **I'm done for now** and **Keep scrolling**. Change it to 30 minutes or 2 hours, or turn it off, in Encore's settings.
+- **Nothing for adults only:** posts marked sensitive are left out, and so are cards whose words are about sex or violence. Those checks are simple, so if something slips through, **⋯ → Show less like this** hides it.
+
+Encore loads from those sites straight from your device. Like any website you visit, they see your device's internet address, but not who you are on harmonie.
+
 ## Updates
 
 harmonie checks for a new version when you open it, every 30 minutes, when you come back to it, and when a friend's harmonie is newer than yours. When there is one, a notice says **A new version of harmonie is ready**: tap **Update**. If a friend request seems stuck because your friend is still on an older version, your chat with them says so.
@@ -335,7 +396,7 @@ The first time you open a new version, **What's new** lists what changed. It sho
 
 ```js
 {
-  v: 15,
+  v: 16,
   date: 'January 2027',
   items: [
     { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -404,7 +465,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 - **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you. To move an account between Safari and the Home Screen, use a backup file (see [Signing in on another device](#signing-in-on-another-device)).
 - **When harmonie can't reach the server**, a strip under the top bar says so (**Connecting…** or **You're offline**), after a moment, so it doesn't flash each time harmonie opens.
 - **There are no usernames, and no server with your account.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key. Signing in on another device moves your account from your other device or from a backup file.
-- **"Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a computer is on unless harmonie is open on it.
+- **"Phone on" or "Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a device is on unless harmonie is open on it. Friends on a version before 15 show as **Away** instead, without saying which device.
 - **Phones** stop web apps soon after you switch away or lock the screen. Then you show as offline until you open harmonie again, and it reconnects within a few seconds. With notifications on, messages and calls still reach you as notifications.
 - **Calls** connect everyone to everyone, so they work best with up to about 6 people, or two or three when the call goes through the server.
 - **Choosing a speaker** works in Chrome, Edge and other Chromium browsers on computers.
@@ -429,7 +490,12 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
 | `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer |
 | `js/posts.js` | Posts: signing, sharing with friends and friends of friends, likes and comments, the feed's ranking, and spotting AI pictures |
-| `js/wall.js` | The Posts screen: the feed, writing a post, photos, and the posts on the home screen |
+| `js/wall.js` | The Posts screen: the feed, writing a post, photos, sending a post to a friend, and the posts on the home screen |
+| `js/hub.js` | The big button: tap for the camera, hold for Chorus, Posts and Encore |
+| `js/camera.js` | The camera: photos, videos, the filters (drawn with WebGL), and sending or posting |
+| `js/chorus.js` | Chorus: asking the sources, finding the answer, how many agree, and how far to trust each |
+| `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, what it learns you like, and the break reminder |
+| `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support, notifications from pushes and their buttons, and installing as an app |
 | `push-relay/` | The push relay, a Cloudflare Worker, and how to set it up |

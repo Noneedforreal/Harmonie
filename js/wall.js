@@ -84,7 +84,8 @@ function grow(n = 10) {
   more.disconnect();
   const pend = $('#pend');
   if (W.shown < W.list.length) { pend.innerHTML = ''; more.observe(pend); }
-  else pend.innerHTML = W.ai ? `<p class="fine">${icon('sparkle')}${W.ai} post${W.ai > 1 ? 's' : ''} made with AI ${W.ai > 1 ? 'are' : 'is'} hidden. <button type="button" class="link" data-pai>Change</button></p>` : '';
+  else pend.innerHTML = (W.ai ? `<p class="fine">${icon('sparkle')}${W.ai} post${W.ai > 1 ? 's' : ''} made with AI ${W.ai > 1 ? 'are' : 'is'} hidden. <button type="button" class="link" data-pai>Change</button></p>` : '')
+    + (W.list.length ? `<div class="pinv">${icon('userPlus')}<span><b>That’s everything for now</b><small>Invite friends to see more posts here.</small></span><button type="button" class="btn sm primary" data-act="invite">Invite</button></div>` : '');
 }
 
 /* ---------- a post ---------- */
@@ -115,10 +116,18 @@ function card(rec) {
 function pics(rec) {
   const list = rec.p.pics, n = list.length;
   return list.map((x, i) => {
-    const url = picUrl(rec, x);
-    const ar = n === 1 && x.w && x.h ? ` style="aspect-ratio:${Math.min(1.9, Math.max(0.62, x.w / x.h)).toFixed(3)}"` : '';
-    return `<button type="button" class="ppic" data-pic="${rec.p.id}" data-i="${i}" data-fid="${x.id}"${ar} aria-label="Photo ${i + 1} of ${n}">${url ? `<img src="${url}" alt="" decoding="async">` : `<span class="ppend">${icon('image')}</span>`}</button>`;
+    const url = picUrl(rec, x), vid = posts.isVideo(x.type);
+    const ar = n === 1 && x.w && x.h ? ` style="aspect-ratio:${Math.min(1.9, Math.max(vid ? 0.56 : 0.62, x.w / x.h)).toFixed(3)}"` : '';
+    return `<button type="button" class="ppic${vid ? ' vid' : ''}" data-pic="${rec.p.id}" data-i="${i}" data-fid="${x.id}"${ar} aria-label="${vid ? 'Video' : 'Photo'} ${i + 1} of ${n}">${url ? media(x, url) : `<span class="ppend">${icon(vid ? 'video' : 'image')}</span>`}</button>`;
   }).join('');
+}
+
+// A photo, or a video: in the feed it plays without sound, over and over (tap
+// it for the sound); as a small picture it shows its first moment.
+function media(x, url, small = false) {
+  if (!posts.isVideo(x.type)) return `<img src="${url}" alt="" decoding="async">`;
+  return small ? `<video src="${url}#t=0.1" muted playsinline preload="metadata"></video><span class="pvid sm">${icon('play')}</span>`
+    : `<video src="${url}" muted loop playsinline autoplay preload="metadata"></video><span class="pvid">${icon('play')}</span>`;
 }
 
 function picUrl(rec, x) {
@@ -129,7 +138,7 @@ function picUrl(rec, x) {
     if (!b) return;
     const url = URL.createObjectURL(b);
     urls.set(x.id, url);
-    for (const el of $$(`[data-fid="${x.id}"]`)) el.innerHTML = `<img src="${url}" alt="" decoding="async">`;
+    for (const el of $$(`[data-fid="${x.id}"]`)) el.innerHTML = media(x, url, el.matches('.hp-thumb, .pcard-pic'));
   }).catch(() => {}).finally(() => loading.delete(x.id));
   return '';
 }
@@ -150,12 +159,11 @@ function likedBy(v) {
 function foot(rec) {
   const v = posts.view(rec), id = rec.p.id, n = posts.news(rec);
   const list = W.open.has(id) ? v.comments : v.comments.slice(-2);
-  return `<div class="pbar">
+  return `${v.likes || n ? `<div class="pstat">${v.likes ? `<button type="button" class="link plikers" data-plikers="${id}">${esc(likedBy(v))}</button>` : ''}<span class="grow"></span>${n ? `<span class="pnews">${n} new</span>` : ''}</div>` : ''}
+    <div class="pbar">
       <button type="button" class="pbtn like${v.liked ? ' on' : ''}" data-plike="${id}" aria-pressed="${v.liked}">${icon(v.liked ? 'heartFill' : 'heart')}<span>${v.likes || 'Like'}</span></button>
       <button type="button" class="pbtn" data-pcom="${id}">${icon('chat')}<span>${v.comments.length || 'Comment'}</span></button>
-      ${n ? `<span class="pnews">${n} new</span>` : ''}
-      <span class="grow"></span>
-      ${v.likes ? `<button type="button" class="link plikers" data-plikers="${id}">${esc(likedBy(v))}</button>` : ''}
+      ${A.hasFriends() ? `<button type="button" class="pbtn send" data-psend="${id}">${icon('send')}<span>Send</span></button>` : ''}
     </div>
     ${v.comments.length > list.length ? `<button type="button" class="link pall" data-pall="${id}">View all ${v.comments.length} comments</button>` : ''}
     ${list.length ? `<ul class="pcoms">${list.map(c => comment(rec, c)).join('')}</ul>` : ''}`;
@@ -190,6 +198,7 @@ function onClick(e) {
     return;
   }
   if (d.plikers) return likers(d.plikers);
+  if (d.psend) return sendSheet(d.psend);
   if (d.pall) { W.open.add(d.pall); return update(d.pall); }
   if (d.pmore) {
     W.more.add(d.pmore);
@@ -240,12 +249,61 @@ function likers(id) {
   }).join('')}</div><div class="actions"><button class="btn" data-close>Close</button></div>`, { cls: 'likers' });
 }
 
+// Send a post to friends: it arrives in your chat with each of them.
+function sendSheet(id) {
+  const rec = posts.get(id);
+  if (!rec) return;
+  const all = A.friendList(), can = all.filter(f => posts.canSend(id, f.id)), pick = new Set();
+  const el = sheet(`<h2>Send to a friend</h2>
+    ${can.length ? `<p class="sub">It goes to your chat with them, and they can open the post.</p>
+      <div class="sendto">${can.map(f => `<button type="button" class="sto" data-sto="${f.id}" aria-pressed="false">${f.av}<span class="nm">${esc(f.name)}</span><span class="ck">${icon('check')}</span></button>`).join('')}</div>
+      <input class="input" id="psNote" maxlength="500" placeholder="Add a message (if you like)" aria-label="Message" enterkeyhint="send">
+      <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="psGo" disabled>${icon('send')}<span>Send</span></button></div>`
+    : `<p>${all.length ? `${esc(A.who(rec.p.by, rec.p.name).first)} shares this post only with their own friends, so it can’t be sent on.` : 'Add a friend first, then you can send them posts.'}</p>
+      <div class="actions"><button type="button" class="btn primary" data-close>OK</button></div>`}`, { cls: 'psend' });
+  const go = el.querySelector('#psGo');
+  const send = () => {
+    if (!pick.size) return;
+    const note = el.querySelector('#psNote').value.trim();
+    closeSheet();
+    A.sharePost([...pick], id, note);
+  };
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-sto]');
+    if (b) {
+      const pid = b.dataset.sto;
+      if (pick.has(pid)) pick.delete(pid); else pick.add(pid);
+      b.setAttribute('aria-pressed', String(pick.has(pid)));
+      go.disabled = !pick.size;
+      go.querySelector('span').textContent = pick.size > 1 ? `Send to ${pick.size}` : 'Send';
+      return;
+    }
+    if (e.target.closest('#psGo')) send();
+  });
+  el.querySelector('#psNote')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+}
+
+// A post sent in a chat: a small card that opens it (app.js draws the message around it).
+export function chatCard(ref) {
+  const rec = posts.get(ref.id), p = rec?.p, w = A.who(ref.by, p?.name || ref.name);
+  const x = p?.pics[0], url = x ? picUrl(rec, x) : '';
+  const kind = x ? (posts.isVideo(x.type) ? 'video' : 'photo') : p ? 'text' : ref.kind;
+  const text = (p ? p.text : ref.snip).replace(/\s+/g, ' ').trim().slice(0, 160);
+  const pic = x ? `<span class="pcard-pic" data-fid="${x.id}">${url ? media(x, url, true) : icon(kind === 'video' ? 'video' : 'image')}</span>`
+    : kind !== 'text' ? `<span class="pcard-pic">${icon(kind === 'video' ? 'video' : 'image')}</span>` : '';
+  return `<button type="button" class="pcard" data-postlink="${esc(ref.id)}" aria-label="Open ${esc(w.name)}’s post">
+    <span class="pcard-h">${avatar(w.c, 28)}<b>${esc(w.name)}</b><small>${icon('posts')}Post</small></span>
+    ${pic}${text ? `<span class="pcard-t">${esc(text)}</span>` : ''}
+    <span class="pcard-go">Open post${icon('fwd')}</span>
+  </button>`;
+}
+
 function viewer(id, i) {
   const rec = posts.get(id);
   if (!rec) return;
   posts.learn(id, 'open');
   const list = rec.p.pics, n = list.length;
-  const el = sheet(`<img alt="" id="pvImg">
+  const el = sheet(`<div id="pvBox" class="pv-box"></div>
     <div class="rowx">${n > 1 ? `<button class="btn" data-v="-1" aria-label="Previous photo">${icon('back')}</button><span class="grow name" id="pvN"></span><button class="btn" data-v="1" aria-label="Next photo">${icon('fwd')}</button>` : '<span class="grow"></span>'}<button class="btn" data-close>Close</button></div>`, { cls: 'viewer' });
   const go = async k => {
     i = (k + n) % n;
@@ -258,7 +316,9 @@ function viewer(id, i) {
       if (b && !urls.get(x.id)) urls.set(x.id, URL.createObjectURL(b));
       url = urls.get(x.id);
     }
-    if (at === i) el.querySelector('#pvImg').src = url || '';
+    if (at !== i) return;
+    el.querySelector('#pvBox').innerHTML = !url ? '' : posts.isVideo(x.type)
+      ? `<video src="${url}" controls autoplay playsinline loop aria-label="Video"></video>` : `<img alt="" src="${url}">`;
   };
   el.addEventListener('click', e => { const v = e.target.closest('[data-v]')?.dataset.v; if (v) go(i + +v); });
   el.addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); else if (e.key === 'ArrowLeft') go(i - 1); });
@@ -358,7 +418,7 @@ export function compose() {
     </div>
     <textarea class="input pc-text" id="pcText" maxlength="${posts.LIMITS.text}" rows="4" placeholder="What’s new? Write something, or add a photo." aria-label="Your post">${esc(W.draft)}</textarea>
     <div class="pc-pics" id="pcPics" hidden></div>
-    <div class="pc-tools" id="pcTools"><button type="button" class="btn sm" data-x="pic" id="pcAddPics">${icon('image')}Add photos</button><span class="grow"></span><small id="pcCount" class="pc-count"></small></div>
+    <div class="pc-tools" id="pcTools"><button type="button" class="btn sm" data-x="pic" id="pcAddPics">${icon('image')}Add photos</button><button type="button" class="btn sm" data-x="cam" id="pcCam">${icon('camera')}Camera</button><span class="grow"></span><small id="pcCount" class="pc-count"></small></div>
     ${swHtml('pcAi', `${icon('sparkle')}Made with AI`, 'Turn this on if AI made the pictures or the words.')}
     <p class="note" id="pcAiNote" hidden></p>
     <p class="fine pc-aud" id="pcAud"></p>
@@ -374,6 +434,7 @@ export function compose() {
     $in('#pcCount').textContent = left;
     // With photos in, the + tile adds more.
     $in('#pcAddPics').hidden = st.pics.length > 0;
+    $in('#pcCam').hidden = st.pics.length > 0;
     $in('#pcTools').hidden = st.pics.length > 0 && !left;
     $in('#pcAud').innerHTML = `${icon(st.aud === 'friends' ? 'user' : 'users')}${st.aud === 'friends' ? 'Only your friends can see this post.' : 'Your friends and their friends can see this post.'}`;
     const marked = st.pics.find(x => x.ai);
@@ -410,6 +471,7 @@ export function compose() {
     }
     if (b.dataset.rm) { const [x] = st.pics.splice(+b.dataset.rm, 1); URL.revokeObjectURL(x.url); return sync(); }
     if (b.dataset.x === 'pic') return $in('#pcFile').click();
+    if (b.dataset.x === 'cam') { W.draft = ta.value; closeSheet(); return A.camera(); }
     if (b.dataset.x === 'post') {
       st.busy = true;
       b.textContent = 'Posting…';
@@ -442,9 +504,9 @@ const mini = rec => {
   return `<button type="button" class="hp-post" data-act="posts" data-post="${p.id}">
     ${avatar(w.c, 36)}
     <span class="tx"><span class="hp-who"><b>${esc(w.name)}</b><small>${esc(ago(p.at))}</small>${p.ai ? `<span class="aitag">${icon('sparkle')}AI</span>` : ''}</span>
-      <span class="hp-text">${esc(p.text.slice(0, 200) || (p.pics.length > 1 ? `${p.pics.length} photos` : 'A photo'))}</span>
+      <span class="hp-text">${esc(p.text.slice(0, 200) || (p.pics.length > 1 ? `${p.pics.length} photos` : posts.isVideo(x?.type) ? 'A video' : 'A photo'))}</span>
       <span class="hp-stats">${icon('heart')}${v.likes} ${icon('chat')}${v.comments.length}</span></span>
-    ${x ? `<span class="hp-thumb" data-fid="${x.id}">${url ? `<img src="${url}" alt="">` : icon('image')}</span>` : ''}
+    ${x ? `<span class="hp-thumb" data-fid="${x.id}">${url ? media(x, url, true) : icon(posts.isVideo(x.type) ? 'video' : 'image')}</span>` : ''}
   </button>`;
 };
 
