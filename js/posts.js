@@ -30,9 +30,12 @@ const MAX_POSTS = 1500, PER_DAY = 30, MAX_ACTS = 300, PER_ACTOR = 50;
 // own posts, and (apart) the posts they pass you by people you don't know.
 const ROOM = { own: [900, 200 * 1024 * 1024], passed: [300, 100 * 1024 * 1024] };
 export const LIMITS = { text: 2000, comment: 500, pics: 4 };
-const PIC_MAX = 3 * 1024 * 1024;
+const PIC_MAX = 3 * 1024 * 1024, VID_MAX = 20 * 1024 * 1024;
+export const isVideo = type => /^video\//.test(type || '');
+// The biggest a photo or video in a post can be.
+export const maxPost = type => (isVideo(type) ? VID_MAX : PIC_MAX);
 const ID = /^[a-z2-7]{16}$/, PID = /^h[a-z2-7]{25}$/, KEY = /^[A-Za-z0-9_-]{20,200}$/, SHA = /^[A-Za-z0-9_-]{43}$/;
-const PIC_TYPE = /^image\/(jpeg|png|webp|gif)$/, COLOR = /^#[0-9a-f]{6}$/i;
+const PIC_TYPE = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime))$/, COLOR = /^#[0-9a-f]{6}$/i;
 const KINDS = ['like', 'unlike', 'c', 'cdel', 'del'];
 
 let H = null; // what the app lends this module (see load)
@@ -138,7 +141,7 @@ const postText = p => JSON.stringify(['harmonie post', 1, p.id, p.by, p.name, p.
   p.pics.map(x => [x.id, x.sha, x.size, x.w, x.h, x.type])]);
 const actText = a => JSON.stringify(['harmonie act', 1, a.id, a.p, a.by, a.name, a.at, a.k, a.text, a.ref]);
 
-const picOk = x => !!x && typeof x === 'object' && ID.test(x.id) && SHA.test(x.sha) && Number.isSafeInteger(x.size) && x.size > 0 && x.size <= PIC_MAX
+const picOk = x => !!x && typeof x === 'object' && ID.test(x.id) && SHA.test(x.sha) && Number.isSafeInteger(x.size) && x.size > 0 && x.size <= maxPost(x.type)
   && Number.isSafeInteger(x.w) && Number.isSafeInteger(x.h) && x.w >= 0 && x.h >= 0 && x.w <= 20000 && x.h <= 20000 && PIC_TYPE.test(x.type);
 
 // A post as it came, or null: only the fields harmonie knows, each checked.
@@ -188,6 +191,27 @@ function canShare(p, to) {
 }
 // Who may ask this device about a post: whoever it may go to, and whoever has it already.
 const entitled = (rec, pid) => canShare(rec.p, pid) || rec.has.includes(pid) || rec.p.by === pid;
+
+// Sending a post to a friend in a chat: only to a friend it may go to anyway
+// (or who has it already), so "Only friends" posts stay with the author's friends.
+export function canSend(id, pid) {
+  const rec = P.posts[id];
+  return !!rec && pid !== rec.p.by && H.isFriend(pid) && (canShare(rec.p, pid) || rec.has.includes(pid));
+}
+// ...and the post goes along, so it opens for them.
+export function give(pid, id) {
+  const rec = P.posts[id];
+  if (!rec || !canSend(id, pid)) return false;
+  if (canShare(rec.p, pid) && H.online(pid)) sendPost(pid, rec);
+  learnFrom(rec, 'send');
+  save();
+  return true;
+}
+// A post a friend sent you in a chat that isn't here yet: ask them for it.
+export function ask(pid, id) {
+  if (P.posts[id] || typeof id !== 'string' || !ID.test(id) || !H.isFriend(pid)) return false;
+  return H.send(pid, { t: 'pget', ids: [id], acts: [id] });
+}
 
 // A post from a friend: their own, yours, or (if its author allowed it) a post by one of their friends.
 function mayTake(p, from) {
@@ -687,7 +711,7 @@ export function tokens(text) {
 
 // [person, words, photos-or-words]
 const SIGNAL = {
-  like: [3, 1, 1], unlike: [-2, -0.6, -0.5], c: [5, 1.5, 1.5], open: [2, 0.6, 1],
+  like: [3, 1, 1], unlike: [-2, -0.6, -0.5], c: [5, 1.5, 1.5], open: [2, 0.6, 1], send: [4, 1.2, 1.2],
   dwell: [0.6, 0.3, 0.4], long: [1, 0.5, 0.6], hide: [-6, -2, -1], seen: [0, 0, 0],
 };
 function learnFrom(rec, k) {

@@ -7,7 +7,7 @@
 // At the start of each update, copy this to the top of the list and fill it in:
 //
 //   {
-//     v: 15,                  // the new version: the same number as VERSION in js/app.js
+//     v: 16,                  // the new version: the same number as VERSION in js/app.js
 //     date: 'January 2027',   // optional
 //     items: [
 //       { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -18,6 +18,20 @@
 // higher than VERSION waits: it shows once that version is out.
 
 export const NEWS = [
+  {
+    v: 15,
+    date: 'December 2026',
+    items: [
+      { icon: 'camera', title: 'One big button', text: 'Tap it for the camera: photos and videos with filters, sent to a friend or posted in a few taps. Hold it, and it splits into three.' },
+      { icon: 'search', title: 'Chorus: ask anything', text: 'Hold the button, then Chorus. It asks several sources at once, gives you the answer, and shows how many of them agree and which you can trust most.' },
+      { icon: 'posts', title: 'Posts', text: 'Hold the button, then Posts: what your friends and their friends share. Tap Send under a post to share it in a chat.' },
+      { icon: 'infinity', title: 'Encore: everything else', text: 'Hold the button, then Encore: what the world is reading and sharing, in a feed that keeps going and learns what you like. It says when you’ve been scrolling for an hour; change that in its settings.' },
+      { icon: 'sparkle', title: 'Message effects', text: 'Write “happy birthday” and balloons float up. Try congratulations, I love you, happy new year, merry Christmas and good night too. Emoji sent on their own come alive.' },
+      { icon: 'mobile', title: 'Phone or computer', text: 'See whether a friend is on their phone or on their computer.' },
+      { icon: 'wifiOff', title: 'When there’s no internet', text: 'harmonie shows it right away. What you send goes out as soon as you’re back online.' },
+      { icon: 'phone', title: 'Easier call buttons', text: 'Five big buttons in calls. Your devices and a bigger call are at the top.' },
+    ],
+  },
   {
     v: 14,
     date: 'December 2026',
