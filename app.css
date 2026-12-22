@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 17; /* the release; app.js checks it matches */
+  --harmonie: 18; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -597,6 +597,7 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .spop-c { pointer-events: auto; cursor: pointer; display: grid; justify-items: center; gap: 8px; padding: 20px 18px 18px; border-radius: 26px; text-align: center;
   color: var(--ink); background: var(--bg); box-shadow: 0 18px 50px rgba(0, 0, 0, .28), 0 0 0 1px var(--line); animation: spop-in .5s cubic-bezier(.18, 1.5, .4, 1) both; }
 .spop.out .spop-c { animation: spop-out .22s ease forwards; pointer-events: none; }
+.spop.thru .spop-c { pointer-events: none; }
 .spop-t { display: grid; gap: 4px; }
 .spop-t b { font: 800 20px/1.2 var(--display); }
 .spop-t span { color: var(--mute); font-size: 14.5px; line-height: 1.4; }
@@ -650,6 +651,28 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   .st-levels li > .i { grid-area: ic; }
 }
 .st-p { margin: 0; color: var(--ink2); font-size: 14.5px; line-height: 1.45; }
+/* Texts and call time: what's left, and a post for more (js/streak.js). */
+.st-lim small { display: block; color: var(--mute); font-size: 12px; font-weight: 400; }
+.st-bank { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, #ff8a3d 10%, var(--bg)); }
+.st-bank > .i { flex: none; width: 22px; height: 22px; margin-top: 1px; color: #e0661a; }
+.st-bank > span { display: grid; gap: 3px; min-width: 0; }
+.st-bank b { font-size: 15.5px; }
+.st-bank small { color: var(--mute); font-size: 13.5px; line-height: 1.4; }
+.pstreak .tx small.pbank { display: flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--ink2); font-size: 12.5px; }
+.pbank .i { flex: none; width: 14px; height: 14px; }
+.cx-left { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 7px 7px 7px 12px; border-radius: 14px; font-size: 13.5px; line-height: 1.35; color: var(--ink2); background: color-mix(in srgb, #ff8a3d 10%, var(--bg)); }
+.cx-left[hidden] { display: none; }
+.cx-left > .i { flex: none; width: 18px; height: 18px; color: #e0661a; }
+.cx-left > span { flex: 1; min-width: 0; }
+.cx-left b { color: var(--ink); }
+.cx-left .btn { flex: none; }
+.cx-left.out { background: color-mix(in srgb, #ff8a3d 18%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #ff8a3d 55%, transparent); }
+.callleft { position: absolute; z-index: 4; top: 48px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 6px 6px 12px; border-radius: 999px; font-size: 13px; color: #fff; background: rgba(214, 96, 22, .94); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); white-space: nowrap; }
+.callleft[hidden] { display: none; }
+.callleft .i { flex: none; width: 16px; height: 16px; }
+.callleft span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.callleft b { flex: none; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, .24); }
+.callleft.out { background: rgba(200, 40, 46, .95); }
 @media (prefers-reduced-motion: reduce) { .spop-c, .spop-e, .bigflame, .i.flame.risk { animation: none !important; } }
 .compose .sw { padding: 2px 0; }
 .compose .sw > span .i { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; color: #7445d6; }
@@ -666,8 +689,9 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   .ppics { margin: 0 -4px; }
   .pc-who > .av { display: none; }
 }
-/* The narrowest phones: "Only friends" needs the room its icon takes. */
-@media (max-width: 339px) {
+/* Three choices of who sees a post: on a phone, without icons, and a label may take two lines. */
+.seg.three button { flex: 1 1 0; min-width: 0; height: auto; min-height: 36px; padding: 5px 6px; white-space: normal; line-height: 1.15; text-align: center; }
+@media (max-width: 440px) {
   .pc-who .seg button .i { display: none; }
 }
 @media (max-width: 380px) {

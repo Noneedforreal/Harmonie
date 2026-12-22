@@ -21,11 +21,11 @@ No accounts, no phone numbers, and no server that keeps your messages.
 
 | Posts | Writing a post |
 | --- | --- |
-| ![Posts from friends and friends of friends, with photos, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it, the words with a count of words and emojis, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
+| ![A post from a friend of a friend, with a photo, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it (up to 7 steps away, friends of friends, or only friends), the words with a count of words and emojis, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
 
 | Post streak | Your streak |
 | --- | --- |
-| ![A pop-up with a flame and confetti: 3 days in a row, 15 emojis and 80 words unlocked](screenshots/phone-streak.png) | ![The streak sheet: the last 14 days, the best streak, and the limits that grow with the streak](screenshots/phone-streak-sheet.png) |
+| ![A pop-up with a flame and confetti: 3 days in a row, 15 emojis and 80 words unlocked, and 40 texts and 15 minutes of calls for each post](screenshots/phone-streak.png) | ![The streak sheet: the last 14 days, the best streak, the texts and call time left, and what grows with the streak](screenshots/phone-streak-sheet.png) |
 
 | Hold the big button | Camera |
 | --- | --- |
@@ -59,7 +59,8 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - typing indicators, read receipts, search and unread badges;
   - **message effects:** write "happy birthday" and balloons float up the screen. Congratulations, I love you, happy new year, merry Christmas and good night have their own, and emoji sent on their own come alive.
 - **Groups**, with names, members and their own calls.
-- **Posts** for photos, videos and what you're up to. Your friends see them, and so do their friends unless you choose **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
+- **Posts** for photos, videos and what you're up to. Your friends see them, then their friends, and on up to 7 steps away from you, unless you choose **Friends of friends** or **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
+- **Texts and call time come from posting.** Each message uses a text and calls use call time. Every post gives you more, and the longer your streak, the more each post gives. See [Texts and call time](#texts-and-call-time).
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. Five big buttons along the bottom do what you need most (mute, camera, speaker or screen sharing, reactions and hanging up); your devices and a bigger call are at the top. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
@@ -361,12 +362,14 @@ Share photos, videos and what you're up to with your friends. Hold the big butto
 
 **Who sees your posts:**
 
-- **Friends of friends** (chosen at first): your friends, and their friends. A friend of a friend sees who they know you through, such as "Friend of Ben".
+- **Up to 7 steps** (chosen at first): your friends pass it on to their friends, they to theirs, and so on, up to 7 steps away from you. Someone who isn't your friend sees how they got it, such as "Friend of Ben" (2 steps away) or "4 steps away, via Dan".
+- **Friends of friends:** your friends, and their friends.
 - **Only friends:** just your friends.
 - Nobody else. There's no public page and no search: posts only go from friend to friend. harmonie remembers which one you chose last.
+- Someone still on harmonie 17 or older handles a 7-step post as **Friends of friends**: it stops with them, or with their friends if they're your friend.
 - Like anything you send, a friend could still pass a post on, for example with a screenshot.
 
-**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post shared with **Only friends** can't be sent on to someone who isn't the author's friend.
+**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post shared with **Only friends** can't be sent on to someone who isn't the author's friend, and a post that has gone as far as its author chose can't go further. Sending a post is free; a message with it uses a text for each chat (see [Texts and call time](#texts-and-call-time)).
 
 **From the camera.** Choose **Post** among the people to send a photo or video to, and it's posted (videos up to 15 seconds).
 
@@ -387,35 +390,36 @@ Posts you've seen move down under **You're all caught up**, so new ones are alwa
 - When you post, turn on **Made with AI** if AI made the pictures or the words.
 - harmonie also looks inside each photo you add for the marks that AI tools leave (such as Midjourney, DALL·E, Stable Diffusion, Adobe Firefly or Google's), and then marks the post itself. A picture whose marks were removed, such as a screenshot of one, can't be caught this way.
 
-**How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. With **Friends of friends**, your friends pass it on to their friends. Each post, like and comment is signed by whoever made it, so nobody passing it on can change it or pretend to be someone else, and a friend only gets a post they're allowed to see. Posts are kept encrypted on each device, like messages.
+**How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. Unless you chose **Only friends**, your friends pass it on to their friends, and so on, as far as you chose. Each harmonie on the way counts the steps and stops at your limit. Each post, like and comment is signed by whoever made it, and so is how far a post may go, so nobody passing it on can change it, send it further than you chose, or pretend to be someone else. harmonie refuses a post that was changed, keeps one changed to go further to friends of friends, and puts both in the [security log](#break-in-alerts). (Like a screenshot, an app someone changed could still pass a post on.) Posts are kept encrypted on each device, like messages.
 
-**Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), plus the emoji and word limits of your streak (see [Post streaks](#post-streaks)), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, friends of friends' for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by friends of theirs: past that, their oldest posts make way.
+**Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), plus the emoji and word limits of your streak (see [Post streaks](#post-streaks)), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, everyone else's for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by others that they pass on: past that, their oldest posts make way. The further away a post comes from, the lower it goes in your feed.
 
 ### Post streaks
 
 Post at least once a day, and your streak grows by one. Miss a whole day, and it starts again. Your streak is at the top of **Posts**: tap it to see your last 14 days, your best streak and what you unlock next. A small flame with the count also shows next to **Posts** on the home screen.
 
-**Limits that grow with your streak.** A post can have only so many emojis and words. Keep your streak going, and you get more:
+**What grows with your streak.** A post can have only so many emojis and words, and each post gives you texts and call time. Keep your streak going, and you get more of both:
 
-| Streak | Level | Emojis | Words |
-|---|---|---|---|
-| Start | Spark | 10 | 50 |
-| 3 days | Flame | 15 | 80 |
-| 7 days | Blaze | 25 | 120 |
-| 14 days | Bonfire | 40 | 200 |
-| 30 days | Wildfire | 60 | 300 |
-| 100 days | Legend | no limit | no limit |
+| Streak | Level | Emojis | Words | Each post gives |
+|---|---|---|---|---|
+| Start | Spark | 10 | 50 | 25 texts and 10 minutes of calls |
+| 3 days | Flame | 15 | 80 | 40 texts and 15 minutes |
+| 7 days | Blaze | 25 | 120 | 60 texts and 25 minutes |
+| 14 days | Bonfire | 40 | 200 | 100 texts and 40 minutes |
+| 30 days | Wildfire | 60 | 300 | 150 texts and 60 minutes |
+| 100 days | Legend | no limit | no limit | unlimited texts and calls |
 
 - While you write, the counter under the box shows how many you've used, such as "12/50 words · 3/10 emojis".
 - Go over, and a pop-up says so, the counter turns red, and **Post** waits until you take some out.
 - An emoji with a skin tone, or a flag, counts as one.
 - The camera's caption has the same limits when you choose **Post**.
-- Limits are only for your own new posts. Messages have none, and friends' posts always show in full.
-- If your streak ends, you're back to Spark's limits, and you climb again from day 1.
+- These limits are only for your own new posts. Messages have no emoji or word limits (each uses a text, though), and friends' posts always show in full.
+- If your streak ends, you're back to Spark's limits and what Spark's posts give, and you climb again from day 1. The texts and call time you have stay.
 
 **Pop-ups.** Every post gets one, and the more you share, the more you get:
 
 - **The first post of the day:** your streak, with sparks, and confetti when it unlocks a level.
+- **What it gives:** such as +25 texts · +10 min.
 - **A photo:** Photo bonus! Two or more: Album bonus! A video: Video bonus!
 - **10 words or more:** Detail bonus! 25 or more: Storyteller bonus!
 - **Pictures and plenty of words together** (a photo and 25 words, or two photos or a video and 10 words): Super post!, with confetti.
@@ -426,6 +430,22 @@ Tap a pop-up to go to the next one. The sparks and confetti come with **Message 
 **Reminders.** If you have a streak and haven't posted yet today, harmonie reminds you after 5 pm, and again after 9 pm with how many hours are left. When a streak ends, it tells you once. Reminders show only while harmonie is open on the home screen or on Posts: never in a chat, a call or a sheet, and never as notifications.
 
 Your streak is kept on your device, encrypted like everything else, and goes with your backups and moves. Days go by your device's clock, from midnight to midnight where you are.
+
+### Texts and call time
+
+You have a number of texts and minutes of calls, and posting gives you more.
+
+- **You start with** 50 texts and 20 minutes of calls.
+- **Each message you send uses a text**, for each chat you send it to: words alone count as one, and so does each photo, video or file, voice message, quick reply and photo from the camera. Editing, reactions and deleting are free. So is sending a post or a Chorus answer to a chat: a message with it uses a text for each chat.
+- **Calls use call time** while someone else is in the call with you. Waiting for someone to answer doesn't count.
+- **Each post gives you more:** 25 texts and 10 minutes of calls, more the longer your streak (see the table above), and unlimited texts and calls at 100 days. Up to 10 posts a day give texts and call time.
+- **Deleting a post takes back** what it gave, even if you've used it. You can end up behind, and the next posts make it up.
+
+**Running low.** With 10 texts or fewer left, the message box says how many, with a **New post** button. Out of texts, a pop-up offers a post right there: your message waits in the box, and you stay in the chat. Out of texts in the camera, it offers to post the photo too.
+
+**On a call.** A pop-up shows when 2 minutes are left and again at 30 seconds, and the time left shows on the call, with **Post for more**. Out of call time, the call goes on for 1 more minute: post in that minute, and it keeps going. With no call time left you can't start or join a call, but you can always answer one, with the same minute to post.
+
+Your texts and call time show at the top of **Posts** and in your streak sheet. They're kept on your device, encrypted, and go with your backups and moves.
 
 ## The camera
 
@@ -547,7 +567,7 @@ The first time you open a new version, **What's new** lists what changed. It sho
 
 ```js
 {
-  v: 18,
+  v: 19,
   date: 'January 2027',
   items: [
     { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -644,14 +664,14 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/move.js` | Signing in on another device: moving your account with a code, and backup files |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
 | `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer |
-| `js/posts.js` | Posts: signing, sharing with friends and friends of friends, likes and comments, the feed's ranking, and spotting AI pictures |
+| `js/posts.js` | Posts: signing, sharing up to 7 steps away, likes and comments, the feed's ranking, and spotting AI pictures |
 | `js/wall.js` | The Posts screen: the feed, writing a post, photos, sending a post to a friend, and the posts on the home screen |
 | `js/hub.js` | The big button: tap for the camera, hold for Chorus, Posts and Encore |
 | `js/camera.js` | The camera: photos, videos, the filters (drawn with WebGL), and sending or posting |
 | `js/chorus.js` | Chorus: understanding the question, asking the sources and the web, finding the answer, how many agree, and how far to trust each |
 | `js/pages.js` | Web pages for Chorus: asking the search helper, reading each page safely, and how far to trust each site |
 | `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, searching it, what it learns you like, Why this card?, and the break reminder |
-| `js/streak.js` | Post streaks: counting the days, the emoji and word limits, the pop-ups and reminders, and the streak sheet |
+| `js/streak.js` | Post streaks: counting the days, the emoji and word limits, texts and call time, the pop-ups and reminders, and the streak sheet |
 | `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
 | `js/guard.js` | Break-in alerts: checking files, look-alike names and links, wrong passwords, floods, and the list of what happened |

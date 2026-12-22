@@ -1,13 +1,18 @@
-// Posts: what friends share, seen only by friends and friends of friends.
+// Posts: what friends share, passed from friend to friend.
 //
 // No server keeps posts. Like messages, they travel from device to device: your
-// post goes to your friends, and when you let friends of friends see it (the
-// default), each friend passes it on to their own friends. It stops there: a
-// friend of a friend never passes it further. A post is signed with its
-// author's key and names each photo by its SHA-256, so nobody along the way can
-// change a word or swap a picture. When two friends connect, they compare the
-// posts they hold and fill each other's gaps, so a post keeps spreading while
-// its author is offline.
+// post goes to your friends, and each friend passes it on to their own friends,
+// and they to theirs, up to 7 steps away from you (the default). Or only as far
+// as friends of friends (2 steps), or only your friends (1 step): you choose
+// for each post. Every device counts the steps: a post comes with the number of
+// the step it's on, and a device passes it on only while that's under the
+// post's reach. A post is signed with its author's key and names each photo by
+// its SHA-256, so nobody along the way can change a word or swap a picture, and
+// its reach is signed too, so nobody can send it further than its author chose.
+// (Version 17 and older know only friends of friends: they get a 7-step post as
+// one that goes 2 steps.) When two friends connect, they compare the posts they
+// hold and fill each other's gaps, so a post keeps spreading while its author
+// is offline.
 //
 // Likes and comments are signed too, and go to everyone who holds the post.
 // Deleting a post sends a signed note that takes it off every device it reached.
@@ -16,14 +21,16 @@
 // here. It learns whose posts you like, comment on, open and stop to read, who
 // you chat with, the words and #tags in the posts you care about, and whether
 // you go more for photos or for words. New posts come first; friends' likes and
-// comments lift a post; no one person fills the feed; and now and then a friend
-// of a friend gets a turn.
+// comments lift a post; no one person fills the feed; posts from further away
+// count a little less for each step; and now and then someone who isn't your
+// friend gets a turn.
 
 import { db, uid, sign, verify, idFromPub } from './store.js';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const KEEP = 30 * DAY;        // others' posts are kept this long
-const KEEP_FOF = 14 * DAY;    // posts by friends of friends, this long
+const KEEP_FOF = 14 * DAY;    // posts by people who aren't your friends, this long
+export const REACH = 7;       // the furthest a post goes: 7 steps from its author
 const DEAD_KEEP = 45 * DAY;   // what's left of a deleted post, this long
 const MAX_POSTS = 1500, PER_DAY = 30, MAX_ACTS = 300, PER_ACTOR = 50;
 // What any one friend can fill this device with, in posts and photo bytes: their
@@ -140,6 +147,18 @@ const sha = async buf => b64u(await crypto.subtle.digest('SHA-256', buf));
 const postText = p => JSON.stringify(['harmonie post', 1, p.id, p.by, p.name, p.color, p.at, p.aud, p.ai, p.text,
   p.pics.map(x => [x.id, x.sha, x.size, x.w, x.h, x.type])]);
 const actText = a => JSON.stringify(['harmonie act', 1, a.id, a.p, a.by, a.name, a.at, a.k, a.text, a.ref]);
+// A post that goes further than friends of friends: its reach, signed apart
+// (so version 17, which doesn't know it, still checks the post itself).
+const reachText = p => JSON.stringify(['harmonie post reach', 1, p.id, p.by, p.at, p.reach]);
+// How many steps from its author a post may go: 1 (only friends), 2 (friends of friends), up to 7.
+const reachOf = p => (p.aud === 'friends' ? 1 : p.reach || 2);
+// How many steps from its author this device is: 0 (yours), 1 (a friend's), or
+// the smallest number it came with (2 when it came without one, from version 17).
+const hopOf = rec => (rec.p.by === me() ? 0 : H.isFriend(rec.p.by) ? 1 : Math.max(2, rec.hop || 2));
+// The step a post comes with: 1 from its author, else what the friend said (2
+// to 8), or 2 when they said nothing (version 17 passes on only its friends'
+// posts). Anything else counts as too far.
+const stepIn = (p, from, n) => (from === p.by ? 1 : n === undefined ? 2 : Number.isSafeInteger(n) && n >= 2 && n <= REACH + 1 ? n : Infinity);
 
 const picOk = x => !!x && typeof x === 'object' && ID.test(x.id) && SHA.test(x.sha) && Number.isSafeInteger(x.size) && x.size > 0 && x.size <= maxPost(x.type)
   && Number.isSafeInteger(x.w) && Number.isSafeInteger(x.h) && x.w >= 0 && x.h >= 0 && x.w <= 20000 && x.h <= 20000 && PIC_TYPE.test(x.type);
@@ -151,10 +170,13 @@ function cleanPost(p) {
   if ((p.aud !== 'fof' && p.aud !== 'friends') || typeof p.ai !== 'boolean' || typeof p.text !== 'string' || p.text.length > LIMITS.text) return null;
   if (!Array.isArray(p.pics) || p.pics.length > LIMITS.pics || !p.pics.every(picOk) || new Set(p.pics.map(x => x.id)).size !== p.pics.length) return null;
   if (!p.text.trim() && !p.pics.length) return null;
-  return {
+  const out = {
     id: p.id, by: p.by, pub: p.pub, name: p.name, color: p.color, at: p.at, aud: p.aud, ai: p.ai, text: p.text,
     pics: p.pics.map(x => ({ id: x.id, sha: x.sha, size: x.size, w: x.w, h: x.h, type: x.type })), sig: p.sig,
   };
+  // A reach this version doesn't know (or a broken one) is left out: the post goes 2 steps.
+  if (p.aud === 'fof' && Number.isSafeInteger(p.reach) && p.reach >= 3 && p.reach <= REACH && KEY.test(p.rsig)) Object.assign(out, { reach: p.reach, rsig: p.rsig });
+  return out;
 }
 
 function cleanAct(a) {
@@ -177,32 +199,44 @@ async function owner(pub) {
   return id;
 }
 const validPost = async p => (await owner(p.pub)) === p.by && verify(p.pub, postText(p), p.sig);
+const validReach = p => verify(p.pub, reachText(p), p.rsig);
+// A reach that its author didn't sign: someone along the way tried to send the
+// post further. It's said, and the post goes only as far as friends of friends.
+async function checkReach(p, from) {
+  if (!p.reach) return p;
+  if (await validReach(p)) return p;
+  H.alert?.('forged', from, { what: 'reach' });
+  const { reach, rsig, ...plain } = p;
+  return plain;
+}
 const validAct = async a => (await owner(a.pub)) === a.by && verify(a.pub, actText(a), a.sig);
 
 /* ---------- who may have what ---------- */
 
 // Whether this device passes a post on to a friend: your own posts go to all
-// your friends; a friend's post, when its author allowed friends of friends,
-// goes to your other friends; nothing else goes anywhere.
-function canShare(p, to) {
+// your friends; anyone else's goes on to your friends while the next step is
+// within its reach (an "Only friends" post: never; friends of friends: from its
+// author's friends; up to 7 steps: from anyone 6 steps away or nearer).
+function canShare(rec, to) {
+  const p = rec.p;
   if (to === p.by || !H.isFriend(to) || H.blocked(p.by)) return false;
   if (p.by === me()) return true;
-  return p.aud === 'fof' && H.isFriend(p.by);
+  return p.aud !== 'friends' && hopOf(rec) < reachOf(p);
 }
 // Who may ask this device about a post: whoever it may go to, and whoever has it already.
-const entitled = (rec, pid) => canShare(rec.p, pid) || rec.has.includes(pid) || rec.p.by === pid;
+const entitled = (rec, pid) => canShare(rec, pid) || rec.has.includes(pid) || rec.p.by === pid;
 
 // Sending a post to a friend in a chat: only to a friend it may go to anyway
 // (or who has it already), so "Only friends" posts stay with the author's friends.
 export function canSend(id, pid) {
   const rec = P.posts[id];
-  return !!rec && pid !== rec.p.by && H.isFriend(pid) && (canShare(rec.p, pid) || rec.has.includes(pid));
+  return !!rec && pid !== rec.p.by && H.isFriend(pid) && (canShare(rec, pid) || rec.has.includes(pid));
 }
 // ...and the post goes along, so it opens for them.
 export function give(pid, id) {
   const rec = P.posts[id];
   if (!rec || !canSend(id, pid)) return false;
-  if (canShare(rec.p, pid) && H.online(pid)) sendPost(pid, rec);
+  if (canShare(rec, pid) && H.online(pid)) sendPost(pid, rec);
   learnFrom(rec, 'send');
   save();
   return true;
@@ -213,10 +247,10 @@ export function ask(pid, id) {
   return H.send(pid, { t: 'pget', ids: [id], acts: [id] });
 }
 
-// A post from a friend: their own, yours, or (if its author allowed it) a post by one of their friends.
-function mayTake(p, from) {
+// A post from a friend: their own, yours, or someone else's that may come this far.
+function mayTake(p, from, step) {
   if (p.by === from || p.by === me()) return true;
-  return p.aud === 'fof';
+  return p.aud !== 'friends' && step <= reachOf(p);
 }
 
 function hold(rec, pid) {
@@ -272,7 +306,7 @@ function sendActs(to, list) {
 }
 function sendPost(to, rec) {
   const acts = Object.values(rec.acts);
-  if (!H.send(to, { t: 'post', p: rec.p, acts: acts.slice(0, 40) })) return;
+  if (!H.send(to, { t: 'post', p: rec.p, acts: acts.slice(0, 40), hop: hopOf(rec) + 1 })) return;
   sendActs(to, acts.slice(40));
   hold(rec, to);
 }
@@ -306,29 +340,44 @@ export async function got(pid, d) {
 }
 
 async function gotPost(from, d) {
-  const p = cleanPost(d.p);
+  let p = cleanPost(d.p);
   if (!p) return;
-  const t = now(), dead = P.dead[p.id];
+  const t = now(), dead = P.dead[p.id], step = stepIn(p, from, d.hop);
   if (dead) { if (dead.act) H.send(from, { t: 'pacts', acts: [dead.act] }); return; }
-  let rec = P.posts[p.id], fresh = false;
+  let rec = P.posts[p.id], fresh = false, further = false;
   if (!rec) {
-    if (busy.has(p.id) || refused.has(p.id) || P.skip[p.id] || H.blocked(p.by) || !mayTake(p, from)) return;
+    // (The reach it says it has goes first: checking signatures costs more.)
+    if (busy.has(p.id) || refused.has(p.id) || P.skip[p.id] || H.blocked(p.by) || !mayTake(p, from, step)) return;
     if (p.at < t - KEEP || p.at > t + 10 * MIN || (p.by !== me() && tooMany(p.by, p.at))) { refused.add(p.id); return; }
     busy.add(p.id);
     let ok = false;
-    try { ok = await validPost(p); } finally { busy.delete(p.id); }
+    try { ok = await validPost(p); if (ok) p = await checkReach(p, from); } finally { busy.delete(p.id); }
     if (!ok) { refused.add(p.id); H.alert?.('forged', from, { what: 'post' }); return; }
+    if (!mayTake(p, from, step)) return; // further than its author signed for
     if (P.dead[p.id]) return;
     rec = P.posts[p.id];
     if (!rec && !makeRoom(p, from)) { save(false); return; }
     if (!rec) {
-      rec = P.posts[p.id] = { p, acts: {}, has: [], from, got: t, seen: p.by === me() ? t : 0, seenN: 0, pics: {} };
+      rec = P.posts[p.id] = { p, acts: {}, has: [], from, got: t, seen: p.by === me() ? t : 0, seenN: 0, pics: {}, hop: Math.min(step, REACH + 1) };
       for (const x of p.pics) picOf.set(x.id, p.id);
       fresh = true;
     }
   } else if (rec.p.sig !== p.sig) return; // the same id with other content: the first one stays
+  else {
+    // The same post again: maybe nearer than before, or with the reach that an
+    // older version along the first way left out. Either can send it further.
+    // (A post kept before version 18 has no step: it came from 2 steps away at most.)
+    if (step < (rec.hop || 2) && mayTake(rec.p, from, step)) { further = hopOf(rec) > 1 && step < hopOf(rec); rec.hop = step; }
+    if (p.reach && !rec.p.reach && !busy.has(p.id)) {
+      busy.add(p.id);
+      let q = p;
+      try { q = await checkReach(p, from); } finally { busy.delete(p.id); }
+      if (q.reach && P.posts[p.id] === rec && !rec.p.reach) { rec.p = { ...rec.p, reach: q.reach, rsig: q.rsig }; further = true; }
+    }
+  }
   hold(rec, from);
   if (Array.isArray(d.acts) && d.acts.length) await takeActs(from, d.acts);
+  if (further) { save(false); spread(rec, from); }
   if (!fresh) return;
   save();
   changed('new', [p.id]);
@@ -340,7 +389,7 @@ async function gotPost(from, d) {
 function spread(rec, except) {
   const entry = [[rec.p.id, actHash(rec), rec.p.by]];
   for (const pid of H.friends()) {
-    if (pid === except || rec.has.includes(pid) || !H.online(pid) || !canShare(rec.p, pid)) continue;
+    if (pid === except || rec.has.includes(pid) || !H.online(pid) || !canShare(rec, pid)) continue;
     H.send(pid, { t: 'psync', have: entry });
   }
 }
@@ -367,7 +416,7 @@ async function gotSync(from, d) {
 function gotGet(from, d) {
   for (const id of Array.isArray(d.ids) ? d.ids.slice(0, 300) : []) {
     const rec = typeof id === 'string' && P.posts[id];
-    if (rec && canShare(rec.p, from)) sendPost(from, rec);
+    if (rec && canShare(rec, from)) sendPost(from, rec);
   }
   const out = [];
   for (const id of Array.isArray(d.acts) ? d.acts.slice(0, 300) : []) {
@@ -554,6 +603,7 @@ export async function prepPic(file) {
 
 /* ---------- what you do ---------- */
 
+// aud: 'far' (up to 7 steps away), 'fof' (friends of friends) or 'friends'.
 export async function create({ text, pics = [], aud, ai }) {
   const id = uid(16), list = [];
   for (const x of pics.slice(0, LIMITS.pics)) {
@@ -567,6 +617,7 @@ export async function create({ text, pics = [], aud, ai }) {
     aud: aud === 'friends' ? 'friends' : 'fof', ai: !!ai, text: String(text || '').slice(0, LIMITS.text), pics: list,
   };
   p.sig = await sign(postText(p));
+  if (aud === 'far') { p.reach = REACH; p.rsig = await sign(reachText(p)); }
   // Not "seen" yet: it shows among the new posts until you scroll past it.
   const rec = P.posts[id] = { p, acts: {}, has: [], from: '', got: p.at, seen: 0, seenN: 0, pics: Object.fromEntries(list.map(x => [x.id, 1])) };
   for (const x of list) picOf.set(x.id, id);
@@ -664,17 +715,21 @@ function activity(rec) {
 export const news = rec => (rec.seen ? Math.max(0, activity(rec) - (rec.seenN || 0)) : 0);
 
 // Whether a post shows in the feed: true, false, or 'ai' (hidden for being made with AI).
+// Posts by people who aren't your friends show when you let them (Settings).
 function shows(rec) {
   const p = rec.p, by = p.by;
   if (by === me()) return true;
   if (rec.hide || H.blocked(by) || P.mute.includes(by)) return false;
-  if (!H.isFriend(by) && (p.aud !== 'fof' || !H.pref('fof') || !rec.has.some(H.isFriend))) return false;
+  if (!H.isFriend(by) && (p.aud === 'friends' || !H.pref('fof') || !rec.has.some(H.isFriend) || hopOf(rec) > reachOf(p))) return false;
   if (p.ai && !H.pref('ai')) return 'ai';
   return true;
 }
 export const visible = id => !!P.posts[id] && shows(P.posts[id]) === true;
-// Who brought a friend of a friend's post: the friend shown as "Friend of …".
+// Who brought a post by someone who isn't your friend: the friend shown as "Friend of …" or "Via …".
 export const via = rec => rec.has.find(H.isFriend) || '';
+// How many steps away its author is (0: yours, 1: a friend's), and how far the post may go.
+export const steps = rec => hopOf(rec);
+export const reach = p => reachOf(p);
 
 // New posts (and your own with new likes or comments): the number on the Posts button.
 export function unseen() {
@@ -738,9 +793,10 @@ export function forget() { T = freshTaste(); save(); changed('taste'); }
 function score(rec, t, rate) {
   const p = rec.p, by = p.by, mine = by === me(), friend = !mine && H.isFriend(by);
   const pw = Math.log1p(weight(own(T.ppl, by), t));
+  // Someone you don't know: a little less for each step past friends of friends.
   const close = mine ? 0.9
     : friend ? 1 + 0.45 * pw + 1.1 * H.chat(by)
-      : 0.55 + 0.3 * pw + 0.25 * Math.max(0, ...rec.has.filter(H.isFriend).map(H.chat));
+      : (0.55 + 0.3 * pw + 0.25 * Math.max(0, ...rec.has.filter(H.isFriend).map(H.chat))) * Math.pow(0.85, hopOf(rec) - 2);
   let iw = 0;
   for (const [w, m] of tokens(p.text)) iw += m * Math.log1p(weight(own(T.words, w), t));
   const interest = 1 + Math.min(1.5, 0.35 * iw);
@@ -755,7 +811,7 @@ function score(rec, t, rate) {
 }
 
 // Top first, but never three in a row from one person, and every fifth place
-// goes to a friend of a friend's new post, when there is one.
+// goes to a new post by someone who isn't your friend yet, when there is one.
 const newFace = r => r.p.by !== me() && !H.isFriend(r.p.by) && !r.seen;
 function mix(items) {
   items.sort((a, b) => b.s - a.s);

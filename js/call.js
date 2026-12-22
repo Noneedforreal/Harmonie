@@ -640,6 +640,7 @@ async function relayStep() {
   if (vt && !grab) grab = new M.Grabber();
   grab?.use(vt);
   const can = await M.opus();
+  if (!call.conv) return; // the call ended while that was being checked
   cap?.codec(can.enc && to.every(pid => theirOpus.get(pid)));
   // A packet every 200 ms, less often with more people to send to (the
   // server takes about ten messages a second), and once a second with
@@ -650,7 +651,7 @@ async function relayStep() {
   sentAt = now;
   const a = cap?.take() || null;
   const room = net.mediaRoom() - 400 - (a ? a.d.length + 8 * (a.l?.length || 0) : 0);
-  const p = vt && room > 2000 ? await grab.grab(Math.min(room, 7000), !!call.scr) : null;
+  const p = vt && room > 2000 && grab ? await grab.grab(Math.min(room, 7000), !!call.scr) : null;
   if (!call.conv) return;
   const bytes = pack({ v: 1, cv: call.conv, q: ++outQ, o: can.dec ? 1 : 0, a, p });
   for (const pid of to) net.sendMedia(pid, bytes);

@@ -1,35 +1,46 @@
 // Posts streak: how many days in a row you've posted, the pop-ups that cheer
-// you on, and the limits that grow with your streak (emojis and words in a
-// post). Every post earns pop-ups: the more it shares (more words, a photo, a
-// video), the more of them. It all stays on this device, in your settings, so
-// it goes with your backups and when you move to another device. Friends
-// don't see it.
+// you on, and what grows with your streak: the emojis and words a post can
+// have, and the texts and minutes of calls each post gives you. Sending a
+// message uses a text and calls use call time, so when they run out, a post
+// gets you more. Every post earns pop-ups too: the more it shares (more words,
+// a photo, a video), the more of them. It all stays on this device, in your
+// settings, so it goes with your backups and when you move to another device.
+// Friends don't see it.
 //
-// To change the rewards: LEVELS (the limits at each streak length) and
-// rewards() (the pop-ups a post earns).
+// To change the rewards: LEVELS (the limits and gifts at each streak length),
+// WELCOME (what a new account starts with) and rewards() (the pop-ups a post
+// earns).
 
 import { esc, icon, sheet, closeSheet, tone } from './ui.js';
 
-let A = { get: () => null, set: () => {}, compose: () => {}, fx: () => true, play: () => {}, sounds: () => false, mine: () => [] };
+let A = { get: () => null, set: () => {}, compose: () => {}, post: () => {}, fx: () => true, play: () => {}, sounds: () => false, mine: () => [] };
 export function init(hooks) { A = { ...A, ...hooks }; }
 
 /* ---------- the limits, growing with the streak ---------- */
 
-// From each streak length on: the most emojis and words in a post (0: no limit).
+// From each streak length on: the most emojis and words in a post, and the
+// texts and minutes of calls each post gives you (0: no limit, nothing counted).
 export const LEVELS = [
-  { at: 0, name: 'Spark', emojis: 10, words: 50 },
-  { at: 3, name: 'Flame', emojis: 15, words: 80 },
-  { at: 7, name: 'Blaze', emojis: 25, words: 120 },
-  { at: 14, name: 'Bonfire', emojis: 40, words: 200 },
-  { at: 30, name: 'Wildfire', emojis: 60, words: 300 },
-  { at: 100, name: 'Legend', emojis: 0, words: 0 },
+  { at: 0, name: 'Spark', emojis: 10, words: 50, texts: 25, mins: 10 },
+  { at: 3, name: 'Flame', emojis: 15, words: 80, texts: 40, mins: 15 },
+  { at: 7, name: 'Blaze', emojis: 25, words: 120, texts: 60, mins: 25 },
+  { at: 14, name: 'Bonfire', emojis: 40, words: 200, texts: 100, mins: 40 },
+  { at: 30, name: 'Wildfire', emojis: 60, words: 300, texts: 150, mins: 60 },
+  { at: 100, name: 'Legend', emojis: 0, words: 0, texts: 0, mins: 0 },
 ];
+// What a new account starts with, before its first post, and how many posts a
+// day give texts and call time (more posts than that are fine, they just don't).
+export const WELCOME = { texts: 50, mins: 20 };
+export const GIFTS_A_DAY = 10;
 export const levelOf = n => LEVELS.filter(l => l.at <= n).at(-1);
 const nextOf = n => LEVELS.find(l => l.at > n) || null;
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const limitText = l => (!l.emojis && !l.words ? 'no limits on emojis or words'
   : `${l.emojis ? `${l.emojis} emojis` : 'any number of emojis'} and ${l.words ? `${l.words} words` : 'any number of words'}`);
 const limitShort = l => (!l.emojis && !l.words ? 'No limits' : `${l.emojis ? `${l.emojis} emojis` : 'Any emojis'} · ${l.words ? `${l.words} words` : 'any words'}`);
+// What each post gives at a level: "25 texts and 10 minutes of calls".
+const giftText = l => (l.texts ? `${l.texts} texts and ${plural(l.mins, 'minute')} of calls` : 'unlimited texts and calls');
+const giftShort = l => (l.texts ? `+${l.texts} texts · +${l.mins} min` : 'Unlimited texts and calls');
 
 /* ---------- counting ---------- */
 
@@ -71,15 +82,31 @@ const dateOf = k => { const [y, m, d] = k.split('-').map(Number); return new Dat
 export const between = (a, b) => Math.round((dateOf(b) - dateOf(a)) / 864e5);
 
 // What's kept: n days in a row up to the last day you posted, your best, the
-// days you posted lately (for the calendar), and which reminders were shown.
+// days you posted lately (for the calendar), which reminders were shown, and
+// the bank: texts and seconds of calls left (below 0 after a deleted post
+// took back more than was left), and what each recent post of yours gave, to
+// take it back if you delete the post.
 const int = x => (Number.isSafeInteger(x) && x > 0 ? Math.min(x, 1e6) : 0);
 const day = x => (typeof x === 'string' && DAY.test(x) ? x : '');
+const whole = x => (Number.isFinite(x) ? Math.max(-1e7, Math.min(1e7, Math.round(x))) : 0);
+const POST_ID = /^[a-z2-7]{16}$/, GIFTS = 300;
+function cleanBank(b) {
+  if (!b || typeof b !== 'object') return { t: WELCOME.texts, s: WELCOME.mins * 60, g: {}, hi: 0 };
+  const g = {};
+  if (b.g && typeof b.g === 'object') {
+    for (const [id, v] of Object.entries(b.g).slice(-GIFTS)) {
+      if (POST_ID.test(id) && Array.isArray(v)) g[id] = [Math.max(0, whole(v[0])), Math.max(0, whole(v[1])), Number.isFinite(v[2]) && v[2] > 0 ? Math.round(v[2]) : 0];
+    }
+  }
+  return { t: whole(b.t), s: whole(b.s), g, hi: b.hi ? 1 : 0 };
+}
 function load() {
   const o = A.get();
   const s = o && typeof o === 'object' ? o : {};
   return {
     n: int(s.n), best: int(s.best), last: day(s.last), told: day(s.told), late: day(s.late), ended: day(s.ended),
     days: Array.isArray(s.days) ? [...new Set(s.days.filter(day))].sort().slice(-60) : [],
+    bank: cleanBank(s.bank),
   };
 }
 const store = s => A.set({ ...s });
@@ -88,7 +115,7 @@ const store = s => A.set({ ...s });
 export function start() {
   if (A.get()) return;
   const days = [...new Set((A.mine() || []).filter(Number.isFinite).map(t => dayOf(t)))].sort().slice(-60);
-  const s = { n: 0, best: 0, last: '', told: '', late: '', ended: '', days };
+  const s = { n: 0, best: 0, last: '', told: '', late: '', ended: '', days, bank: cleanBank(null) };
   let run = 0;
   days.forEach((d, i) => { run = i && between(days[i - 1], d) === 1 ? run + 1 : 1; s.best = Math.max(s.best, run); });
   if (days.length) Object.assign(s, { n: run, last: days.at(-1), ended: days.at(-1) }); // an old streak doesn't "end" today
@@ -118,6 +145,97 @@ export function record(t = Date.now()) {
   return { first: true, n, up: b.at > a.at ? b : null, again: !was && gap !== Infinity }; // again: you had posted before
 }
 
+/* ---------- texts and call time ---------- */
+
+// Every message you send uses a text, and every second you're in a call with
+// someone uses call time. Each post gives more of both: how much depends on
+// your streak (LEVELS), and a Legend has no limits at all. Deleting a post
+// takes back what it gave, even if it's been used: then you're behind until
+// your next post. Call time is written down every few seconds, not each one.
+export const unlimited = (n = current().n) => !levelOf(n).texts;
+// What a post gives you now: { texts, mins } (0 for a Legend: there's no limit).
+export const earn = (n = current().n) => { const l = levelOf(n); return { texts: l.texts, mins: l.mins }; };
+let owed = 0, owedT = 0;
+// Texts and seconds of calls left, or Infinity for both (a Legend).
+export function left() {
+  if (unlimited()) return { texts: Infinity, secs: Infinity };
+  const b = load().bank;
+  return { texts: b.t, secs: b.s - owed };
+}
+// What the next post gives: { texts, mins }, all 0 once today's posts have given all they can.
+export const nextGift = () => (giftsToday() >= GIFTS_A_DAY ? { texts: 0, mins: 0 } : earn());
+// Whether there are n texts to send (posting: with what a post about to go out gives).
+export const canText = (n = 1, posting = false) => unlimited() || load().bank.t + (posting ? nextGift().texts : 0) >= n;
+export function spendTexts(n = 1) {
+  if (unlimited() || n <= 0) return;
+  const s = load();
+  s.bank.t -= n;
+  const first = !s.bank.hi;
+  s.bank.hi = 1;
+  store(s);
+  if (first) hello();
+}
+export const canCall = () => left().secs > 0;
+// A second (or more) in a call: what's left after it.
+export function spendCall(secs = 1) {
+  if (unlimited()) return Infinity;
+  owed += secs;
+  if (!owedT) owedT = setTimeout(flushCall, 5000);
+  return left().secs;
+}
+export function flushCall() {
+  clearTimeout(owedT);
+  owedT = 0;
+  if (!owed) return;
+  const s = load();
+  s.bank.s -= owed;
+  owed = 0;
+  store(s);
+}
+// How many of today's posts gave texts and call time.
+export function giftsToday(t = Date.now()) {
+  const today = dayOf(t);
+  return Object.values(load().bank.g).filter(g => g[2] && dayOf(g[2]) === today).length;
+}
+// A post went out: what it gives goes in the bank (and is noted, to take back).
+// Null for a Legend (no limits), 0 once today's posts have given all they can.
+function give(id, n) {
+  const l = levelOf(n);
+  if (!l.texts) return null;
+  if (giftsToday() >= GIFTS_A_DAY) return 0;
+  flushCall();
+  const s = load();
+  s.bank.t += l.texts;
+  s.bank.s += l.mins * 60;
+  if (id && POST_ID.test(id)) {
+    s.bank.g[id] = [l.texts, l.mins * 60, Date.now()];
+    const ids = Object.keys(s.bank.g);
+    for (const old of ids.slice(0, Math.max(0, ids.length - GIFTS))) delete s.bank.g[old];
+  }
+  store(s);
+  return l;
+}
+// A post of yours was deleted: what it gave goes back. Null if it gave nothing.
+export function takeBack(id) {
+  flushCall();
+  const s = load(), g = s.bank.g[id];
+  if (!g) return null;
+  delete s.bank.g[id];
+  s.bank.t -= g[0];
+  s.bank.s -= g[1];
+  store(s);
+  pop({ size: 'small', big: emo('↩️'), title: `−${g[0]} texts · −${Math.round(g[1] / 60)} min`, text: 'Deleting a post takes back the texts and call time it gave.', ms: 4200 });
+  return { texts: g[0], mins: Math.round(g[1] / 60) };
+}
+// "24 texts · 18 min of calls", for the Posts page and the streak sheet.
+export function bankText() {
+  const l = left();
+  if (l.texts === Infinity) return 'Unlimited texts and calls';
+  return `${plural(Math.max(0, l.texts), 'text')} · ${Math.max(0, Math.floor(l.secs / 60))} min of calls`;
+}
+// "4:05": minutes and seconds.
+export const clock = secs => { const t = Math.max(0, Math.ceil(secs)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+
 /* ---------- the flame ---------- */
 
 const OUTER = 'M12 2c.9 3.2 3.6 5.1 5.2 7.6 1.2 1.8 1.8 3.5 1.8 5.3A7 7 0 0 1 5 14.9c0-2.5 1.1-4.5 2.7-6 .2 1.7.9 2.9 2.1 3.5C9.4 8.6 10.3 5.1 12 2z';
@@ -139,7 +257,7 @@ export function bar() {
   const c = current();
   const words = c.n ? `<b>${c.n}-day streak</b><span>${c.done ? 'You posted today. See you tomorrow!' : 'Post today to keep it going.'}</span>`
     : '<b>Start a streak</b><span>Post today, then every day: your limits grow with it.</span>';
-  return `<button type="button" class="pstreak ${state(c)}" data-pstreak>${flame(state(c))}<span class="tx">${words}</span>${icon('fwd')}</button>`;
+  return `<button type="button" class="pstreak ${state(c)}" data-pstreak>${flame(state(c))}<span class="tx">${words}<small class="pbank">${icon('chat')}${esc(bankText())}</small></span>${icon('fwd')}</button>`;
 }
 // A small flame with the number (on the home screen and when writing a post).
 export function chip() {
@@ -164,7 +282,7 @@ function show(o) {
   if (!o) return;
   hide(true);
   const el = document.createElement('div');
-  el.className = `spop ${o.size || 'mid'}${o.where === 'top' ? ' at-top' : ''}`;
+  el.className = `spop ${o.size || 'mid'}${o.where === 'top' ? ' at-top' : ''}${o.thru ? ' thru' : ''}`;
   el.setAttribute('role', 'status');
   el.innerHTML = `<div class="spop-c">${o.big ? `<div class="spop-big">${o.big}</div>` : ''}<div class="spop-t"><b>${esc(o.title)}</b>${o.text ? `<span>${esc(o.text)}</span>` : ''}</div>`
     + `${o.action ? `<button type="button" class="btn sm primary">${esc(o.action)}</button>` : ''}</div>`;
@@ -193,6 +311,47 @@ function ding(kind) {
   } catch {}
 }
 
+// Texts and calls. Each pop-up's button writes a post right there (A.post).
+const behind = n => `You’re ${plural(-n, 'text')} behind: a deleted post took them back.`;
+// o.note: a post or an answer is free to send, the message with it isn't.
+// o.camera: 'off' (Post is off: posting it too gives more) or 'on' (it's on, still short).
+// o.action: the button (null: none), with o.onAction; by default, New post.
+export function outOfTexts(need = 1, o = {}) {
+  const l = left(), e = nextGift(), has = Math.max(0, l.texts);
+  const title = has > 0 ? `Only ${plural(has, 'text')} left` : 'Out of texts!';
+  const more = e.texts ? `post something to get ${e.texts} more` : `posts give more again tomorrow (that’s ${GIFTS_A_DAY} today)`;
+  const why = o.note ? `Sending is free, but a message with it uses a text for each chat (${need}). Send it without one, or ${more}.`
+    : o.camera === 'off' && e.texts ? `Sending it to ${plural(need, 'chat')} uses ${plural(need, 'text')}. Post it too, and you get ${e.texts} more.`
+    : o.camera ? `Sending it to ${plural(need, 'chat')} uses ${plural(need, 'text')}. ${e.texts ? `Posting it gives ${e.texts}, so that’s ${plural(has + e.texts, 'chat')} at most.` : `You can send it to ${plural(has, 'chat')} today.`}`
+    : `${l.texts < 0 ? behind(l.texts) + ' ' : has > 0 ? `This needs ${need}. ` : ''}${e.texts ? `Post something to get ${e.texts} more texts and ${e.mins} more minutes of calls.` : `Posts give more again tomorrow: that’s ${GIFTS_A_DAY} posts today.`}`;
+  const act = o.action === null || (!e.texts && !o.onAction) || (o.camera === 'off' && !e.texts) ? {} : { action: o.action || 'New post', onAction: o.onAction || A.post };
+  pop({ big: emo('💬'), title, text: why, ...act, ms: 7000, ding: 'pop' });
+}
+// With today's gifts used up, there's no button: posts give more again tomorrow.
+const postFor = what => { const e = nextGift(); return e.texts ? { line: `Post something ${what(e)}.`, action: 'New post', onAction: A.post } : { line: `Posts give more again tomorrow (that’s ${GIFTS_A_DAY} today).` }; };
+export function outOfCalls() {
+  const p = postFor(e => `to get ${e.mins} more minutes of calls and ${e.texts} texts`);
+  pop({ big: emo('📞'), title: 'Out of call time!', text: p.line, action: p.action, onAction: p.onAction, ms: 7000, ding: 'pop' });
+}
+// During a call: a word near the end, at the end (a minute to post or say goodbye), and after.
+export function callLow(secs) {
+  const p = postFor(e => `to keep talking: ${e.mins} more minutes`);
+  pop({ where: 'top', big: emo('⏳'), title: `${clock(secs)} of call time left`, text: p.line, action: p.action, onAction: p.onAction, ms: 6000, ding: 'pop' });
+}
+export function callOut(grace) {
+  const p = postFor(() => 'to keep talking');
+  pop({ where: 'top', big: emo('⏰'), title: 'Out of call time!', text: `The call ends for you in ${plural(Math.round(grace / 60), 'minute')}. ${p.line}`, action: p.action, onAction: p.onAction, ms: 8000, ding: 'pop' });
+}
+export function callEnded() {
+  const p = postFor(e => `to get ${e.mins} more minutes, then call back`);
+  pop({ big: emo('📞'), title: 'Your call time ran out', text: p.line, action: p.action, onAction: p.onAction, ms: 8000, ding: 'pop' });
+}
+// The first message you send: how texts work now.
+function hello() {
+  const l = left(), e = earn();
+  pop({ where: 'top', thru: true, big: emo('💬'), title: 'Each message uses a text', text: `You have ${plural(Math.max(0, l.texts), 'text')} left. Each post gives you ${e.texts} more, and minutes of calls too.`, ms: 6500 });
+}
+
 // Writing a post, and over a limit: a friendly word about it.
 const FUN = {
   emojis: [['🎉', 'Emoji party!'], ['🌈', 'So colorful!'], ['😄', 'So many feelings!']],
@@ -206,18 +365,24 @@ export function limitPop(kind, n = current().n) {
   pop({ where: 'top', big: emo(e), title, text: `${most} is the most in a post for now.${more}`, ms: 4600, ding: 'pop' });
 }
 
-// After a post: the day's streak pop-up (the first post of the day), then the
-// post's own: the more it shares, the more pop-ups.
-export function posted({ text = '', pics = 0, video = false } = {}) {
-  const r = record();
-  const list = [...(r.first ? [streakPop(r)] : []), ...rewards({ w: words(text), pics, video })];
+// After a post: the day's streak pop-up (the first post of the day), what the
+// post gave (texts and call time), then the post's own: the more it shares,
+// the more pop-ups.
+export function posted({ id = '', text = '', pics = 0, video = false } = {}) {
+  const r = record(), got = give(id, r.n);
+  const gift = got ? [{ size: 'mid', ms: 2600, ding: 'pop', big: emo('🎁'), title: giftShort(got), text: `For messages and calls. ${nextOf(r.n)?.texts ? 'A longer streak gives more for each post.' : ''}`.trim() }]
+    : got === 0 ? [{ size: 'small', ms: 3200, big: emo('🎁'), title: `That’s ${GIFTS_A_DAY} posts today`, text: 'Posts give texts and call time again tomorrow.' }] : [];
+  const list = [...(r.first ? [streakPop(r)] : []), ...gift, ...rewards({ w: words(text), pics, video })];
   pops(list);
-  return { ...r, pops: list.length };
+  return { ...r, gift: got ? { texts: got.texts, mins: got.mins } : null, pops: list.length };
 }
 function streakPop(r) {
   const n = r.n, big = `<span class="spop-fl">${flame('on', true)}<b>${n}</b></span>`;
-  if (r.up) return { size: 'big', big, title: `${n} days in a row! 🎉`, text: `You unlocked ${limitText(r.up)} in a post. You’re a ${r.up.name} now!`, fx: 'confetti', ding: 'up', ms: 4600 };
-  const nx = nextOf(n), to = nx ? ` ${plural(nx.at - n, 'more day')} to unlock ${limitText(nx)}.` : '';
+  if (r.up) {
+    const what = r.up.texts ? `You unlocked ${limitText(r.up)} in a post, and each post gives ${giftText(r.up)}.` : 'You unlocked no limits at all: posts, texts and calls.';
+    return { size: 'big', big, title: `${n} days in a row! 🎉`, text: `${what} You’re a ${r.up.name} now!`, fx: 'confetti', ding: 'up', ms: 5200 };
+  }
+  const nx = nextOf(n), to = nx ? ` ${plural(nx.at - n, 'more day')} to unlock ${nx.texts ? `${limitText(nx)}, and ${nx.texts} texts a post` : 'no limits at all'}.` : '';
   if (n === 1) return { size: 'big', big, title: r.again ? 'A new streak begins!' : 'Your streak begins!', text: `Post again tomorrow to make it 2.${to}`, fx: 'streak', ding: 'day', ms: 4200 };
   return { size: 'big', big, title: `Day ${n}! Your streak is on 🔥`, text: `Come back tomorrow to make it ${n + 1}.${to}`, fx: 'streak', ding: 'day', ms: 4200 };
 }
@@ -241,7 +406,7 @@ export function check(t = Date.now()) {
   if (c.gone) {
     store({ ...s, ended: s.last });
     return pop({ big: `<span class="spop-fl">${flame('off', true)}</span>`, title: `Your ${c.gone}-day streak ended`,
-      text: `Posts are back to ${limitText(LEVELS[0])}. Post today to start a new one!`, action: 'New post', onAction: A.compose, ms: 7000 });
+      text: `Posts are back to ${limitText(LEVELS[0])}, and each gives ${giftText(LEVELS[0])}. Post today to start a new one!`, action: 'New post', onAction: A.compose, ms: 7000 });
   }
   if (!c.risk) return;
   const left = Math.max(1, Math.ceil((dateOf(c.today).setDate(dateOf(c.today).getDate() + 1) - t) / 36e5));
@@ -271,12 +436,14 @@ export function open() {
       <div><h2>${c.n ? `${c.n}-day streak` : 'No streak yet'}</h2><p>${esc(status)}</p></div></div>
     <ol class="st-days" aria-label="The last two weeks">${strip}</ol>
     <p class="fine st-best">Best streak: ${plural(c.best, 'day')}. You’re a ${lv.name}${c.next ? `: ${plural(c.next.at - c.n, 'more day')} to ${c.next.name}` : ''}.</p>
-    <h3>Your limits grow with your streak</h3>
+    <h3>Texts and calls</h3>
+    <div class="st-bank">${icon('chat')}<span><b>${esc(bankText())}</b><small>${lv.texts ? `Each message uses a text, and calls use call time. Each post gives you ${esc(giftText(lv))} (up to ${GIFTS_A_DAY} posts a day). Deleting a post takes them back.` : 'You’re a Legend: no limits on texts or calls.'}</small></span></div>
+    <h3>What grows with your streak</h3>
     <ol class="st-levels">${LEVELS.map(l => `<li class="${l.at <= c.n ? 'got' : ''}${l === lv ? ' now' : ''}">
-      <span class="st-at">${l.at ? `Day ${l.at}` : 'Start'}</span><b>${l.name}</b><span class="st-lim">${limitShort(l)}</span>${icon(l.at <= c.n ? 'check' : 'lock')}</li>`).join('')}</ol>
+      <span class="st-at">${l.at ? `Day ${l.at}` : 'Start'}</span><b>${l.name}</b><span class="st-lim">${limitShort(l)}<small>${esc(giftShort(l))}${l.texts ? ' a post' : ''}</small></span>${icon(l.at <= c.n ? 'check' : 'lock')}</li>`).join('')}</ol>
     <h3>Bonus pop-ups</h3>
     <p class="st-p">Every post gets a pop-up. Share more and you get more: a photo or a video, a post with the details (10 words or more, the most with 25), and both together.</p>
-    <p class="fine block">Post at least once a day (words, a photo or a video) to keep your streak. Miss a day and it starts again from 1, and so do your limits. Your streak stays on this device and in your backups. Friends don’t see it.</p>
+    <p class="fine block">Post at least once a day (words, a photo or a video) to keep your streak. Miss a day and it starts again from 1, and so do your limits and what each post gives. Texts and call time you have stay yours. Your streak stays on this device and in your backups. Friends don’t see it.</p>
     <div class="actions">${c.done ? '' : '<button type="button" class="btn" data-snew>New post</button>'}<button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'streaksheet' });
   el.querySelector('[data-snew]')?.addEventListener('click', () => { closeSheet(); A.compose(); });
   return el;

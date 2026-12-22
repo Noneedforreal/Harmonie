@@ -256,7 +256,7 @@ export async function open(o = {}) {
     el, q, view, painter, back: document.activeElement,
     filters: FILTERS.filter(f => painter?.ok(f)), fi: 0, facing: 'user', flash: false,
     mode: 'live', stream: null, video: q('.cam-src'), crop: [0, 0, 1, 1], mirror: true,
-    from: o.to || '', to: new Set(o.to && o.to !== 'post' ? [o.to] : []), post: o.to === 'post', shot: null, clip: null, raf: 0,
+    from: o.to || '', to: new Set(o.to && o.to !== 'post' ? [o.to] : []), post: o.to === 'post', stay: !!o.stay, shot: null, clip: null, raf: 0,
   };
   // Safari only plays a video it thinks someone can see: so the camera's own
   // video is in the page, full size, under the picture drawn from it.
@@ -624,10 +624,15 @@ async function send() {
     if (c.post && streak.over(text).any) return;
     const file = new File([m.blob], `harmonie-${m.kind}-${stamp()}.${ext(m.type)}`, { type: m.type });
     const to = [...c.to], from = c.from, posting = c.post, ai = m.kind === 'photo' ? c.shot?.ai || '' : '';
+    // Each chat it goes to uses a text (js/streak.js). Short of texts: posting it too gives more.
+    if (to.length && !A.canText(to.length, posting)) {
+      A.noTexts(to.length, posting ? null : () => { if (C === c) { c.post = true; sync(); } });
+      return;
+    }
     close();
     for (const id of to) await A.send(id, file, text, m);
     const postId = posting ? await A.post(m, text, ai) : '';
-    A.done({ to, postId, from });
+    A.done({ to, postId, from, stay: c.stay });
   } catch (e) {
     console.warn(e);
     toast('That didn’t work. Try again.');

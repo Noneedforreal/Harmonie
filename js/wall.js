@@ -34,8 +34,21 @@ const steps = () => `<ol class="steps3">
     <li><b>Tap Post</b></li>
   </ol>`;
 // Who can see a post, as a small icon (words don't fit next to a name on phones).
-const audIcon = aud => { const t = aud === 'friends' ? 'Only friends can see it' : 'Friends of friends can see it'; return `<span class="paud" role="img" aria-label="${t}" title="${t}">${icon(aud === 'friends' ? 'user' : 'users')}</span>`; };
-const whoSees = 'Your friends see it, and their friends too, unless you choose Only friends.';
+// Who can see a post: only friends, friends of friends, or people up to 7 steps away.
+const AUD = {
+  far: { icon: 'globe', label: 'Up to 7 steps', line: 'Your friends pass it on to their friends, and they to theirs, up to 7 steps away from you.' },
+  fof: { icon: 'users', label: 'Friends of friends', line: 'Your friends and their friends can see this post.' },
+  friends: { icon: 'user', label: 'Only friends', line: 'Only your friends can see this post.' },
+};
+const audOf = p => { const r = posts.reach(p); return r === 1 ? 'friends' : r === 2 ? 'fof' : 'far'; };
+const audIcon = p => {
+  const r = posts.reach(p), t = r === 1 ? 'Only friends can see it' : r === 2 ? 'Friends of friends can see it' : `People up to ${r} steps away can see it`;
+  return `<span class="paud" role="img" aria-label="${t}" title="${t}">${icon(AUD[audOf(p)].icon)}</span>`;
+};
+const whoSees = 'Your posts go to your friends, and on to their friends, up to 7 steps away, unless you choose Friends of friends or Only friends.';
+// The choice of who sees a new post: up to 7 steps away unless you chose otherwise
+// (until version 18, friends of friends was the most a post could go).
+const audPref = () => { const v = A.pref('postAud'); return v === 'friends' || v === 'fof' ? v : 'far'; };
 
 // Opens the page, or starts it over: the feed in a new order, from the top.
 // o.first: a post to put first (yours, just posted). o.keep: stay where you were.
@@ -63,7 +76,7 @@ export function show(o = {}) {
 
 function empty() {
   if (!A.hasFriends()) return `<div class="pempty"><h2>Posts from your friends show up here</h2>
-    <p>Only your friends and their friends can see what you post. Add a friend to get started.</p>
+    <p>What you post goes to your friends, and from them on to their friends. Add a friend to get started.</p>
     <button type="button" class="btn primary" data-act="add">${icon('userPlus')}Add a friend</button></div>`;
   return `<div class="pempty"><h2>No posts yet</h2><p>Be the first! It takes three taps:</p>${steps()}
     <p class="fine">${esc(whoSees)}</p>
@@ -94,13 +107,13 @@ function grow(n = 10) {
 
 function card(rec) {
   const p = rec.p, mine = p.by === A.me(), w = A.who(p.by, p.name, p.color);
-  const via = !mine && !w.friend ? posts.via(rec) : '';
+  const via = !mine && !w.friend ? posts.via(rec) : '', far = via ? posts.steps(rec) : 0;
   const long = p.text.length > 360 || (p.text.match(/\n/g) || []).length > 6, clip = long && !W.more.has(p.id);
   return `<article class="post" data-post="${p.id}">
     <header class="ph">
       ${avatar(w.c, 42)}
       <div class="pwho"><b>${esc(w.name)}</b>
-        <small>${via ? `Friend of ${esc(A.who(via).first)} · ` : ''}<time data-at="${p.at}">${esc(ago(p.at))}</time> · ${audIcon(p.aud)}</small></div>
+        <small>${via ? (far > 2 ? `${far} steps away, via ${esc(A.who(via).first)} · ` : `Friend of ${esc(A.who(via).first)} · `) : ''}<time data-at="${p.at}">${esc(ago(p.at))}</time> · ${audIcon(p)}</small></div>
       ${p.ai ? `<span class="aitag" title="Made with AI">${icon('sparkle')}AI</span>` : ''}
       <button type="button" class="ib sm" data-pm="${p.id}" aria-label="More for this post">${icon('more')}</button>
     </header>
@@ -173,7 +186,7 @@ function foot(rec) {
 
 function comment(rec, c) {
   const w = A.who(c.by, c.name), mine = c.by === A.me(), close = mine || w.friend;
-  return `<li><b class="${close ? '' : 'fof'}"${close ? '' : ' title="A friend of a friend"'}>${esc(w.name)}</b> <span class="ct">${markup(c.text)}</span>
+  return `<li><b class="${close ? '' : 'fof'}"${close ? '' : ' title="Not your friend yet"'}>${esc(w.name)}</b> <span class="ct">${markup(c.text)}</span>
     <small><time data-at="${c.at}">${esc(ago(c.at))}</time>${mine || rec.p.by === A.me() ? ` · <button type="button" class="link" data-pcdel="${rec.p.id}" data-c="${c.id}">Delete</button>` : ''}</small></li>`;
 }
 
@@ -232,7 +245,7 @@ function postMenu(id, anchor) {
   if (by === A.me()) {
     return menu(anchor, [{
       label: 'Delete post', icon: 'trash', danger: true,
-      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it.', 'Delete', () => posts.remove(id)),
+      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it. The texts and call time it gave you go too.', 'Delete', () => { posts.remove(id); A.deleted(id); }),
     }], { align: 'right' });
   }
   menu(anchor, [
@@ -248,7 +261,7 @@ function likers(id) {
   const v = posts.view(rec);
   sheet(`<h2>Liked by</h2><div class="plikes">${v.likers.map(a => {
     const w = A.who(a.by, a.name);
-    return `<div class="pick">${avatar(w.c, 38)}<span class="tx"><b>${esc(w.name)}</b><small>${a.by === A.me() ? 'You' : w.friend ? 'Your friend' : 'A friend of a friend'}</small></span></div>`;
+    return `<div class="pick">${avatar(w.c, 38)}<span class="tx"><b>${esc(w.name)}</b><small>${a.by === A.me() ? 'You' : w.friend ? 'Your friend' : 'Not your friend yet'}</small></span></div>`;
   }).join('')}</div><div class="actions"><button class="btn" data-close>Close</button></div>`, { cls: 'likers' });
 }
 
@@ -262,12 +275,15 @@ function sendSheet(id) {
       <div class="sendto">${can.map(f => `<button type="button" class="sto" data-sto="${f.id}" aria-pressed="false">${f.av}<span class="nm">${esc(f.name)}</span><span class="ck">${icon('check')}</span></button>`).join('')}</div>
       <input class="input" id="psNote" maxlength="500" placeholder="Add a message (if you like)" aria-label="Message" enterkeyhint="send">
       <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="psGo" disabled>${icon('send')}<span>Send</span></button></div>`
-    : `<p>${all.length ? `${esc(A.who(rec.p.by, rec.p.name).first)} shares this post only with their own friends, so it can’t be sent on.` : 'Add a friend first, then you can send them posts.'}</p>
+    : `<p>${!all.length ? 'Add a friend first, then you can send them posts.' : all.every(f => f.id === rec.p.by) ? 'Add another friend, then you can send them posts.' : rec.p.aud === 'friends' ? `${esc(A.who(rec.p.by, rec.p.name).first)} shares this post only with their own friends, so it can’t be sent on.`
+      : `This post has gone as far as ${esc(A.who(rec.p.by, rec.p.name).first)} chose (${posts.reach(rec.p) === 2 ? 'friends of friends' : `${posts.reach(rec.p)} steps`}), so it can’t be sent on.`}</p>
       <div class="actions"><button type="button" class="btn primary" data-close>OK</button></div>`}`, { cls: 'psend' });
   const go = el.querySelector('#psGo');
   const send = () => {
     if (!pick.size) return;
     const note = el.querySelector('#psNote').value.trim();
+    // Sending a post is free; a message with it uses a text for each chat.
+    if (note && !A.canText(pick.size)) return A.noTexts(pick.size);
     closeSheet();
     A.sharePost([...pick], id, note);
   };
@@ -411,14 +427,14 @@ function tick() {
 
 const swHtml = (id, label, note) => `<label class="sw"><span>${label}<small>${esc(note)}</small></span><input type="checkbox" id="${id}"><i></i></label>`;
 
-export function compose() {
-  const st = { pics: [], aud: A.pref('postAud') === 'friends' ? 'friends' : 'fof', busy: false, done: false };
+// o.stay: written from a chat or a call, so after posting you stay there.
+export function compose(o = {}) {
+  const st = { pics: [], aud: audPref(), busy: false, done: false };
   const el = sheet(`
     <div class="pc-h"><h2>New post</h2>${streak.chip()}</div>
     <div class="pc-who">${avatar(A.meC(), 40)}
-      <div class="seg" role="radiogroup" aria-label="Who can see it" data-seg="aud">
-        <button type="button" role="radio" data-v="fof" aria-checked="${st.aud === 'fof'}">${icon('users')}Friends of friends</button>
-        <button type="button" role="radio" data-v="friends" aria-checked="${st.aud === 'friends'}">${icon('user')}Only friends</button>
+      <div class="seg three" role="radiogroup" aria-label="Who can see it" data-seg="aud">
+        ${Object.entries(AUD).map(([v, a]) => `<button type="button" role="radio" data-v="${v}" aria-checked="${st.aud === v}">${icon(a.icon)}${a.label}</button>`).join('')}
       </div>
     </div>
     <textarea class="input pc-text" id="pcText" maxlength="${posts.LIMITS.text}" rows="4" placeholder="What’s new? Write something, or add a photo." aria-label="Your post">${esc(W.draft)}</textarea>
@@ -454,7 +470,7 @@ export function compose() {
     $in('#pcAddPics').hidden = st.pics.length > 0;
     $in('#pcCam').hidden = st.pics.length > 0;
     $in('#pcTools').hidden = st.pics.length > 0;
-    $in('#pcAud').innerHTML = `${icon(st.aud === 'friends' ? 'user' : 'users')}${st.aud === 'friends' ? 'Only your friends can see this post.' : 'Your friends and their friends can see this post.'}`;
+    $in('#pcAud').innerHTML = `${icon(AUD[st.aud].icon)}${AUD[st.aud].line}`;
     const marked = st.pics.find(x => x.ai);
     if (marked) ai.checked = true;
     ai.disabled = !!marked;
@@ -489,7 +505,7 @@ export function compose() {
     }
     if (b.dataset.rm) { const [x] = st.pics.splice(+b.dataset.rm, 1); URL.revokeObjectURL(x.url); return sync(); }
     if (b.dataset.x === 'pic') return $in('#pcFile').click();
-    if (b.dataset.x === 'cam') { W.draft = ta.value; closeSheet(); return A.camera(); }
+    if (b.dataset.x === 'cam') { W.draft = ta.value; closeSheet(); return A.camera({ stay: o.stay }); }
     if (b.dataset.x === 'post') {
       if (lim().any) return sync();
       st.busy = true;
@@ -501,7 +517,7 @@ export function compose() {
         A.setPref('postAud', st.aud);
         A.setPref('postTip', true);
         closeSheet();
-        A.posted(rec.p.id);
+        A.posted(rec.p.id, { stay: o.stay });
       } catch (err) {
         console.error(err);
         st.busy = false;
