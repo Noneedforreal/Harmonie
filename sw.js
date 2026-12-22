@@ -1,7 +1,7 @@
 // Keeps harmonie installable and opening offline. Always asks the network
 // first (checking with the server, never trusting the browser cache), so a new
 // version is picked up on the next load and its files always match.
-const CACHE = 'harmonie-v17';
+const CACHE = 'harmonie-v18';
 const SHELL = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js', 'js/ui.js', 'js/store.js', 'js/push.js', 'js/move.js',

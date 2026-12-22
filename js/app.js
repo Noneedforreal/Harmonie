@@ -49,7 +49,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 17;
+const VERSION = 18;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -209,6 +209,9 @@ async function main() {
   staySignedIn = await isRemembered();
   const saved = (await db.get('kv', 'settings')) || {};
   S.settings = { ...DEFAULTS, ...saved, dev: { ...DEFAULTS.dev, ...saved.dev } };
+  // Version 18: posts can go up to 7 steps away. Friends of friends was the
+  // furthest before, so whoever had it chosen has the furthest again.
+  if (!S.settings.aud18) { if (S.settings.postAud === 'fof') S.settings.postAud = 'far'; S.settings.aud18 = true; save('settings'); }
   // A new account has no news to catch up on.
   if (joined && S.settings.newsSeen === undefined) { S.settings.newsSeen = newsLatest(); save('settings'); }
   applySettings();
@@ -275,6 +278,7 @@ async function main() {
   streak.start(); // the first time: the days you already posted count
   setTimeout(streakCheck, 5000);
   setInterval(streakCheck, 60e3);
+  setInterval(callMeter, 1000);
 }
 
 /* ---------- what's new ---------- */
@@ -1469,7 +1473,9 @@ function secText(e) {
     case 'tamper': return d.what && d.what !== 'message' ? `${what} from ${who} was changed on its way to you, so harmonie threw it away.` : `A message from ${who} was changed on its way to you, so harmonie threw it away${times}.`;
     case 'mitm': return `Someone got between you and ${who}${d.what === 'call' ? ' in a call' : ''}. harmonie noticed and hung up${times}.`;
     case 'impostor': return d.like ? `Someone named “${d.what}” asked to be friends. The name looks like your friend ${dn(S.contacts[d.like]) || 'someone'}’s, but it’s a different account.` : `Someone pretended to be ${who} but couldn’t prove it, so harmonie hung up${times}.`;
-    case 'forged': return `${d.what === 'push' ? 'A notification' : d.what === 'act' ? 'A like or comment' : 'A post'}${who !== 'Someone' ? ` passed on by ${who}` : ''} wasn’t really from who it named, so harmonie dropped it${times}.`;
+    case 'forged': return d.what === 'reach'
+      ? `A post${who !== 'Someone' ? ` passed on by ${who}` : ''} had been changed to go further than its author chose, so harmonie keeps it to friends of friends${times}.`
+      : `${d.what === 'push' ? 'A notification' : d.what === 'act' ? 'A like or comment' : 'A post'}${who !== 'Someone' ? ` passed on by ${who}` : ''} wasn’t really from who it named, so harmonie dropped it${times}.`;
     case 'pw': return `${d.n} wrong password${d.n > 1 ? 's were' : ' was'} typed on this device since you last signed in, the last ${ago(d.last || e.t)}.`;
     case 'taken': return 'Your account is connected from somewhere else right now. If that isn’t you on another device, someone may have a copy of your account.';
     case 'linkflood': return `More people than usual opened your invite link: five within minutes, or fifteen in a day. If you didn’t share it with all of them, it may have been posted somewhere. To get a new one, tap Add in the bar, then “Get a new link”. Until then, anyone else who opens it is asked first, like a friend request.`;
@@ -1812,8 +1818,13 @@ async function submit() {
     paint('composer');
     return;
   }
+  if (!text.trim() && !S.tray.length) return;
+  // Each message uses a text: each photo or file is one, words alone are one.
+  const need = Math.max(1, S.tray.length);
+  if (!streak.canText(need)) { streak.outOfTexts(need); return; }
+  streak.spendTexts(need);
+  bankChanged();
   const files = S.tray.splice(0);
-  if (!text.trim() && !files.length) return;
   const reply = S.reply?.id || null;
   S.reply = null;
   ta.value = '';
@@ -2083,7 +2094,7 @@ const callHooks = {
     if (!m.has(pid)) { m.set(pid, { m: {}, since: now() }); paint('banner', 'stage', 'dock'); }
   },
   announce: (cid, inCall) => announce(cid, inCall),
-  changed: () => paint('stage', 'banner', 'dock', 'top'),
+  changed: () => { if (!rtc.call.conv) meterStop(); paint('stage', 'banner', 'dock', 'top'); },
   warn: t => toast(t),
   alert: (k, pid, d) => { if (S.contacts[pid]) guard.report(k, pid, d); },
   noMedia: (kind, e, joining, retry) => toast((joining ? 'You joined to listen only. ' : '') + mediaHelp(kind, e),
@@ -2194,7 +2205,7 @@ function dropFromCall(cid, pid) {
 function callStarted(cid, pid, since) {
   const cv = S.convs[cid];
   if (!cv || rtc.call.conv === cid) return;
-  if (S.answer?.conv === cid) { answered(); joinCall(cid, false); return; }
+  if (S.answer?.conv === cid) { answered(); joinCall(cid, false, true); return; }
   if (cv.muted) return;
   if (!since || now() - since < 60000) ring(cid, pid);
 }
@@ -2624,6 +2635,9 @@ async function quickReply(cid, q) {
   const cv = S.convs[cid];
   if (!cv) return;
   if (q === 'write') { openConv(cid); setTimeout(() => $('#text')?.focus(), 80); return; }
+  if (!streak.canText(1)) { streak.outOfTexts(1); return; }
+  streak.spendTexts(1);
+  bankChanged();
   await post(cv, { text: QUICK[+q] });
   toast(`Sent: ${QUICK[+q]}`);
 }
@@ -2635,7 +2649,7 @@ function fromNote(d) {
   if (!tag.startsWith('call:')) { openFromTag(tag); return; }
   const cid = tag.slice(5), ringing = S.ring?.conv === cid;
   if (act === 'decline') { if (ringing) stopRing(false, true); return; }
-  if (act === 'answer' && (ringing || callActive(cid))) { joinCall(cid, false); return; }
+  if (act === 'answer' && (ringing || callActive(cid))) { joinCall(cid, false, true); return; }
   if (act === 'answer' && S.convs[cid]) answerWhenThere(cid);
   if (!ringing) openFromTag(cid);
 }
@@ -2682,6 +2696,7 @@ async function startCall(video) {
   const cv = cur();
   if (!cv) return;
   if (callActive(cv.id)) { joinCall(cv.id, video); return; }
+  if (!streak.canCall()) { streak.outOfCalls(); return; }
   if (cv.kind === 'dm') {
     const pid = others(cv)[0];
     if (!mutual(pid)) { toast('You can call once you are both friends'); return; }
@@ -2707,12 +2722,63 @@ function noAnswer(cid, ms) {
   }, ms);
 }
 
-async function joinCall(cid, video) {
-  if (S.ring?.conv === cid) stopRing(false, false);
+// Answering a call that rings is always allowed, out of call time or not
+// (then the call ends after a minute, unless a post gives more).
+async function joinCall(cid, video, answer = false) {
+  if (S.ring?.conv === cid) { stopRing(false, false); answer = true; }
+  if (!answer && !streak.canCall()) { streak.outOfCalls(); return; }
   if (S.conv !== cid) openConv(cid);
   await rtc.join(cid, { video });
   deviceLists();
   watchCall(cid);
+}
+
+// Call time (js/streak.js): each second in a call with someone else in it uses
+// a second. Near the end, a word with a button to post (a post gives more
+// minutes); at the end, a minute to post or say goodbye, then the call ends.
+const GRACE = 60;
+const meter = { on: false, warned: 0, out: 0 };
+// The call is over: keep what it used right away.
+function meterStop() {
+  if (!meter.on) return;
+  Object.assign(meter, { on: false, warned: 0, out: 0 });
+  streak.flushCall();
+}
+function callMeter() {
+  const cid = rtc.call.conv;
+  if (!cid) return meterStop();
+  meter.on = true;
+  if (!S.calls[cid]?.size || streak.unlimited()) return paintMeter();
+  let left = streak.left().secs;
+  if (left > 0) left = streak.spendCall(1);
+  if (left > 0) {
+    meter.out = 0;
+    if (left > 120) meter.warned = 0;
+    else if (left <= 30 && meter.warned < 2) { meter.warned = 2; streak.callLow(left); }
+    else if (meter.warned < 1) { meter.warned = 1; streak.callLow(left); }
+  } else if (!meter.out) {
+    meter.out = now();
+    streak.flushCall();
+    streak.callOut(GRACE);
+  } else if (now() - meter.out >= GRACE * 1000) {
+    meter.out = meter.warned = 0;
+    rtc.leave();
+    streak.callEnded();
+  }
+  paintMeter();
+}
+// On the call: how much time is left, once it's under 2 minutes. A tap writes a post.
+function paintMeter() {
+  const el = $('#stage .callleft');
+  if (!el) return;
+  const cid = rtc.call.conv, left = cid && S.calls[cid]?.size ? streak.left().secs : Infinity;
+  const show = left <= 120;
+  el.hidden = !show;
+  if (!show) return;
+  const out = left <= 0, grace = !out ? 0 : meter.out ? Math.max(0, GRACE - Math.floor((now() - meter.out) / 1000)) : GRACE;
+  el.classList.toggle('out', out);
+  el.innerHTML = `${icon('clock')}<span>${out ? `Call ends in ${streak.clock(grace)}` : `${streak.clock(left)} left`}</span><b>Post for more</b>`;
+  el.setAttribute('aria-label', out ? `Out of call time: the call ends in ${streak.clock(grace)}. Post for more.` : `${streak.clock(left)} of call time left. Post for more.`);
 }
 
 // Calls go direct where they can, else through the server (call.js). With
@@ -2766,7 +2832,7 @@ function activity() {
   document.addEventListener('visibilitychange', () => {
     checkState();
     if (document.visibilityState === 'visible') { markReadSoon(); paint('all'); setTimeout(streakCheck, 2000); }
-    else { if (dirty.size) flushSave(); posts.flush(); secFlush(); mirrorNow(); } // the page may be closing
+    else { streak.flushCall(); if (dirty.size) flushSave(); posts.flush(); secFlush(); mirrorNow(); } // the page may be closing
   });
   addEventListener('focus', () => { checkState(); markReadSoon(); });
   addEventListener('blur', () => checkState());
@@ -3075,7 +3141,7 @@ function renderStage() {
   st.hidden = !show;
   $('#main').classList.toggle('full', show && S.stageFull);
   if (!show) { $('#main').classList.remove('tall'); if (st.firstChild) st.innerHTML = ''; return; }
-  if (!st.querySelector('.tiles')) st.innerHTML = '<div class="stage-top"></div><div class="tiles"></div><div class="controls"></div>';
+  if (!st.querySelector('.tiles')) st.innerHTML = '<div class="stage-top"></div><button type="button" class="callleft" data-act="postmore" hidden></button><div class="tiles"></div><div class="controls"></div>';
   const tiles = st.querySelector('.tiles');
   const ids = [me(), ...rtc.call.peers.keys()];
   for (const p of S.calls[cid]?.keys() || []) if (!ids.includes(p)) ids.push(p);
@@ -3143,6 +3209,7 @@ function renderStage() {
     <button class="cb" data-call="react" aria-label="Send a reaction" title="React">${icon('smile')}</button>
     <button class="cb end" data-call="leave" aria-label="Leave call" title="Leave">${icon('hangup')}</button>`;
   tickClocks();
+  paintMeter();
 }
 
 function renderView() {
@@ -3446,6 +3513,7 @@ function renderComposer() {
   $('#cxNote').textContent = note;
   $('#cxRow').hidden = !!note || !!rec;
   $('#rec').hidden = !rec;
+  paintTexts(!!note);
   const bar = $('#cxBar'), ref = S.edit ? S.index.get(S.edit) : S.reply;
   if (ref && !note) {
     bar.hidden = false;
@@ -3456,6 +3524,25 @@ function renderComposer() {
   tray.innerHTML = S.tray.map((t, i) => `<div class="tf">${t.url ? `<img src="${t.url}" alt="">` : `${icon('file')}<span>${esc(t.file.name)}</span>`}<button type="button" data-untray="${i}" aria-label="Remove ${esc(t.file.name)}">${icon('x')}</button></div>`).join('');
   $('#text').placeholder = cv.kind === 'dm' ? (known(others(cv)[0]) ? `Message ${known(others(cv)[0])}` : 'Write a message') : `Message ${convName(cv)}`;
   syncSend();
+}
+
+// Above the message box: how many texts are left, once there are 10 or fewer.
+function paintTexts(closed = false) {
+  const el = $('#cxLeft');
+  if (!el) return;
+  const n = streak.left().texts, show = !closed && n <= 10;
+  el.hidden = !show;
+  if (!show) return;
+  const e = streak.nextGift(), more = e.texts ? `A post gives you ${e.texts} more.` : 'Posts give more again tomorrow.';
+  el.classList.toggle('out', n <= 0);
+  el.innerHTML = `${icon('chat')}<span>${n > 0 ? `<b>${n === 1 ? '1 text' : `${n} texts`} left.</b> ${more}`
+    : `<b>Out of texts.</b> ${n < 0 ? `You’re ${-n} behind. ` : ''}${more}`}</span>${e.texts ? '<button type="button" class="btn sm primary" data-act="postmore">New post</button>' : ''}`;
+}
+// Texts or call time changed: what shows them.
+function bankChanged() {
+  if (cur()) paintTexts(!canWrite(cur()) || (cur().kind === 'group' && cur().left));
+  paintMeter();
+  if (S.page === 'posts' && !S.conv) wall.streakChanged();
 }
 
 function syncSend() {
@@ -3519,6 +3606,7 @@ async function startRec() {
   const cv = cur();
   if (!cv || rec) return;
   if (!window.MediaRecorder) { toast('This browser cannot record voice messages'); return; }
+  if (!streak.canText(1)) { streak.outOfTexts(1); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { toast('No microphone access'); return; }
@@ -3537,6 +3625,7 @@ async function startRec() {
     const btype = (mr.mimeType || type || 'audio/webm').split(';')[0];
     const ext = btype.includes('mp4') ? 'm4a' : btype.includes('ogg') ? 'ogg' : 'webm';
     const target = S.convs[r.conv];
+    if (target) { streak.spendTexts(1); bankChanged(); }
     if (target) await sendFile(target, new File(r.chunks, `voice-message.${ext}`, { type: btype }), { voice: true, dur, reply: S.reply?.id || null });
     S.reply = null;
     paint('composer');
@@ -3712,7 +3801,7 @@ const postHooks = {
 };
 
 const wallHooks = {
-  camera: () => camera.open({ to: 'post' }),
+  camera: (o = {}) => camera.open({ to: 'post', stay: !!o.stay }),
   sharePost,
   friendList: () => camTargets().filter(t => t.pid).map(t => ({ id: t.pid, name: t.name, av: avatar(contact(t.pid), 44) })),
   me: () => S.me.id,
@@ -3733,11 +3822,15 @@ const wallHooks = {
   confirm: (title, body, ok, fn) => confirmSheet(title, body, ok, fn),
   settings: () => settingsSheet('look', 'posts'),
   showing: () => S.page === 'posts' && !S.conv,
-  posted: id => {
-    if (S.page !== 'posts' || S.conv) openPosts(null, id);
+  posted: (id, o = {}) => {
+    if (!o.stay && (S.page !== 'posts' || S.conv)) openPosts(null, id);
     postedToast('Posted.');
     celebrate(id);
   },
+  deleted: id => { streak.takeBack(id); bankChanged(); },
+  // A message with a post or an answer sent to n chats uses n texts.
+  canText: n => streak.canText(n),
+  noTexts: n => streak.outOfTexts(n, { note: true }),
   streakOpen: () => streak.open(),
 };
 
@@ -3747,17 +3840,26 @@ const streakHooks = {
   set: v => { S.settings.streak = v; save('settings'); },
   mine: () => posts.mine(),
   compose: () => { if (S.page !== 'posts' || S.conv) openPosts(); wall.compose(); },
+  post: () => newPost(),
   fx: () => S.settings.effects !== false,
   play: name => fx.play(name),
   sounds: () => !!S.settings.sounds,
 };
-// After a post of yours: the streak's pop-ups, more for a post that shares more.
+// After a post of yours: the streak's pop-ups, more for a post that shares more,
+// and the texts and call time it gives.
 function celebrate(id) {
   const p = posts.get(id)?.p;
   if (!p) return;
-  streak.posted({ text: p.text, pics: p.pics.length, video: p.pics.some(x => posts.isVideo(x.type)) });
+  streak.posted({ id, text: p.text, pics: p.pics.length, video: p.pics.some(x => posts.isVideo(x.type)) });
   wall.streakChanged();
+  bankChanged();
   paint('home');
+}
+// Writing a post from a chat or a call (out of texts or call time): the
+// composer opens on top, and after posting you're still where you were.
+function newPost() {
+  if (camera.isOpen()) return;
+  wall.compose({ stay: true });
 }
 // While harmonie is in front, on the home screen or Posts, with nothing else
 // open: a reminder before the streak runs out, or a word once it has.
@@ -3781,6 +3883,7 @@ async function sharePost(pids, id, note) {
   const sent = [];
   for (const pid of pids) {
     if (!posts.give(pid, id)) continue;
+    if (note) { streak.spendTexts(1); bankChanged(); }
     await post(ensureDm(pid), { text: note || plain, post: ref });
     sent.push(firstName(nameOf(pid)));
   }
@@ -3858,12 +3961,14 @@ function shareSheet(text, title = 'Send to a friend') {
   const send = async () => {
     if (!pick.size) return;
     const note = el.querySelector('#shNote').value.trim(), body = (note ? `${note}\n\n${text}` : text).slice(0, 4000);
+    if (note && !streak.canText(pick.size)) { streak.outOfTexts(pick.size, { note: true }); return; }
     closeSheet();
     const names = [];
     for (const id of pick) {
       let cv = S.convs[id];
       if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
       if (!cv || !canWrite(cv)) continue;
+      if (note) { streak.spendTexts(1); bankChanged(); }
       await post(cv, { text: body });
       names.push(firstName(convName(cv)));
     }
@@ -3896,21 +4001,27 @@ const camHooks = {
   async send(id, file, text, m) {
     let cv = S.convs[id];
     if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
-    if (cv && canWrite(cv)) await sendFile(cv, file, { text, dur: m.dur });
+    if (!cv || !canWrite(cv)) return;
+    streak.spendTexts(1);
+    bankChanged();
+    await sendFile(cv, file, { text, dur: m.dur });
   },
+  // Enough texts for n chats? Posting it too gives more first.
+  canText: (n, posting) => streak.canText(n, posting),
+  noTexts: (n, turnOnPost) => streak.outOfTexts(n, turnOnPost ? { camera: 'off', action: 'Post it too', onAction: turnOnPost } : { camera: 'on', action: null }),
   async post(m, text, ai) {
-    const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: S.settings.postAud === 'friends' ? 'friends' : 'fof', ai: !!ai });
+    const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: ['friends', 'fof'].includes(S.settings.postAud) ? S.settings.postAud : 'far', ai: !!ai });
     S.settings.postTip = true;
     save('settings');
     return rec?.p.id || '';
   },
-  done({ to, postId, from }) {
+  done({ to, postId, from, stay }) {
     const names = to.map(id => (S.convs[id] ? firstName(convName(S.convs[id])) : '')).filter(Boolean);
     const sent = names.length ? `Sent to ${names.length <= 2 ? names.join(' and ') : `${names.length} chats`}` : '';
     const later = friendIds().some(net.isOnline) ? '' : ' Your friends get it when they’re online.';
     if (postId) { postedToast(sent ? `${sent} and posted.` : 'Posted.'); celebrate(postId); }
     else toast(`${sent}.${later}`);
-    if (from && from !== 'post') return; // back to the chat it was taken from
+    if (stay || (from && from !== 'post')) return; // back to the chat it was taken from
     if (postId) openPosts(null, postId);
     else if (to.length === 1 && !from) openConv(to[0]);
   },
@@ -4880,7 +4991,7 @@ const DEFAULTS = {
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
-  aiPosts: false, fofPosts: true, postAud: 'fof', postTip: false, effects: true, hubTip: false,
+  aiPosts: false, fofPosts: true, postAud: 'far', postTip: false, effects: true, hubTip: false,
   hideAddr: true,
 };
 
@@ -5009,7 +5120,7 @@ function settingsSheet(tab = 'profile', part = '') {
       ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
       <h3 id="postsSet">Posts</h3>
       ${swHtml('sAiPosts', 'Show posts made with AI', !!s.aiPosts, 'Off: posts marked Made with AI stay hidden.')}
-      ${swHtml('sFofPosts', 'Show posts from friends of friends', s.fofPosts !== false, 'Off: only your friends’ posts.')}
+      ${swHtml('sFofPosts', 'Show posts from beyond your friends', s.fofPosts !== false, 'Friends of friends, and on up to 7 steps away. Off: only your friends’ posts.')}
       ${posts.muted().length ? `<h3>Hidden from your feed</h3><div class="plist" id="mutedList">${posts.muted().map(pid => person(S.contacts[pid]?.name ? S.contacts[pid] : { id: pid, name: posts.nameOf(pid) }, `<button class="btn sm" data-unmute="${pid}">Show</button>`)).join('')}</div>` : ''}
       <p class="sub">Your feed learns what you like from what you do, here on this device. Nothing it learns leaves it.</p>
       <div class="rowx sec"><button class="btn" data-x="feedover">${icon('flip')}Start the feed over</button></div>
@@ -5478,6 +5589,7 @@ function act(a, el) {
     case 'copylink': return copy(myLink(), 'Link copied');
     case 'invite': return invite();
     case 'camera': return camera.open({ to: el?.dataset.to || S.conv || '' });
+    case 'postmore': return newPost(); // out of texts or call time: post, and stay where you are
     case 'notifyon': return turnOnNotes();
     case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
     case 'backup': return backupSheet();

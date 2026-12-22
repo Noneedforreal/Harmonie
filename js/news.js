@@ -7,7 +7,7 @@
 // At the start of each update, copy this to the top of the list and fill it in:
 //
 //   {
-//     v: 18,                  // the new version: the same number as VERSION in js/app.js
+//     v: 19,                  // the new version: the same number as VERSION in js/app.js
 //     date: 'January 2027',   // optional
 //     items: [
 //       { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -18,6 +18,17 @@
 // higher than VERSION waits: it shows once that version is out.
 
 export const NEWS = [
+  {
+    v: 18,
+    date: 'December 2026',
+    items: [
+      { icon: 'chat', title: 'Posts give you texts and calls', text: 'Each message uses a text, and calls use call time. Every post gives you more: 25 texts and 10 minutes of calls, for up to 10 posts a day. You start with 50 texts and 20 minutes.' },
+      { icon: 'flame', title: 'A longer streak gives more', text: 'At day 3 each post gives 40 texts and 15 minutes, and more at each level. At day 100, texts and calls are unlimited.' },
+      { icon: 'trash', title: 'Deleting a post takes it back', text: 'The texts and call time a post gave you go when you delete it.' },
+      { icon: 'phone', title: 'Calls never cut off by surprise', text: 'harmonie tells you when 2 minutes are left. Out of time, you get a minute to post or say goodbye, and you can always answer a call.' },
+      { icon: 'globe', title: 'Posts go further', text: 'Your posts go to your friends, then their friends, and on, up to 7 steps away from you. Choose Friends of friends or Only friends to keep one closer.' },
+    ],
+  },
   {
     v: 17,
     date: 'December 2026',
