@@ -709,6 +709,7 @@ export function checkFp(pid, d) {
     call.peers.delete(pid);
     closePeer(p);
     H.warn('A call connection could not be verified, so it was closed');
+    H.alert?.('mitm', pid, { what: 'call' });
     H.changed();
     return;
   }

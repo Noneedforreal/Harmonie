@@ -16,7 +16,7 @@
 // also moves an account between two copies of harmonie on one phone (Safari
 // and the Home Screen, say), which can't both be open at once for a code.
 
-import { db, uid, sleep, idFromPub } from './store.js';
+import { db, uid, sleep, idFromPub, deviceKey, deviceSign } from './store.js';
 import { b64, unb64 } from './relay.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
@@ -51,12 +51,12 @@ const unlock = (key, what, box) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: 
 const KV = ['me', 'keys', 'contacts', 'convs', 'blocked', 'settings', 'drafts', 'posts', 'taste'];
 const BLOB = '\u0000blob';
 
-export async function pack() {
+export async function pack(extra = {}) {
   const kv = {};
   for (const k of KV) kv[k] = await db.get('kv', k);
   // Photos of friends' posts stay behind: friends send them again. Your own come along.
   const files = (await db.all('files')).filter(f => !f.post || f.own);
-  const bundle = { v: 1, at: Date.now(), kv, msgs: await db.all('msgs'), files, outbox: await db.all('outbox') };
+  const bundle = { v: 1, at: Date.now(), kv, msgs: await db.all('msgs'), files, outbox: await db.all('outbox'), ...extra };
   const blobs = [];
   const json = JSON.stringify(bundle, (k, x) => (x instanceof Blob ? { [BLOB]: blobs.push(x) - 1, t: x.type } : x));
   const parts = [te.encode(json), ...(await Promise.all(blobs.map(async b => new Uint8Array(await b.arrayBuffer()))))];
@@ -90,6 +90,8 @@ export async function unpack(b) {
   for (const m of Array.isArray(b.msgs) ? b.msgs : []) if (m && typeof m.id === 'string') await db.put('msgs', m);
   for (const f of Array.isArray(b.files) ? b.files : []) if (f && typeof f.id === 'string' && f.blob instanceof Blob) await db.put('files', f);
   for (const e of Array.isArray(b.outbox) ? b.outbox : []) if (e && typeof e.k === 'string') await db.put('outbox', e);
+  // Moved with a code: your other device's word that this device is yours now.
+  if (Array.isArray(b.dkc) && b.dkc.at(-1)?.t === (await deviceKey()).pub) await db.put('kv', b.dkc.slice(-8), 'dkchain');
   return b.kv;
 }
 
@@ -231,7 +233,7 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 async function hello(key, m) {
   try {
     const x = JSON.parse(td.decode(await unlock(key, 'harmonie-move/1|hi', m)));
-    return { dev: typeof x?.dev === 'string' ? x.dev.slice(0, 40) : '', v: Number.isSafeInteger(x?.v) ? x.v : 1 };
+    return { dev: typeof x?.dev === 'string' ? x.dev.slice(0, 40) : '', v: Number.isSafeInteger(x?.v) ? x.v : 1, dk: typeof x?.dk === 'string' && /^[\w-]{87}$/.test(x.dk) ? x.dk : '' };
   } catch { return null; }
 }
 
@@ -298,7 +300,14 @@ async function serve(peer, key, box, to, hi, ask, step) {
   const yes = await ask(hi.dev || 'a device').finally(() => clearInterval(again));
   if (!yes) { say(peer, to, { t: 'no' }); await sleep(300); say(peer, to, { t: 'no' }); return false; }
   step('pack');
-  const sealed = await lock(key, 'harmonie-move/1|account', await pack());
+  // This device vouches for the new one, so your friends' harmonie takes it without asking.
+  let dkc;
+  if (hi.dk) {
+    const acct = (await db.get('kv', 'me'))?.id, at = Date.now(), f = (await deviceKey()).pub;
+    const cert = { f, t: hi.dk, at, s: await deviceSign(`harmonie-dk/1|move|${acct}|${hi.dk}|${at}`) };
+    dkc = [...((await db.get('kv', 'dkchain')) || []), cert].slice(-8);
+  }
+  const sealed = await lock(key, 'harmonie-move/1|account', await pack(dkc ? { dkc } : {}));
   const all = new Uint8Array(sealed.c), n = Math.max(1, Math.ceil(all.length / PART)), sum = await hash(all);
   const pace = pacer(peer);
   // One piece, straight if that line is open, else through the server.
@@ -357,7 +366,7 @@ export async function take(code, server, step, dev) {
   peer.on('error', e => box.put({ m: { t: 'error', why: e?.type || '' } }));
   onNotes(peer, (from, m) => { if (from === addr) box.put({ via: 'server', m }); });
   const c = peer.connect(addr, { reliable: true, serialization: 'binary' });
-  const sealed = await lock(key, 'harmonie-move/1|hi', te.encode(JSON.stringify({ dev, v: 2 })));
+  const sealed = await lock(key, 'harmonie-move/1|hi', te.encode(JSON.stringify({ dev, v: 2, dk: (await deviceKey()).pub })));
   const hi = { t: 'hi', iv: sealed.iv, c: sealed.c };
   c.on('open', () => { try { c.send(straight(hi)); } catch {} box.put({ m: { t: 'open' } }); });
   c.on('data', m => box.put({ via: 'direct', m }));

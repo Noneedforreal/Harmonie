@@ -19,6 +19,18 @@
 
 export const NEWS = [
   {
+    v: 16,
+    date: 'December 2026',
+    items: [
+      { icon: 'shield', title: 'Break-in alerts', text: 'harmonie stops a file with a virus or a program in disguise, someone pretending to be a friend, and wrong passwords, and tells you on the home screen.' },
+      { icon: 'mobile', title: 'A copy of your account gets nothing', text: 'If your account turns up on a new device, your friends’ harmonie asks them before trusting it, and you’re told. Moving with a code works as before.' },
+      { icon: 'lock', title: 'Stronger passwords', text: 'harmonie says when a password is easy to guess and can suggest one. Moving your account now asks for your password.' },
+      { icon: 'bell', title: 'Notifications you can trust', text: 'A notification shows a name and words only when it really comes from that friend.' },
+      { icon: 'globe', title: 'Your address stays yours', text: 'Only friends and your groups connect straight to your device, so nobody else sees your internet address.' },
+      { icon: 'download', title: 'Backups', text: 'harmonie reminds you to save a backup of your account, and asks your browser to keep its data.' },
+    ],
+  },
+  {
     v: 15,
     date: 'December 2026',
     items: [
