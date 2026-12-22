@@ -9,6 +9,7 @@
 
 import { $, esc, icon, toast, sheet, menu } from './ui.js';
 import { strip, safeUrl } from './chorus.js';
+import { creditPics, creditHtml, INAT_OK, WIKI_TEXT } from './credits.js';
 
 let A = null; // what the app lends (see app.js)
 const E = {
@@ -262,11 +263,12 @@ function card(it, because) {
     ${it.kind !== 'post' ? media : ''}
     <div class="en-body">
       ${it.kind !== 'post' ? `<p class="en-src"><span class="en-dot"></span>${esc(it.label || KIND[it.kind] || LABEL[it.src])}<span class="en-site">${esc(it.site || LABEL[it.src])}</span></p>` : ''}
-      ${it.title ? `<h3>${esc(it.title)}</h3>` : ''}
+      ${it.title ? `<h2>${esc(it.title)}</h2>` : ''}
       ${it.sub ? `<p class="en-sub">${esc(it.sub)}</p>` : ''}
       ${it.text ? `<p class="en-text" data-etext>${esc(it.text)}</p>` : ''}
       ${it.kind === 'post' ? media : ''}
       ${it.meta ? `<p class="en-meta">${icon(it.metaIcon || 'bolt')}<span>${esc(it.meta)}</span></p>` : ''}
+      ${creditsOf(it)}
     </div>
     <footer class="en-bar">
       <button type="button" class="en-b like" data-elike aria-pressed="${liked}">${icon(liked ? 'heartFill' : 'heart')}<span>Like</span></button>
@@ -275,6 +277,16 @@ function card(it, because) {
       <button type="button" class="en-b more" data-emenu aria-label="More options">${icon('more')}</button>
     </footer>
   </article>`;
+}
+
+// Who made the picture and the words, and their license: Wikipedia's text is
+// CC BY-SA, and pictures are shown only with a free license and their author.
+function creditsOf(it) {
+  const a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+  const lines = [];
+  if (it.credit && it.img) lines.push(creditHtml(it.credit, it.src === 'nature' || it.kind === 'potd' ? 'Photo' : 'Picture'));
+  if (it.src === 'wiki' && it.text) lines.push(`Text: ${a(it.url, it.kind === 'potd' ? 'Wikimedia Commons' : 'Wikipedia')} · ${a(WIKI_TEXT.licUrl, WIKI_TEXT.lic)}`);
+  return lines.length ? `<p class="en-credit">${lines.map(l => `<span>${l}</span>`).join('')}</p>` : '';
 }
 
 const itemOf = el => E.byId.get(el?.closest('[data-eid]')?.dataset.eid);
@@ -535,7 +547,7 @@ function tick() {
     const near_ = [...document.querySelectorAll('#enList .en-card')].find(el => el.getBoundingClientRect().top > innerHeight * 0.5);
     const html = `<article class="en-card en-break" role="status"><div class="en-body">
       <span class="en-bigi">${icon('clock')}</span>
-      <h3>You’ve been on Encore for ${span}</h3>
+      <h2>You’ve been on Encore for ${span}</h2>
       <p>Maybe stretch, get some water, or send a friend a message?</p>
       <div class="actions"><button type="button" class="btn" data-ego>Keep scrolling</button><button type="button" class="btn primary" data-edone>I’m done for now</button></div>
       <p class="fine">You can change this reminder in Encore’s settings.</p>
@@ -662,7 +674,8 @@ async function wikiMore(st) {
     out.push({
       id: 'wp:' + im.title, src: 'wiki', kind: 'potd', title: 'Picture of the day', text: strip(im.description?.text || im.description?.html || ''),
       img: safeUrl(w > 960 ? im.thumbnail.source.replace(/\/\d+px-/, '/960px-') : im.image?.source || im.thumbnail.source), w, h, alt: strip(im.description?.text || 'Picture of the day'),
-      url: safeUrl(im.file_page || ''), meta: im.artist?.text ? `By ${strip(im.artist.text).slice(0, 80)}` : '', metaIcon: 'image', topics: withTopic('art', im.description?.text), pop: 4e5,
+      url: safeUrl(im.file_page || ''), metaIcon: 'image', topics: withTopic('art', im.description?.text), pop: 4e5,
+      credit: im.license?.type ? { by: strip(im.artist?.text || im.credit?.text || '').slice(0, 90), lic: strip(im.license.type).slice(0, 40), licUrl: safeUrl(im.license.url || ''), page: safeUrl(im.file_page || '') } : null,
     });
   }
   for (const a of (r.mostread?.articles || []).slice(0, 30)) out.push(page(a, 'article', { meta: `${count(a.views || 0)} people read this ${when}`.trim() }));
@@ -676,8 +689,11 @@ async function wikiMore(st) {
       topics: withTopic('history', ev.text), pop: 6e4,
     });
   }
-  return out.filter(Boolean);
+  return creditPics(out.filter(Boolean));
 }
+
+// A news site's own words: only a short bit, to tempt you to read it there.
+const short = s => s.length > 160 ? s.slice(0, 160).replace(/\s+\S*$/, '') + '…' : s;
 
 async function newsMore(st) {
   const off = st.cur || 0;
@@ -688,8 +704,7 @@ async function newsMore(st) {
     const shared = (l.history || []).reduce((n, h) => n + (+h.accounts || 0), 0), today = +l.history?.[0]?.accounts || 0;
     const title = strip(l.title);
     return {
-      id: 'l:' + l.url, src: 'news', kind: 'link', title, text: strip(l.description || '').slice(0, 500),
-      img: safeUrl(l.image || ''), w: l.width, h: l.height, alt: strip(l.image_description || ''),
+      id: 'l:' + l.url, src: 'news', kind: 'link', title, text: short(strip(l.description || '')),
       url: safeUrl(l.url), site: strip(l.provider_name || '') || host(l.url), pop: shared,
       meta: today ? `${count(today)} ${today === 1 ? 'person' : 'people'} shared this today` : `${count(shared)} people shared this this week`, metaIcon: 'bolt',
       topics: topicsOf(`${title} ${l.description || ''}`),
@@ -741,18 +756,24 @@ async function natureMore(st) {
   if (page > 50) st.done = true;
   const d1 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   const r = await getJson('https://api.inaturalist.org/v1/observations?' + qs({
-    photos: true, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, d1, term_id: 17, term_value_id: 18, locale: lang,
+    photos: true, photo_license: INAT_LICENSES, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, d1, term_id: 17, term_value_id: 18, locale: lang,
   }));
   return (r.results || []).filter(o => o.photos?.length && o.taxon).map(natureItem).filter(x => x.img);
 }
+const INAT_LICENSES = Object.keys(INAT_OK).join(',');
 function natureItem(o) {
-  const ph = o.photos[0], dim = ph.original_dimensions, common = o.taxon.preferred_common_name || '';
+  // The first photo whose license allows showing it here; none: no card.
+  const ph = o.photos.find(p => INAT_OK[String(p.license_code || '').toLowerCase()]) || { url: '' };
+  const dim = ph.original_dimensions, common = o.taxon.preferred_common_name || '';
   const title = (common || o.taxon.name || '').replace(/^./, c => c.toUpperCase());
+  const url = safeUrl(o.uri || `https://www.inaturalist.org/observations/${o.id}`);
+  const lic = INAT_OK[String(ph.license_code || '').toLowerCase()];
+  const by = strip(ph.attribution || '').replace(/\s*\((?:cc[^)]*|public domain)\)\s*$/i, '').replace(/^\(c\)\s*/i, '© ').slice(0, 90) || strip(o.user?.name || '') || o.user?.login || '';
   return {
     id: 'n:' + o.id, src: 'nature', kind: 'photo', title, sub: common ? o.taxon.name : '', text: '',
     img: safeUrl(String(ph.url || '').replace(/\/square\./, '/large.')), w: dim?.width, h: dim?.height, alt: title,
-    url: safeUrl(o.uri || `https://www.inaturalist.org/observations/${o.id}`), site: strip(o.place_guess || '').slice(0, 60),
-    pop: o.faves_count || 0, meta: `Photo by ${o.user?.login || 'someone'}${o.faves_count ? ` · ${count(o.faves_count)} faves` : ''}`, metaIcon: 'camera',
+    url, site: strip(o.place_guess || '').slice(0, 60), credit: lic ? { by, ...lic, page: url } : null,
+    pop: o.faves_count || 0, meta: o.faves_count ? `${count(o.faves_count)} faves on iNaturalist` : '', metaIcon: 'heart',
     topics: ['nature', ({ Aves: 'birds', Mammalia: 'mammals', Insecta: 'insects', Plantae: 'plants', Reptilia: 'reptiles', Amphibia: 'amphibians', Fungi: 'fungi', Actinopterygii: 'fish', Mollusca: 'sea life', Arachnida: 'spiders' })[o.taxon.iconic_taxon_name] || 'wildlife'],
   };
 }
@@ -769,7 +790,7 @@ async function wikiFind(st, q) {
   st.cur = off + 20;
   if (!r?.continue?.gsroffset || st.cur >= 200) st.done = true;
   const pages = (r?.query?.pages || []).filter(p => p && p.ns === 0 && p.extract && !/\b(may|might) (also )?refer to\b/.test(p.extract)).sort((a, b) => (a.index || 0) - (b.index || 0));
-  return pages.map((p, i) => {
+  return creditPics(pages.map((p, i) => {
     const th = p.thumbnail, or = p.original, views = Object.values(p.pageviews || {}).reduce((n, v) => n + (+v || 0), 0);
     return {
       id: 'w:' + p.title, src: 'wiki', kind: 'article', label: 'Wikipedia article', title: p.title, sub: p.description || '', text: p.extract,
@@ -778,7 +799,7 @@ async function wikiFind(st, q) {
       topics: topicsOf(`${p.description || ''} ${p.extract}`), pop: views, rank: off + i,
       meta: views ? `${count(views)} people read this last week` : '', metaIcon: 'bolt',
     };
-  });
+  }));
 }
 
 // Mastodon: the hashtag (“black holes” is #blackholes). Its links are News, the rest Posts;
@@ -800,8 +821,7 @@ async function newsFind(st, q) {
   return (await tagged(st, q)).filter(({ s }) => okPost(s) && s.card?.url && s.card?.title).map(({ s, rank }) => {
     const c = s.card, title = strip(c.title), a = s.account || {};
     return {
-      id: 'l:' + c.url, src: 'news', kind: 'link', label: 'Shared link', title, text: strip(c.description || '').slice(0, 500),
-      img: safeUrl(c.image || ''), w: c.width, h: c.height, alt: strip(c.image_description || ''),
+      id: 'l:' + c.url, src: 'news', kind: 'link', label: 'Shared link', title, text: short(strip(c.description || '')),
       url: safeUrl(c.url), site: strip(c.provider_name || '') || host(c.url), pop: (s.favourites_count || 0) + 2 * (s.reblogs_count || 0),
       meta: `Shared on Mastodon by ${strip(a.display_name || '') || a.username || 'someone'} · ${count(s.favourites_count || 0)} likes · ${count(s.reblogs_count || 0)} boosts`, metaIcon: 'bolt',
       topics: topicsOf(`${title} ${c.description || ''}`), tagged: true, rank,
@@ -832,7 +852,7 @@ async function natureFind(st, q) {
   if (!st.taxon) { st.done = true; return []; }
   const page = (st.cur || 0) + 1;
   st.cur = page;
-  const r = await getJson('https://api.inaturalist.org/v1/observations?' + qs({ taxon_id: st.taxon, photos: true, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, term_id: 17, term_value_id: 18, locale: lang }));
+  const r = await getJson('https://api.inaturalist.org/v1/observations?' + qs({ taxon_id: st.taxon, photos: true, photo_license: INAT_LICENSES, quality_grade: 'research', order_by: 'votes', order: 'desc', per_page: 20, page, term_id: 17, term_value_id: 18, locale: lang }));
   if (!r.results?.length || page >= 10 || page * 20 >= (r.total_results || 0)) st.done = true;
   return (r.results || []).filter(o => o.photos?.length && o.taxon).map((o, i) => ({ ...natureItem(o), label: 'Wildlife photo', rank: (page - 1) * 20 + i })).filter(x => x.img);
 }

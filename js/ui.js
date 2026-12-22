@@ -106,8 +106,8 @@ export function avatar(p, size = 40, cls = '') {
   const img = safeImg(p?.avatar);
   const st = `--s:${size}px;--c:${safeColor(p?.color)}`;
   return img
-    ? `<span class="av ${cls}" style="${st}"><img src="${img}" alt=""></span>`
-    : `<span class="av ${cls}" style="${st}">${esc(initials(p?.nick || p?.name))}</span>`;
+    ? `<span class="av ${cls}" style="${st}" aria-hidden="true"><img src="${img}" alt=""></span>`
+    : `<span class="av ${cls}" style="${st}" data-i="${esc(initials(p?.nick || p?.name))}" aria-hidden="true"></span>`;
 }
 
 /* ---------- formatting ---------- */
@@ -187,6 +187,7 @@ export function untoast(key) {
 /* ---------- sheets (dialogs) ---------- */
 
 let sheetClose = null;
+let sheetN = 0;
 export function sheet(html, opt = {}) {
   closeSheet();
   const wrap = document.createElement('div');
@@ -194,6 +195,10 @@ export function sheet(html, opt = {}) {
   wrap.innerHTML = `<div class="sheet ${opt.cls || ''}" role="dialog" aria-modal="true">${html}</div>`;
   $('#layer').append(wrap);
   const el = wrap.firstElementChild;
+  // Its name, for screen readers: a label, or else its heading.
+  const h = opt.label ? null : el.querySelector('h2') || el.querySelector('h1, h3');
+  if (opt.label) el.setAttribute('aria-label', opt.label);
+  else if (h) { h.id ||= 'sheet-h' + ++sheetN; el.setAttribute('aria-labelledby', h.id); }
   const close = () => {
     if (!wrap.isConnected) return;
     wrap.classList.add('out');

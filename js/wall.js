@@ -323,7 +323,7 @@ function viewer(id, i) {
   posts.learn(id, 'open');
   const list = rec.p.pics, n = list.length;
   const el = sheet(`<div id="pvBox" class="pv-box"></div>
-    <div class="rowx">${n > 1 ? `<button class="btn" data-v="-1" aria-label="Previous photo">${icon('back')}</button><span class="grow name" id="pvN"></span><button class="btn" data-v="1" aria-label="Next photo">${icon('fwd')}</button>` : '<span class="grow"></span>'}<button class="btn" data-close>Close</button></div>`, { cls: 'viewer' });
+    <div class="rowx">${n > 1 ? `<button class="btn" data-v="-1" aria-label="Previous photo">${icon('back')}</button><span class="grow name" id="pvN"></span><button class="btn" data-v="1" aria-label="Next photo">${icon('fwd')}</button>` : '<span class="grow"></span>'}<button class="btn" data-close>Close</button></div>`, { cls: 'viewer', label: 'Photos' });
   const go = async k => {
     i = (k + n) % n;
     const x = list[i], at = i;

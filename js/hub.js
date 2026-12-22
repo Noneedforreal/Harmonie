@@ -35,13 +35,13 @@ export const isOpen = () => !!fan;
 // The button: 'big' on the home screen, 'pill' in the home screen's top bar, and
 // 'top' (round) in the top bar of Posts, Chorus and Encore. n: new posts.
 export function button(kind, n = 0) {
-  const badge = n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : '';
-  const label = `Camera. Hold for Chorus, Posts and Encore${n ? `. ${n} new post${n === 1 ? '' : 's'}` : ''}`;
+  const badge = n ? `<span class="badge" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : '';
+  const label = `Camera. Tap to snap, hold for Chorus, Posts and Encore${n ? `. ${n} new post${n === 1 ? '' : 's'}` : ''}`;
   const dots = `<span class="hub-dots" aria-hidden="true"><i></i><i></i><i></i></span>`;
   if (kind === 'big') {
     return `<button type="button" class="hub big" data-hub aria-haspopup="menu" aria-label="${esc(label)}">
       <span class="hub-i">${icon('camera')}</span>
-      <span class="hub-t"><b>Camera</b><small>Tap to snap · hold for Chorus, Posts and Encore</small></span>
+      <span class="hub-t"><b>Camera</b> <small>Tap to snap, hold for Chorus, Posts and Encore</small></span>
       ${dots}${badge}
     </button>`;
   }

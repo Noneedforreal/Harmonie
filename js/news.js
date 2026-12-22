@@ -7,7 +7,7 @@
 // At the start of each update, copy this to the top of the list and fill it in:
 //
 //   {
-//     v: 19,                  // the new version: the same number as VERSION in js/app.js
+//     v: 20,                  // the new version: the same number as VERSION in js/app.js
 //     date: 'January 2027',   // optional
 //     items: [
 //       { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -18,6 +18,16 @@
 // higher than VERSION waits: it shows once that version is out.
 
 export const NEWS = [
+  {
+    v: 19,
+    date: 'December 2026',
+    items: [
+      { icon: 'bolt', title: 'Opens faster', text: 'harmonie fetches all its parts at once, and the password word lists only when you choose a password, so it opens sooner on a slow connection.' },
+      { icon: 'image', title: 'Every picture is credited', text: 'Encore and Chorus name who made each picture and its license, and only show pictures whose license allows it. News links show their headline and a short bit, without the site’s photo.' },
+      { icon: 'search', title: 'Web search through Brave', text: 'Chorus searches the web with Brave Search’s official service, and leaves out sites that ask programs not to read them.' },
+      { icon: 'user', title: 'Easier with a screen reader', text: 'Every button says what it shows, and some light text is a little darker, so it’s easier to read. Settings › Profile now lists credits and licenses.' },
+    ],
+  },
   {
     v: 18,
     date: 'December 2026',
