@@ -555,7 +555,7 @@ async function louder(u, pid, ms) {
     const rx = m.call.relayed.get(pid), p = m.call.peers.get(pid), a = ui.audioCtx();
     const out = (window.__audios || []).find(e => e.srcObject && !e.paused && ![...m.call.peers.values()].some(q => q.stream === e.srcObject));
     const res = {
-      phone: h.phone, chain: h.chain, louder: h.louder, sound: h.sound, element: h.out, via: rx ? 'server' : p?.up ? 'direct' : 'none',
+      phone: h.phone, chain: h.chain, louder: h.louder, leveller: h.leveller, speaker: h.speaker, sound: h.sound, element: h.out, via: rx ? 'server' : p?.up ? 'direct' : 'none',
       toDestination: rx ? rx.dest === a.destination : null, theirElementMuted: p?.audio ? p.audio.muted : null,
     };
     const input = rx ? rx.out : p?.src;
@@ -564,10 +564,30 @@ async function louder(u, pid, ms) {
     let anIn, anOut;
     try { anIn = tap(input); anOut = tap(a.createMediaStreamSource(out.srcObject)); } catch (e) { return { ...res, tap: String(e?.message || e) }; }
     const buf = new Float32Array(2048), fr = { in: [], out: [] };
-    const take = (an, k) => { an.getFloatTimeDomainData(buf); let sq = 0; for (const x of buf) sq += x * x; fr[k].push(Math.sqrt(sq / buf.length)); };
-    for (const end = Date.now() + ms; Date.now() < end;) { take(anIn, 'in'); take(anOut, 'out'); await new Promise(r => setTimeout(r, 40)); }
+    const take = (an, to) => { an.getFloatTimeDomainData(buf); let sq = 0; for (const x of buf) sq += x * x; to.push(Math.sqrt(sq / buf.length)); };
+    for (const end = Date.now() + ms; Date.now() < end;) { take(anIn, fr.in); take(anOut, fr.out); await new Promise(r => setTimeout(r, 40)); }
     const lvl = v => { const top = [...v].sort((x, y) => y - x).slice(0, Math.max(1, v.length >> 1)); return +(20 * Math.log10(Math.max(1e-6, Math.sqrt(top.reduce((t, x) => t + x * x, 0) / top.length)))).toFixed(1); };
-    return { ...res, in: lvl(fr.in), out: lvl(fr.out) };
+    const r = { ...res, in: lvl(fr.in), out: lvl(fr.out) };
+    if (!h.phone || r.out - r.in >= 1.5) return r;
+    // No louder: which elements play, and whether a new leveller makes a steady tone louder here.
+    r.why = {
+      sameCtx: input.context === a,
+      elements: (window.__audios || []).map(e => `${e === out ? '(measured) ' : ''}${e.srcObject ? 'stream' : e.src ? 'file' : 'nothing'}, ${e.paused ? 'paused' : 'playing'}${e.muted ? ', muted' : ''}${[...m.call.peers.values()].some(q => q.stream === e.srcObject) ? ', their stream' : ''}`),
+    };
+    try {
+      const node = new AudioWorkletNode(a, 'harmonie-louder', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit', processorOptions: { on: true } });
+      const osc = a.createOscillator(), g = a.createGain(), hush = a.createGain(), pf = { in: [], out: [] };
+      g.gain.value = 0.05;
+      hush.gain.value = 0;
+      osc.connect(g); g.connect(node); node.connect(hush); hush.connect(a.destination);
+      const pi = tap(g), po = tap(node);
+      osc.start();
+      await new Promise(r => setTimeout(r, 500));
+      for (let i = 0; i < 25; i++) { take(pi, pf.in); take(po, pf.out); await new Promise(r => setTimeout(r, 40)); }
+      osc.stop(); g.disconnect(); node.disconnect(); hush.disconnect();
+      r.why.newLeveller = { in: lvl(pf.in), out: lvl(pf.out) };
+    } catch (e) { r.why.newLeveller = String(e?.message || e); }
+    return r;
   }, [pid, ms]);
 }
 function chainProblems(u, e, problems) {
