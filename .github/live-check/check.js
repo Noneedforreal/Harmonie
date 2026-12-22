@@ -377,12 +377,12 @@ async function chatWith(u, pid) {
 }
 // Waits for the camera's picture; its brightness, 0 to 255.
 async function camPicture(u) {
-  await u.page.waitForSelector('.camera[data-mode="live"]', { timeout: 15000 });
-  for (const end = Date.now() + 20000; Date.now() < end; await wait(300)) {
+  await u.page.waitForSelector('.camera', { timeout: 5000 });
+  for (const end = Date.now() + 25000; Date.now() < end; await wait(300)) {
     const msg = await u.page.$eval('.cam-msg:not([hidden])', e => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
     if (msg) throw new Error(`${u.name}'s camera says: ${msg}`);
     const lit = await u.page.evaluate(() => {
-      const v = document.querySelector('.cam-view');
+      const v = document.querySelector('.camera[data-mode="live"] .cam-view');
       if (!v || !v.width) return -1;
       const c = Object.assign(document.createElement('canvas'), { width: 32, height: 32 });
       const g = c.getContext('2d');
@@ -394,7 +394,15 @@ async function camPicture(u) {
     }).catch(() => -1);
     if (lit > 5) return lit;
   }
-  throw new Error(`${u.name}'s camera shows no picture`);
+  // What the camera was doing.
+  const st = await u.page.evaluate(() => {
+    const el = document.querySelector('.camera'), v = el?.querySelector('.cam-src');
+    return el && {
+      mode: el.dataset.mode || '(not set)', shutter: el.querySelector('.cam-shutter')?.disabled ? 'off' : 'on',
+      video: v && { paused: v.paused, ready: v.readyState, size: `${v.videoWidth}×${v.videoHeight}`, tracks: (v.srcObject?.getTracks?.() || []).map(t => `${t.kind}:${t.readyState}`) },
+    };
+  }).catch(e => e.message);
+  throw new Error(`${u.name}'s camera shows no picture: ${JSON.stringify(st)}`);
 }
 // The video in a <video>: its size and kind, and whether this browser plays it.
 const CLIP = async sel => {
@@ -1308,20 +1316,26 @@ async function wakeByPush(A, B) {
   const mine = f => process.env.LIVE_URL ? null : fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
   const want = process.env.LIVE_URL ? null : verOf(mine('index.html'));
   // A fix can come without a new version number: the app itself must match too,
-  // as a browser gets it.
-  const wantApp = mine('js/app.js');
-  let res, html, sameApp;
+  // as a browser gets it (every script, and the styles).
+  const appFiles = process.env.LIVE_URL ? [] : ['app.css', ...fs.readdirSync(path.join(__dirname, '../../js')).filter(f => f.endsWith('.js')).map(f => 'js/' + f)];
+  const wantApp = !!appFiles.length;
+  let res, html, sameApp, older = [];
   for (const t = Date.now(); ;) {
     res = await fetch(LIVE + 'index.html?' + Date.now(), { cache: 'no-store' });
     html = await res.text();
-    sameApp = !wantApp || await fetch(LIVE + 'js/app.js', { cache: 'no-store' }).then(r => r.text()).then(x => x === wantApp, () => false);
+    older = [];
+    for (const f of appFiles) {
+      const same = await fetch(LIVE + f + '?' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(x => x === mine(f), () => false);
+      if (!same) older.push(f);
+    }
+    sameApp = !older.length;
     if ((!want || verOf(html) === want) && sameApp || Date.now() - t > 300000) break;
-    log(verOf(html) !== want ? `the live site still has version ${verOf(html)}; waiting for ${want}` : 'the live site still has an older js/app.js; waiting for this branch’s');
+    log(verOf(html) !== want ? `the live site still has version ${verOf(html)}; waiting for ${want}` : `the live site still has an older ${older.join(', ')}; waiting for this branch’s`);
     await new Promise(r => setTimeout(r, 15000));
   }
-  log(`live site: HTTP ${res.status}, harmonie version ${verOf(html)}${wantApp ? sameApp ? ', the same js/app.js as this branch' : ', NOT the same js/app.js as this branch' : ''}`);
+  log(`live site: HTTP ${res.status}, harmonie version ${verOf(html)}${wantApp ? sameApp ? `, the same ${appFiles.length} app files as this branch` : `, NOT the same ${older.join(', ')} as this branch` : ''}`);
   if (want && verOf(html) !== want) throw new Error(`the live site has version ${verOf(html)}, not ${want}`);
-  if (!sameApp) throw new Error('the live site’s js/app.js isn’t this branch’s after 5 minutes');
+  if (!sameApp) throw new Error(`the live site’s ${older.join(', ')} isn’t this branch’s after 5 minutes`);
 
   const results = [];
   const chrome = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${testVoice()}`, '--disable-features=WebRtcHideLocalIpsWithMdns'] });
