@@ -297,10 +297,23 @@ async function homeOf(u) {
   await u.page.locator('#top [data-home]:visible').first().click();
   await u.page.waitForSelector('#home:not([hidden])');
 }
+// Since version 15 the home screen's big button opens the camera, and held, it
+// splits into Chorus, Posts and Encore: slide to one and let go.
+async function holdFor(u, which) {
+  await homeOf(u);
+  await u.page.locator('#home .hub.big').scrollIntoViewIfNeeded();
+  const b = await u.page.locator('#home .hub.big').boundingBox();
+  await u.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await u.page.mouse.down();
+  await u.page.waitForSelector(`.fan.open .fan-i.${which}`, { timeout: 5000 });
+  await u.page.waitForTimeout(400);
+  const t = await u.page.locator(`.fan-i.${which} .fan-c`).boundingBox();
+  await u.page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await u.page.mouse.up();
+}
 async function postsOf(u) {
   if (await u.page.$('#posts:not([hidden])')) return;
-  await homeOf(u);
-  await u.page.click('#top .postsbtn');
+  await holdFor(u, 'posts');
   await u.page.waitForSelector('#posts:not([hidden])');
 }
 async function postsCheck(A, B, C, wantRoute = 'relay') {
@@ -350,6 +363,108 @@ async function postsCheck(A, B, C, wantRoute = 'relay') {
   await fan.page.press(`${card} .pcin`, 'Enter');
   await A.page.waitForFunction(s => { const x = document.querySelector(s)?.textContent || ''; return x.includes('Lovely colours!') && x.includes('Liked by'); }, card, { timeout: 90000 });
   log(`${fan.name}'s like and comment reached ${A.name} ${since(t2)} later`);
+}
+
+// Since version 15: the camera. A, on a phone, taps the big button, takes a
+// photo, picks a filter and sends it to B with a few words; then, from their
+// chat, holds the shutter for a short video and sends that too. Each sees
+// whether the other is on a phone or a computer, and B's "happy birthday"
+// sends balloons up A's screen.
+async function chatWith(u, pid) {
+  await homeOf(u);
+  await u.page.click(`#dock .f[data-open="${pid}"]`);
+  await u.page.waitForSelector('#feed:not([hidden])');
+}
+// Waits for the camera's picture; its brightness, 0 to 255.
+async function camPicture(u) {
+  await u.page.waitForSelector('.camera[data-mode="live"]', { timeout: 15000 });
+  for (const end = Date.now() + 20000; Date.now() < end; await wait(300)) {
+    const msg = await u.page.$eval('.cam-msg:not([hidden])', e => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+    if (msg) throw new Error(`${u.name}'s camera says: ${msg}`);
+    const lit = await u.page.evaluate(() => {
+      const v = document.querySelector('.cam-view');
+      if (!v || !v.width) return -1;
+      const c = Object.assign(document.createElement('canvas'), { width: 32, height: 32 });
+      const g = c.getContext('2d');
+      g.drawImage(v, 0, 0, 32, 32);
+      const d = g.getImageData(0, 0, 32, 32).data;
+      let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) / 3;
+      return Math.round(s / 1024);
+    }).catch(() => -1);
+    if (lit > 5) return lit;
+  }
+  throw new Error(`${u.name}'s camera shows no picture`);
+}
+// The video in a <video>: its size and kind, and whether this browser plays it.
+const CLIP = async sel => {
+  const v = [...document.querySelectorAll(sel)].pop();
+  if (!v?.src?.startsWith('blob:')) return { type: 'none', kb: 0, w: 0 };
+  const b = await fetch(v.src).then(r => r.blob()).catch(() => null);
+  await Promise.race([new Promise(r => (v.readyState >= 1 ? r() : v.addEventListener('loadedmetadata', r, { once: true }))), new Promise(r => setTimeout(r, 6000))]);
+  return { type: b?.type || '?', kb: b ? Math.round(b.size / 1024) : 0, w: v.videoWidth, h: v.videoHeight, s: Number.isFinite(v.duration) ? +v.duration.toFixed(1) : null };
+};
+async function cameraCheck(A, B) {
+  const { idA, idB } = await befriend(A, B, 'relay');
+  const label = (u, pid) => u.page.$eval(`#dock .f[data-open="${pid}"]`, e => e.getAttribute('aria-label') || '').catch(() => '');
+  await until(async () => /on their phone|phone on/.test(await label(B, idA)), 30000, `${B.name} seeing that ${A.name} is on a phone`);
+  await until(async () => /on their computer|computer on/.test(await label(A, idB)), 30000, `${A.name} seeing that ${B.name} is on a computer`);
+  log(`${B.name}'s friends bar: "${await label(B, idA)}"; ${A.name}'s: "${await label(A, idB)}"`);
+
+  // A photo from the home screen, with a filter and a few words.
+  await homeOf(A);
+  await A.page.click('#home .hub.big');
+  const lit = await camPicture(A);
+  log(`${A.name}'s camera: brightness ${lit}, ${await A.page.$eval('.cam-view', c => `${c.width}×${c.height}`)}, ${await A.page.$$eval('.cam-chip', l => l.length)} filters`);
+  await A.page.click('.cam-shutter');
+  await A.page.waitForSelector('.camera[data-mode="photo"]', { timeout: 10000 });
+  await A.page.click('.cam-chip:has-text("Golden")');
+  const words = `From ${A.name}'s camera, ${new Date().toISOString().slice(11, 19)}`;
+  await A.page.fill('.cam-cap', words);
+  await A.page.click(`.cam-tg[data-to*="${idB}"]`);
+  const go = await A.page.$eval('.cam-go', b => b.textContent.trim());
+  if (!go.includes(`Send to ${B.name}`)) throw new Error(`the camera's button says "${go}"`);
+  let t = Date.now();
+  await A.page.click('.cam-go');
+  await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
+  await chatWith(B, idA);
+  await B.page.waitForFunction(x => (document.querySelector('#feed')?.textContent || '').includes(x)
+    && [...document.querySelectorAll('#feed .msg.them .img img')].some(i => i.complete && i.naturalWidth > 0), words, { timeout: 90000 });
+  log(`${A.name} → ${B.name}: the photo from the camera, Golden, with its words, arrived in ${since(t)}`);
+
+  // A short video from their chat: hold the shutter.
+  await chatWith(A, idB);
+  await A.page.click('#camBtn');
+  await camPicture(A);
+  const box = await A.page.locator('.cam-shutter').boundingBox();
+  await A.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await A.page.mouse.down();
+  await A.page.waitForSelector('.camera.rec', { timeout: 5000 });
+  await A.page.waitForTimeout(2500);
+  await A.page.mouse.up();
+  await A.page.waitForSelector('.camera[data-mode="video"]', { timeout: 15000 });
+  const clip = await A.page.evaluate(CLIP, '.cam-clip');
+  log(`${A.name} recorded ${clip.s ?? '?'} s: ${clip.type}, ${clip.w}×${clip.h}, ${clip.kb} kB`);
+  if (!clip.w || !clip.kb) throw new Error(`${A.name}'s video doesn't play back: ${JSON.stringify(clip)}`);
+  const pre = await A.page.$eval('.cam-tg[aria-pressed="true"]', b => b.textContent.trim()).catch(() => '');
+  if (!pre.includes(B.name)) throw new Error(`from ${A.name}'s chat with ${B.name}, the camera has "${pre}" chosen`);
+  t = Date.now();
+  await A.page.click('.cam-go');
+  await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
+  await A.page.waitForSelector('#feed:not([hidden]) .msg.me video.clip', { timeout: 20000 });
+  await B.page.waitForSelector('#feed .msg.them video.clip', { timeout: 150000 });
+  const got = await B.page.evaluate(CLIP, '#feed .msg.them video.clip');
+  log(`${B.name} got the video ${since(t)} later: ${got.type}, ${got.kb} kB, ${got.w ? `plays at ${got.w}×${got.h}` : 'this test browser can’t play this kind (phones and Chrome can)'}`);
+  if (Math.abs(got.kb - clip.kb) > 1) throw new Error(`the video arrived with ${got.kb} kB of ${clip.kb}`);
+
+  // Happy birthday: balloons on A's screen too.
+  t = Date.now();
+  await say(B, A, `Happy birthday ${A.name}! 🎉`);
+  await A.page.waitForSelector('canvas.fx', { timeout: 8000 });
+  log(`${A.name} sees the birthday balloons ${since(t)} after ${B.name} sent it`);
+  await A.page.waitForFunction(() => !document.querySelector('canvas.fx'), null, { timeout: 20000 });
+  const errs = A.notes.filter(n => n.startsWith('pageerror'));
+  if (errs.length) throw new Error(`${A.name}'s page had errors: ${errs[0]}`);
 }
 
 // What u gets of pid's call through the server: packets, pieces of sound and
@@ -1011,6 +1126,31 @@ async function screensOf(u, problems) {
   await fits(u, 'move to another device', problems);
   await u.page.keyboard.press('Escape');
   await u.page.waitForTimeout(400);
+  // Since version 15: the big button, held, splits into three.
+  await homeOf(u);
+  await u.page.locator('#home .hub.big').scrollIntoViewIfNeeded();
+  const b = await u.page.locator('#home .hub.big').boundingBox();
+  await u.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await u.page.mouse.down();
+  if (await u.page.waitForSelector('.fan.open .fan-i.posts', { timeout: 5000 }).catch(() => null)) {
+    await fits(u, 'the big button, held', problems);
+    const off = await u.page.$$eval('.fan-i', l => l.filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map(e => e.textContent.trim()));
+    if (off.length) problems.push(`the big button, held: ${off.join(', ')} off the screen`);
+    const t = await u.page.locator('.fan-i.posts .fan-c').boundingBox();
+    await u.page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+    await u.page.mouse.up();
+    if (await u.page.waitForSelector('#posts:not([hidden])', { timeout: 5000 }).catch(() => null)) await fits(u, 'Posts, before any', problems);
+    else problems.push('letting go on Posts doesn’t open Posts');
+  } else {
+    await u.page.mouse.up();
+    problems.push('holding the big button doesn’t split it into three');
+  }
+  await homeOf(u);
+  await u.page.click('#home .hver [data-act="news"]');
+  await u.page.waitForSelector('.sheet.newsheet');
+  await fits(u, 'what’s new', problems);
+  await u.page.keyboard.press('Escape');
+  await u.page.waitForTimeout(400);
   if (await u.page.evaluate(() => 'Notification' in window)) { log(`${u.name}: this WebKit keeps notifications, so the Home Screen nudge isn't shown`); return; }
   await u.page.click('.nudge [data-act="homescreen"]', { timeout: 10000 }).catch(() => problems.push('no "Show me how" for the Home Screen on the home screen'));
   if (await u.page.$('.sheet.homescreen')) await fits(u, 'the Home Screen guide', problems);
@@ -1238,6 +1378,8 @@ async function wakeByPush(A, B) {
     async () => [await user(chrome, 'Mila', desk), await user(chrome, 'Theo', phone)], (a, b) => inviteLink(a, b, 'relay'));
   await run('posts: a photo post to a friend and a friend of a friend, likes and comments back, no direct connection possible',
     async () => [await user(chrome, 'Zoe', android), await user(chrome, 'Ari', phone), await user(chrome, 'Bea', desk)], postsCheck);
+  await run('camera: a photo with a filter and a short video from an Android phone to a computer, phone or computer, a birthday effect back, no direct connection possible',
+    async () => [await user(chrome, 'Oli', android), await user(chrome, 'Pam', desk)], cameraCheck);
   await run('crossed friend requests, no direct connection possible',
     async () => [await user(chrome, 'Ana', android), await user(chrome, 'Ben', phone)], crossedRequests);
   await run('call with no direct connection possible (two computers)',
@@ -1259,6 +1401,8 @@ async function wakeByPush(A, B) {
       async () => [await user(chrome, 'Gus', desk), await user(wk, 'Hana', { ...devices['iPhone 13'] })], (a, b) => inviteLink(a, b, 'relay'));
     await run('posts: a photo post from the iPhone engine (WebKit) to a computer, no direct connection possible',
       async () => [await user(wk, 'Ida', { ...devices['iPhone 13'] }), await user(chrome, 'Jay', desk)], (a, b) => postsCheck(a, b, null));
+    await run('camera: a photo with a filter and a short video from the iPhone engine (WebKit) to a computer, a birthday effect back, no direct connection possible',
+      async () => [await user(wk, 'Rex', { ...devices['iPhone 13'] }, { grant: true }), await user(chrome, 'Sia', desk)], cameraCheck);
     await run('call between a computer and the iPhone engine (WebKit), no direct connection possible',
       async () => [await user(chrome, 'Kai', desk), await user(wk, 'Lou', { ...devices['iPhone 13'] }, { grant: true })], callThroughServer);
     await run('call between a computer and the iPhone engine (WebKit), direct connection allowed: the louder sound',
