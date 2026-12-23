@@ -19,6 +19,16 @@
 
 export const NEWS = [
   {
+    v: 20,
+    date: 'December 2026',
+    items: [
+      { icon: 'sparkle', title: 'Over 30 new message effects', text: 'Good morning brings the sun up, make a wish sends shooting stars, let’s go launches a rocket, and there’s Halloween, Diwali, Eid, snow, rain and much more, in English, French and Spanish. Send three or more of one emoji to make it rain.' },
+      { icon: 'globe', title: 'Choose how far a post goes', text: 'Pick 1 to 7 steps when you post: 1 is only your friends, 2 is their friends too, and so on.' },
+      { icon: 'trash', title: 'Deleted a post? Post again', text: 'After you delete a post, texting waits until your next one. Calls carry on as before.' },
+      { icon: 'phone', title: 'A new ringtone', text: 'Harmonie is now a whole beat, with a hard kick, a deep bass and bright synths. Hear it in Settings › Sound & video.' },
+    ],
+  },
+  {
     v: 19,
     date: 'December 2026',
     items: [

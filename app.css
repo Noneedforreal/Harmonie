@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 19; /* the release; app.js checks it matches */
+  --harmonie: 20; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -556,7 +556,14 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .sheet.compose { display: grid; gap: 12px; }
 .sheet.compose h2 { margin: 0; }
 .pc-who { display: flex; align-items: center; gap: 12px; }
-.pc-who .seg { flex: 1; margin: 0; }
+/* How far a post goes: 1 to 7 steps; the steps on the way are tinted. */
+.pc-reach { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.pc-reach-h { font-size: 12.5px; font-weight: 600; color: var(--mute); }
+.reach { display: flex; gap: 3px; padding: 4px; border-radius: 14px; background: var(--soft); }
+.reach button { flex: 1 1 0; min-width: 0; height: 34px; border-radius: 10px; font-size: 14.5px; font-weight: 700; color: var(--mute); font-variant-numeric: tabular-nums; transition: background .15s, color .15s, transform .15s; }
+.reach button.in { background: color-mix(in srgb, var(--accent) 15%, var(--bg)); color: var(--ink2); }
+.reach button[aria-checked="true"] { background: var(--accent); color: #fff; box-shadow: 0 1px 4px rgba(255, 90, 78, .35); }
+.reach button:active { transform: scale(.94); }
 .pc-text { height: auto; min-height: 112px; padding: 12px 14px; resize: vertical; line-height: 1.45; }
 .pc-pics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .pc-pic { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--soft); }
@@ -693,11 +700,6 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
   .post { padding: 12px 12px 10px; border-radius: 20px; }
   .ppics { margin: 0 -4px; }
   .pc-who > .av { display: none; }
-}
-/* Three choices of who sees a post: on a phone, without icons, and a label may take two lines. */
-.seg.three button { flex: 1 1 0; min-width: 0; height: auto; min-height: 36px; padding: 5px 6px; white-space: normal; line-height: 1.15; text-align: center; }
-@media (max-width: 440px) {
-  .pc-who .seg button .i { display: none; }
 }
 @media (max-width: 380px) {
   .top .pnewbtn { padding: 4px 10px; }

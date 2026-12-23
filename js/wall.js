@@ -33,22 +33,20 @@ const steps = () => `<ol class="steps3">
     <li><b>Write something or add a photo</b></li>
     <li><b>Tap Post</b></li>
   </ol>`;
-// Who can see a post, as a small icon (words don't fit next to a name on phones).
-// Who can see a post: only friends, friends of friends, or people up to 7 steps away.
-const AUD = {
-  far: { icon: 'globe', label: 'Up to 7 steps', line: 'Your friends pass it on to their friends, and they to theirs, up to 7 steps away from you.' },
-  fof: { icon: 'users', label: 'Friends of friends', line: 'Your friends and their friends can see this post.' },
-  friends: { icon: 'user', label: 'Only friends', line: 'Only your friends can see this post.' },
-};
-const audOf = p => { const r = posts.reach(p); return r === 1 ? 'friends' : r === 2 ? 'fof' : 'far'; };
+// How far a post goes: 1 step (only your friends), 2 (and their friends), and
+// on, up to 7 steps away. Next to a name it's a small icon (words don't fit on phones).
+const reachIcon = n => (n === 1 ? 'user' : n === 2 ? 'users' : 'globe');
+const reachName = n => (n === 1 ? 'only your friends' : n === 2 ? 'friends of friends' : n === posts.REACH ? 'as far as posts go' : `up to ${n} steps away`);
+const reachLine = n => (n === 1 ? 'Only your friends can see this post.'
+  : n === 2 ? 'Your friends and their friends can see this post.'
+  : `Your friends pass it on to their friends, and they to theirs, up to ${n} steps away from you${n === posts.REACH ? ': as far as a post goes' : ''}.`);
 const audIcon = p => {
   const r = posts.reach(p), t = r === 1 ? 'Only friends can see it' : r === 2 ? 'Friends of friends can see it' : `People up to ${r} steps away can see it`;
-  return `<span class="paud" role="img" aria-label="${t}" title="${t}">${icon(AUD[audOf(p)].icon)}</span>`;
+  return `<span class="paud" role="img" aria-label="${t}" title="${t}">${icon(reachIcon(r))}</span>`;
 };
-const whoSees = 'Your posts go to your friends, and on to their friends, up to 7 steps away, unless you choose Friends of friends or Only friends.';
-// The choice of who sees a new post: up to 7 steps away unless you chose otherwise
-// (until version 18, friends of friends was the most a post could go).
-const audPref = () => { const v = A.pref('postAud'); return v === 'friends' || v === 'fof' ? v : 'far'; };
+const whoSees = 'You choose how far each post goes: 1 step is only your friends, 2 is their friends too, and so on, up to 7 steps away.';
+// How far a new post goes: as far as the last one, 7 steps if you never chose.
+const audPref = () => posts.stepsOf(A.pref('postAud'));
 
 // Opens the page, or starts it over: the feed in a new order, from the top.
 // o.first: a post to put first (yours, just posted). o.keep: stay where you were.
@@ -245,7 +243,7 @@ function postMenu(id, anchor) {
   if (by === A.me()) {
     return menu(anchor, [{
       label: 'Delete post', icon: 'trash', danger: true,
-      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it. The texts and call time it gave you go too.', 'Delete', () => { posts.remove(id); A.deleted(id); }),
+      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it. The texts and call time it gave you go too, and texting waits until you post again.', 'Delete', () => { posts.remove(id); A.deleted(id); }),
     }], { align: 'right' });
   }
   menu(anchor, [
@@ -433,8 +431,10 @@ export function compose(o = {}) {
   const el = sheet(`
     <div class="pc-h"><h2>New post</h2>${streak.chip()}</div>
     <div class="pc-who">${avatar(A.meC(), 40)}
-      <div class="seg three" role="radiogroup" aria-label="Who can see it" data-seg="aud">
-        ${Object.entries(AUD).map(([v, a]) => `<button type="button" role="radio" data-v="${v}" aria-checked="${st.aud === v}">${icon(a.icon)}${a.label}</button>`).join('')}
+      <div class="pc-reach"><span class="pc-reach-h" id="pcReachH">How far it goes</span>
+        <div class="reach" role="radiogroup" aria-labelledby="pcReachH" data-seg="aud">
+          ${Array.from({ length: posts.REACH }, (_, i) => i + 1).map(n => `<button type="button" role="radio" data-v="${n}" aria-checked="${st.aud === n}" tabindex="${st.aud === n ? 0 : -1}" aria-label="${n} ${n === 1 ? 'step' : 'steps'}: ${reachName(n)}">${n}</button>`).join('')}
+        </div>
       </div>
     </div>
     <textarea class="input pc-text" id="pcText" maxlength="${posts.LIMITS.text}" rows="4" placeholder="What’s new? Write something, or add a photo." aria-label="Your post">${esc(W.draft)}</textarea>
@@ -470,7 +470,13 @@ export function compose(o = {}) {
     $in('#pcAddPics').hidden = st.pics.length > 0;
     $in('#pcCam').hidden = st.pics.length > 0;
     $in('#pcTools').hidden = st.pics.length > 0;
-    $in('#pcAud').innerHTML = `${icon(AUD[st.aud].icon)}${AUD[st.aud].line}`;
+    $in('#pcAud').innerHTML = `${icon(reachIcon(st.aud))}${reachLine(st.aud)}`;
+    for (const r of el.querySelectorAll('[data-seg="aud"] button')) {
+      const n = +r.dataset.v;
+      r.setAttribute('aria-checked', n === st.aud);
+      r.tabIndex = n === st.aud ? 0 : -1;
+      r.classList.toggle('in', n < st.aud); // the steps it reaches on the way
+    }
     const marked = st.pics.find(x => x.ai);
     if (marked) ai.checked = true;
     ai.disabled = !!marked;
@@ -493,16 +499,21 @@ export function compose(o = {}) {
     }
   };
   ta.addEventListener('input', sync);
+  // The arrow keys go along the steps, as in any group of radio buttons.
+  $in('[data-seg="aud"]').addEventListener('keydown', e => {
+    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, Home: -posts.REACH, End: posts.REACH }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    st.aud = Math.max(1, Math.min(posts.REACH, st.aud + d));
+    sync();
+    $in(`[data-seg="aud"] [data-v="${st.aud}"]`).focus();
+  });
   ta.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); add(f); } });
   $in('#pcFile').addEventListener('change', e => { add([...e.target.files]); e.target.value = ''; });
   el.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.v) {
-      st.aud = b.dataset.v;
-      for (const r of el.querySelectorAll('[data-seg="aud"] button')) r.setAttribute('aria-checked', r === b);
-      return sync();
-    }
+    if (b.dataset.v) { st.aud = +b.dataset.v; return sync(); }
     if (b.dataset.rm) { const [x] = st.pics.splice(+b.dataset.rm, 1); URL.revokeObjectURL(x.url); return sync(); }
     if (b.dataset.x === 'pic') return $in('#pcFile').click();
     if (b.dataset.x === 'cam') { W.draft = ta.value; closeSheet(); return A.camera({ stay: o.stay }); }

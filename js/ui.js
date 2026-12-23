@@ -304,7 +304,7 @@ export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine',
 }
 // A major chord runs through every sound: it is called harmonie, after all.
 // Ringtones: [name, notes, how they sound, seconds from one ring to the next].
-// Harmonie's own is played by a little band (ringtone.js).
+// Harmonie's own is a whole beat, played into memory by ringtone.js (the band).
 const BAND = 'band';
 export const RINGS = {
   harmonie: ['Harmonie', BAND],
@@ -345,15 +345,16 @@ export const sfx = {
 
 /* ---------- the band ---------- */
 
-// The band plays its eight seconds into memory once, in a worker so the page
-// doesn't stall (here, where there's no worker), and then they go round.
+// The band plays its 13 seconds into memory once, in a worker so the page
+// doesn't stall (here, where there's no worker), and then they go round. A slow
+// phone can take a few seconds: it starts soon after harmonie does.
 let bandPcm = null, bandBuf = null;
 export function bandReady() {
   return bandPcm ||= new Promise((res, rej) => {
     const here = () => { try { res(renderBand(44100)); } catch (e) { rej(e); } };
     let w;
     try { w = new Worker(new URL('./ringtone.js', import.meta.url), { type: 'module' }); } catch { return here(); }
-    const late = setTimeout(() => { w.terminate(); here(); }, 8000);
+    const late = setTimeout(() => { w.terminate(); here(); }, 20000);
     w.onmessage = e => { clearTimeout(late); w.terminate(); if (e.data?.L) res(e.data); else here(); };
     w.onerror = e => { e.preventDefault?.(); clearTimeout(late); w.terminate(); here(); };
     w.postMessage(44100);

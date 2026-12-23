@@ -84,8 +84,9 @@ export const between = (a, b) => Math.round((dateOf(b) - dateOf(a)) / 864e5);
 // What's kept: n days in a row up to the last day you posted, your best, the
 // days you posted lately (for the calendar), which reminders were shown, and
 // the bank: texts and seconds of calls left (below 0 after a deleted post
-// took back more than was left), and what each recent post of yours gave, to
-// take it back if you delete the post.
+// took back more than was left), what each recent post of yours gave, to
+// take it back if you delete the post, and when you last deleted one (d:
+// texting waits for your next post).
 const int = x => (Number.isSafeInteger(x) && x > 0 ? Math.min(x, 1e6) : 0);
 const day = x => (typeof x === 'string' && DAY.test(x) ? x : '');
 const whole = x => (Number.isFinite(x) ? Math.max(-1e7, Math.min(1e7, Math.round(x))) : 0);
@@ -98,7 +99,7 @@ function cleanBank(b) {
       if (POST_ID.test(id) && Array.isArray(v)) g[id] = [Math.max(0, whole(v[0])), Math.max(0, whole(v[1])), Number.isFinite(v[2]) && v[2] > 0 ? Math.round(v[2]) : 0];
     }
   }
-  return { t: whole(b.t), s: whole(b.s), g, hi: b.hi ? 1 : 0 };
+  return { t: whole(b.t), s: whole(b.s), g, hi: b.hi ? 1 : 0, d: Number.isFinite(b.d) && b.d > 0 ? Math.round(b.d) : 0 };
 }
 function load() {
   const o = A.get();
@@ -151,7 +152,9 @@ export function record(t = Date.now()) {
 // someone uses call time. Each post gives more of both: how much depends on
 // your streak (LEVELS), and a Legend has no limits at all. Deleting a post
 // takes back what it gave, even if it's been used: then you're behind until
-// your next post. Call time is written down every few seconds, not each one.
+// your next post. And after you delete a post, texting waits for your next
+// one (posting anything opens it again; calls carry on; erasing harmonie from
+// the device clears it all). Call time is written down every few seconds.
 export const unlimited = (n = current().n) => !levelOf(n).texts;
 // What a post gives you now: { texts, mins } (0 for a Legend: there's no limit).
 export const earn = (n = current().n) => { const l = levelOf(n); return { texts: l.texts, mins: l.mins }; };
@@ -164,8 +167,11 @@ export function left() {
 }
 // What the next post gives: { texts, mins }, all 0 once today's posts have given all they can.
 export const nextGift = () => (giftsToday() >= GIFTS_A_DAY ? { texts: 0, mins: 0 } : earn());
-// Whether there are n texts to send (posting: with what a post about to go out gives).
-export const canText = (n = 1, posting = false) => unlimited() || load().bank.t + (posting ? nextGift().texts : 0) >= n;
+// Whether you deleted a post and haven't posted since: texting waits.
+export const locked = () => !!load().bank.d;
+// Whether there are n texts to send (posting: with what a post about to go out
+// gives; a post about to go out also ends the wait after a deleted one).
+export const canText = (n = 1, posting = false) => (posting || !locked()) && (unlimited() || load().bank.t + (posting ? nextGift().texts : 0) >= n);
 export function spendTexts(n = 1) {
   if (unlimited() || n <= 0) return;
   const s = load();
@@ -216,7 +222,7 @@ function give(id, n) {
   return l;
 }
 // A post of yours was deleted: what it gave goes back. Null if it gave nothing.
-export function takeBack(id) {
+export function takeBack(id, quiet = false) {
   flushCall();
   const s = load(), g = s.bank.g[id];
   if (!g) return null;
@@ -224,12 +230,30 @@ export function takeBack(id) {
   s.bank.t -= g[0];
   s.bank.s -= g[1];
   store(s);
-  pop({ size: 'small', big: emo('↩️'), title: `−${g[0]} texts · −${Math.round(g[1] / 60)} min`, text: 'Deleting a post takes back the texts and call time it gave.', ms: 4200 });
+  if (!quiet) pop({ size: 'small', big: emo('↩️'), title: `−${g[0]} texts · −${Math.round(g[1] / 60)} min`, text: 'Deleting a post takes back the texts and call time it gave.', ms: 4200 });
   return { texts: g[0], mins: Math.round(g[1] / 60) };
+}
+// You deleted a post of yours: what it gave goes back, and texting waits
+// until you post again.
+export function deletedPost(id) {
+  const back = takeBack(id, true), s = load();
+  s.bank.d = Date.now();
+  store(s);
+  pop({ big: emo('🗑️'), title: 'Post deleted', text: `${back ? `It took back ${back.texts} texts and ${back.mins} min of calls. ` : ''}Post again to keep texting: messages wait for your next post.`, action: 'New post', onAction: A.post, ms: 7000, ding: 'pop' });
+  return back;
+}
+// A post went out: texting is open again. Whether it had been waiting.
+function unlock() {
+  const s = load();
+  if (!s.bank.d) return false;
+  s.bank.d = 0;
+  store(s);
+  return true;
 }
 // "24 texts · 18 min of calls", for the Posts page and the streak sheet.
 export function bankText() {
   const l = left();
+  if (locked()) return `Texting waits for your next post · ${l.secs === Infinity ? 'unlimited calls' : `${Math.max(0, Math.floor(l.secs / 60))} min of calls`}`;
   if (l.texts === Infinity) return 'Unlimited texts and calls';
   return `${plural(Math.max(0, l.texts), 'text')} · ${Math.max(0, Math.floor(l.secs / 60))} min of calls`;
 }
@@ -317,6 +341,14 @@ const behind = n => `You’re ${plural(-n, 'text')} behind: a deleted post took 
 // o.camera: 'off' (Post is off: posting it too gives more) or 'on' (it's on, still short).
 // o.action: the button (null: none), with o.onAction; by default, New post.
 export function outOfTexts(need = 1, o = {}) {
+  // After a deleted post: any post opens texting again (camera 'on' is posting already).
+  if (locked() && o.camera !== 'on') {
+    const why = o.note ? 'Sending it is free, but a message with it waits: you deleted a post, so texting waits for your next one. Send it without a message, or post something first.'
+      : o.camera === 'off' ? 'You deleted a post, so texting waits for your next one. Post this too, and it can go to your chats.'
+      : 'You deleted a post, so messages wait for your next one. Post something, and you can text again.';
+    const act = o.action === null ? {} : { action: o.action || 'New post', onAction: o.onAction || A.post };
+    return pop({ big: emo('🗑️'), title: 'Post again to keep texting', text: why, ...act, ms: 7000, ding: 'pop' });
+  }
   const l = left(), e = nextGift(), has = Math.max(0, l.texts);
   const title = has > 0 ? `Only ${plural(has, 'text')} left` : 'Out of texts!';
   const more = e.texts ? `post something to get ${e.texts} more` : `posts give more again tomorrow (that’s ${GIFTS_A_DAY} today)`;
@@ -369,9 +401,10 @@ export function limitPop(kind, n = current().n) {
 // post gave (texts and call time), then the post's own: the more it shares,
 // the more pop-ups.
 export function posted({ id = '', text = '', pics = 0, video = false } = {}) {
-  const r = record(), got = give(id, r.n);
-  const gift = got ? [{ size: 'mid', ms: 2600, ding: 'pop', big: emo('🎁'), title: giftShort(got), text: `For messages and calls. ${nextOf(r.n)?.texts ? 'A longer streak gives more for each post.' : ''}`.trim() }]
-    : got === 0 ? [{ size: 'small', ms: 3200, big: emo('🎁'), title: `That’s ${GIFTS_A_DAY} posts today`, text: 'Posts give texts and call time again tomorrow.' }] : [];
+  const open = unlock(), r = record(), got = give(id, r.n), again = open ? 'Texting is back on! ' : '';
+  const gift = got ? [{ size: 'mid', ms: 2600, ding: 'pop', big: emo('🎁'), title: giftShort(got), text: `${again}For messages and calls. ${nextOf(r.n)?.texts ? 'A longer streak gives more for each post.' : ''}`.trim() }]
+    : got === 0 ? [{ size: 'small', ms: 3200, big: emo('🎁'), title: `That’s ${GIFTS_A_DAY} posts today`, text: `${again}Posts give texts and call time again tomorrow.` }]
+    : open ? [{ size: 'small', ms: 2600, ding: 'pop', big: emo('💬'), title: 'Texting is back on', text: 'Thanks for posting.' }] : [];
   const list = [...(r.first ? [streakPop(r)] : []), ...gift, ...rewards({ w: words(text), pics, video })];
   pops(list);
   return { ...r, gift: got ? { texts: got.texts, mins: got.mins } : null, pops: list.length };
@@ -437,7 +470,7 @@ export function open() {
     <ol class="st-days" aria-label="The last two weeks">${strip}</ol>
     <p class="fine st-best">Best streak: ${plural(c.best, 'day')}. You’re a ${lv.name}${c.next ? `: ${plural(c.next.at - c.n, 'more day')} to ${c.next.name}` : ''}.</p>
     <h3>Texts and calls</h3>
-    <div class="st-bank">${icon('chat')}<span><b>${esc(bankText())}</b><small>${lv.texts ? `Each message uses a text, and calls use call time. Each post gives you ${esc(giftText(lv))} (up to ${GIFTS_A_DAY} posts a day). Deleting a post takes them back.` : 'You’re a Legend: no limits on texts or calls.'}</small></span></div>
+    <div class="st-bank">${icon('chat')}<span><b>${esc(bankText())}</b><small>${lv.texts ? `Each message uses a text, and calls use call time. Each post gives you ${esc(giftText(lv))} (up to ${GIFTS_A_DAY} posts a day). Deleting a post takes them back, and texting waits until you post again.` : 'You’re a Legend: no limits on texts or calls. Deleting a post still means posting again before you text.'}</small></span></div>
     <h3>What grows with your streak</h3>
     <ol class="st-levels">${LEVELS.map(l => `<li class="${l.at <= c.n ? 'got' : ''}${l === lv ? ' now' : ''}">
       <span class="st-at">${l.at ? `Day ${l.at}` : 'Start'}</span><b>${l.name}</b><span class="st-lim">${limitShort(l)}<small>${esc(giftShort(l))}${l.texts ? ' a post' : ''}</small></span>${icon(l.at <= c.n ? 'check' : 'lock')}</li>`).join('')}</ol>
