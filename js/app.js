@@ -49,7 +49,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 19;
+const VERSION = 20;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -212,6 +212,8 @@ async function main() {
   // Version 18: posts can go up to 7 steps away. Friends of friends was the
   // furthest before, so whoever had it chosen has the furthest again.
   if (!S.settings.aud18) { if (S.settings.postAud === 'fof') S.settings.postAud = 'far'; S.settings.aud18 = true; save('settings'); }
+  // Version 20: how far a post goes is a number of steps, 1 to 7.
+  if (typeof S.settings.postAud !== 'number') { S.settings.postAud = posts.stepsOf(S.settings.postAud); save('settings'); }
   // A new account has no news to catch up on.
   if (joined && S.settings.newsSeen === undefined) { S.settings.newsSeen = newsLatest(); save('settings'); }
   applySettings();
@@ -3555,9 +3557,14 @@ function renderComposer() {
 function paintTexts(closed = false) {
   const el = $('#cxLeft');
   if (!el) return;
-  const n = streak.left().texts, show = !closed && n <= 10;
+  const n = streak.left().texts, wait = streak.locked(), show = !closed && (wait || n <= 10);
   el.hidden = !show;
   if (!show) return;
+  if (wait) { // a post was deleted: texting waits for the next one
+    el.classList.add('out');
+    el.innerHTML = `${icon('chat')}<span><b>Post to keep texting.</b> You deleted a post, so messages wait for your next one.</span><button type="button" class="btn sm primary" data-act="postmore">New post</button>`;
+    return;
+  }
   const e = streak.nextGift(), more = e.texts ? `A post gives you ${e.texts} more.` : 'Posts give more again tomorrow.';
   el.classList.toggle('out', n <= 0);
   el.innerHTML = `${icon('chat')}<span>${n > 0 ? `<b>${n === 1 ? '1 text' : `${n} texts`} left.</b> ${more}`
@@ -3852,7 +3859,7 @@ const wallHooks = {
     postedToast('Posted.');
     celebrate(id);
   },
-  deleted: id => { streak.takeBack(id); bankChanged(); },
+  deleted: id => { streak.deletedPost(id); bankChanged(); },
   // A message with a post or an answer sent to n chats uses n texts.
   canText: n => streak.canText(n),
   noTexts: n => streak.outOfTexts(n, { note: true }),
@@ -4035,7 +4042,7 @@ const camHooks = {
   canText: (n, posting) => streak.canText(n, posting),
   noTexts: (n, turnOnPost) => streak.outOfTexts(n, turnOnPost ? { camera: 'off', action: 'Post it too', onAction: turnOnPost } : { camera: 'on', action: null }),
   async post(m, text, ai) {
-    const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: ['friends', 'fof'].includes(S.settings.postAud) ? S.settings.postAud : 'far', ai: !!ai });
+    const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: posts.stepsOf(S.settings.postAud), ai: !!ai });
     S.settings.postTip = true;
     save('settings');
     return rec?.p.id || '';
@@ -4277,7 +4284,7 @@ function msgMenu(id, anchor) {
     canWrite(cv) && { label: 'Reply', icon: 'reply', on: () => startReply(id) },
     m.text && { label: 'Copy text', icon: 'copy', on: () => copy(m.text) },
     mine && m.text && { label: 'Edit', icon: 'edit', on: () => startEdit(id) },
-    S.settings.effects !== false && (fx.effectOf(m.text) || isBig(m)) && { label: 'Replay effect', icon: 'sparkle', on: () => fx.message(m, isBig(m), 'again') },
+    S.settings.effects !== false && fx.has(m, isBig(m)) && { label: 'Replay effect', icon: 'sparkle', on: () => fx.message(m, isBig(m), 'again') },
     url && { label: 'Save file', icon: 'download', on: () => { const a = Object.assign(document.createElement('a'), { href: url, download: m.file.name }); a.click(); } },
     mine && { label: 'Delete for everyone', icon: 'trash', danger: true, on: () => confirmDelete(id) },
   ];
@@ -5016,7 +5023,7 @@ const DEFAULTS = {
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
-  aiPosts: false, fofPosts: true, postAud: 'far', postTip: false, effects: true, hubTip: false,
+  aiPosts: false, fofPosts: true, postAud: 7, postTip: false, effects: true, hubTip: false,
   hideAddr: true,
 };
 
@@ -5141,7 +5148,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="tprev" aria-hidden="true"><div class="msg them first last"><div class="line"><div class="bub">Dinner at 8? I’ll bring dessert 🍰</div></div></div><div class="msg me first last"><div class="line"><div class="bub">Perfect, see you then!</div></div></div></div>
       <h3>Writing</h3>
       ${swHtml('sEnter', 'Enter sends the message', s.enter, coarse() ? 'On this device the send button sends, and Enter adds a new line.' : 'Shift + Enter adds a new line. When off, Ctrl + Enter sends.')}
-      ${swHtml('sFx', 'Message effects', s.effects !== false, 'Balloons for “happy birthday”, confetti, hearts and more, and emoji that move. Tap one to see it again.')}
+      ${swHtml('sFx', 'Message effects', s.effects !== false, 'Balloons for “happy birthday”, a sunrise for “good morning”, fireworks, hearts and over 30 more, and emoji that move. Tap one to see it again.')}
       ${installPrompt ? `<button class="btn wide" data-x="install">${icon('download')}Install harmonie as an app</button>` : ''}
       <h3 id="postsSet">Posts</h3>
       ${swHtml('sAiPosts', 'Show posts made with AI', !!s.aiPosts, 'Off: posts marked Made with AI stay hidden.')}

@@ -608,9 +608,13 @@ export async function prepPic(file) {
 
 /* ---------- what you do ---------- */
 
-// aud: 'far' (up to 7 steps away), 'fof' (friends of friends) or 'friends'.
+// How far a new post goes, from a choice: 1 step (only friends) to 7. Until
+// version 20 the choice was a word: 'friends' (1), 'fof' (2) or 'far' (7).
+// Anything else: the furthest.
+export const stepsOf = v => (v === 'friends' ? 1 : v === 'fof' ? 2 : Number.isSafeInteger(v) && v >= 1 && v <= REACH ? v : REACH);
+// aud: how many steps away it goes, 1 to 7 (or one of the old words, as stepsOf reads them).
 export async function create({ text, pics = [], aud, ai }) {
-  const id = uid(16), list = [];
+  const id = uid(16), list = [], n = stepsOf(aud);
   for (const x of pics.slice(0, LIMITS.pics)) {
     const buf = await x.blob.arrayBuffer(), fid = uid(16);
     await db.put('files', { id: fid, blob: new Blob([buf], { type: x.type }), name: 'photo', type: x.type, post: id, own: true });
@@ -619,10 +623,11 @@ export async function create({ text, pics = [], aud, ai }) {
   const color = H.color();
   const p = {
     id, by: me(), pub: H.pub(), name: String(H.name() || '').slice(0, 40), color: COLOR.test(color) ? color : '#8a8f98', at: now(),
-    aud: aud === 'friends' ? 'friends' : 'fof', ai: !!ai, text: String(text || '').slice(0, LIMITS.text), pics: list,
+    aud: n === 1 ? 'friends' : 'fof', ai: !!ai, text: String(text || '').slice(0, LIMITS.text), pics: list,
   };
   p.sig = await sign(postText(p));
-  if (aud === 'far') { p.reach = REACH; p.rsig = await sign(reachText(p)); }
+  // 3 steps or more: the reach is signed apart, so older versions still read the post (as 2 steps).
+  if (n >= 3) { p.reach = n; p.rsig = await sign(reachText(p)); }
   // Not "seen" yet: it shows among the new posts until you scroll past it.
   const rec = P.posts[id] = { p, acts: {}, has: [], from: '', got: p.at, seen: 0, seenN: 0, pics: Object.fromEntries(list.map(x => [x.id, 1])) };
   for (const x of list) picOf.set(x.id, id);

@@ -21,7 +21,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
 
 | Posts | Writing a post |
 | --- | --- |
-| ![A post from a friend of a friend, with a photo, likes and comments](screenshots/phone-posts.png) | ![Writing a post: who can see it (up to 7 steps away, friends of friends, or only friends), the words with a count of words and emojis, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
+| ![A post from a friend of a friend, with a photo, likes and comments](screenshots/phone-posts.png) | ![Writing a post: how far it goes, from 1 to 7 steps, the words with a count of words and emojis, a photo and the Made with AI switch](screenshots/phone-new-post.png) |
 
 | Post streak | Your streak |
 | --- | --- |
@@ -57,9 +57,9 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - replies, reactions, editing (press ↑ to edit your last message) and deleting;
   - photos, videos and files up to 25 MB, and voice messages;
   - typing indicators, read receipts, search and unread badges;
-  - **message effects:** write "happy birthday" and balloons float up the screen. Congratulations, I love you, happy new year, merry Christmas and good night have their own, and emoji sent on their own come alive.
+  - **message effects:** write "happy birthday" and balloons float up the screen, "good morning" and the sun comes up, "make a wish" and shooting stars cross the sky. Over 30 more have their own, from congratulations and I love you to Diwali, Eid and Halloween, in English, French and Spanish. Emoji sent on their own come alive, and three or more of one make it rain. See [Message effects](#message-effects).
 - **Groups**, with names, members and their own calls.
-- **Posts** for photos, videos and what you're up to. Your friends see them, then their friends, and on up to 7 steps away from you, unless you choose **Friends of friends** or **Only friends**. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
+- **Posts** for photos, videos and what you're up to. You choose how far each one goes: 1 step is only your friends, 2 is their friends too, and so on, up to 7 steps away from you. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
 - **Texts and call time come from posting.** Each message uses a text and calls use call time. Every post gives you more, and the longer your streak, the more each post gives. See [Texts and call time](#texts-and-call-time).
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. Five big buttons along the bottom do what you need most (mute, camera, speaker or screen sharing, reactions and hanging up); your devices and a bigger call are at the top. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
@@ -173,7 +173,7 @@ Since version 13:
 ## Notifications and ringing
 
 - **Calls ring full screen** with the ringtone chosen in **Settings → Sound & video**, and Android phones vibrate too.
-  - The ringtone **Harmonie**, the one you get unless you pick another, is harmonie's own tune (since version 13): a little band of marimba, glockenspiel and kalimba, with a plucked bass, a soft pad, a shaker, claps and a kick. It's played in your browser rather than from a sound file. Tap a ringtone in the settings to hear it once. **Bright**, **Soft** and **Classic** are still there.
+  - The ringtone **Harmonie**, the one you get unless you pick another, is harmonie's own tune (since version 13), and since version 20 a whole beat at 144 beats a minute: a hard kick and claps, a deep 808 bass, wide bright chords that pump with the kick, the harmonie tune on a lead synth with bells, an 8-bit answer, and a build-up that drops back into the start each time round. It's played in your browser rather than from a sound file, so nothing in it comes from anywhere else. Tap a ringtone in the settings to hear it once. **Bright**, **Soft** and **Classic** are still there.
   - **Answer** or **Video** to pick up.
   - **Decline** to say no, or **Reply with a message** to decline and send a ready reply, such as *Can’t talk right now. I’ll call you back.*
   - On a computer, **Esc** only stops the ringing.
@@ -357,6 +357,45 @@ To fix it, **both of you close harmonie completely and open it again**, so you b
 
 If one of you tapped **Decline** in an earlier version, that blocked the other person. Unblock them in **Settings → Privacy**, or open their link and choose **Add friend**: that unblocks them too.
 
+## Message effects
+
+Some words fill the screen for a few seconds, on your screen and on your friend's, and the message itself moves along. They work in English, French and Spanish.
+
+| Write | And |
+|---|---|
+| happy birthday, hbd | balloons float up, with confetti |
+| congrats, well done, bravo | confetti cannons |
+| so proud of you, we did it! | a trophy in a ring of light |
+| happy graduation, class of 2027 | caps thrown in the air |
+| I love you, ily | hearts float up |
+| miss you | a paper plane loops the loop, leaving hearts |
+| sending hugs, get well soon | a warm glow, and hearts gather |
+| thank you so much | a bouquet grows |
+| good luck, fingers crossed | four-leaf clovers drift down |
+| good morning, rise and shine | the sun comes up, and birds fly across |
+| good night, sweet dreams | a night sky, with the moon and stars |
+| so sleepy, zzz | Z, z, z, floating up |
+| make a wish | shooting stars |
+| hahahaha, lmaooo, rofl, jajaja, mdrrr | laughing faces and HA! |
+| yaaay, woohoo, hooray | confetti poppers |
+| let's gooo, to the moon | a rocket takes off |
+| let's party | the lights go down, and a mirror ball turns |
+| cheers! | a bottle pops, and a toast |
+| welcome home, welcome to the team | bunting and confetti |
+| boom, mind blown | a flash, a shockwave and sparks |
+| mic drop | a microphone drops into the spotlight |
+| slay, so iconic | a crown comes down |
+| abracadabra, ta-da, voilà! | a wand leaves sparkles |
+| it's snowing, it's raining | snow piles up, rain splashes |
+| rainbow, happy pride | a rainbow between two clouds |
+| happy new year, happy lunar new year | fireworks; red lanterns and firecrackers |
+| merry Christmas, happy Hanukkah, happy Diwali, Eid Mubarak, happy Easter, happy Halloween, happy Valentine's | snow; a menorah lights up; lamps and golden fireworks; a crescent moon and lanterns; eggs and chicks; bats, ghosts and pumpkins; a big beating heart |
+| happy Thanksgiving, happy spring | autumn leaves; blossom and flowers |
+
+**Emoji come alive.** Send emoji on their own, and they're big and move: a heart beats, a laughing face rocks, a rocket takes off, a bomb goes off. Send three or more of one emoji, and it rains them, piling up at the bottom.
+
+To see one again, choose **Replay effect** in the message's menu (hold the message, or right-click it on a computer), or tap a big emoji. Everything is drawn on your device from the message's words: nothing extra is sent. Turn effects off in **Settings → Chats & look → Message effects**. If your device is set to reduce motion, each effect is a single emoji instead.
+
 ## Posts
 
 Share photos, videos and what you're up to with your friends. Hold the big button on the home screen and choose **Posts**, or tap **See all** under the newest posts on the home screen.
@@ -369,14 +408,13 @@ Share photos, videos and what you're up to with your friends. Hold the big butto
 
 **Who sees your posts:**
 
-- **Up to 7 steps** (chosen at first): your friends pass it on to their friends, they to theirs, and so on, up to 7 steps away from you. Someone who isn't your friend sees how they got it, such as "Friend of Ben" (2 steps away) or "4 steps away, via Dan".
-- **Friends of friends:** your friends, and their friends.
-- **Only friends:** just your friends.
-- Nobody else. There's no public page and no search: posts only go from friend to friend. harmonie remembers which one you chose last.
-- Someone still on harmonie 17 or older handles a 7-step post as **Friends of friends**: it stops with them, or with their friends if they're your friend.
+- **How far it goes**, under the words: tap a number from **1** to **7**. **1** is only your friends. **2** is your friends and their friends. **3** and up: your friends pass it on to their friends, they to theirs, and so on, that many steps away from you. 7 is as far as a post goes, and what you get unless you choose.
+- Someone who isn't your friend sees how they got it, such as "Friend of Ben" (2 steps away) or "4 steps away, via Dan".
+- Nobody else. There's no public page and no search: posts only go from friend to friend. harmonie remembers how far your last post went.
+- Someone still on harmonie 17 or older handles a post of 3 steps or more as 2 steps: it stops with them, or with their friends if they're your friend.
 - Like anything you send, a friend could still pass a post on, for example with a screenshot.
 
-**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post shared with **Only friends** can't be sent on to someone who isn't the author's friend, and a post that has gone as far as its author chose can't go further. Sending a post is free; a message with it uses a text for each chat (see [Texts and call time](#texts-and-call-time)).
+**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post that goes 1 step (only friends) can't be sent on to someone who isn't the author's friend, and a post that has gone as far as its author chose can't go further. Sending a post is free; a message with it uses a text for each chat (see [Texts and call time](#texts-and-call-time)).
 
 **From the camera.** Choose **Post** among the people to send a photo or video to, and it's posted (videos up to 15 seconds).
 
@@ -397,7 +435,7 @@ Posts you've seen move down under **You're all caught up**, so new ones are alwa
 - When you post, turn on **Made with AI** if AI made the pictures or the words.
 - harmonie also looks inside each photo you add for the marks that AI tools leave (such as Midjourney, DALL·E, Stable Diffusion, Adobe Firefly or Google's), and then marks the post itself. A picture whose marks were removed, such as a screenshot of one, can't be caught this way.
 
-**How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. Unless you chose **Only friends**, your friends pass it on to their friends, and so on, as far as you chose. Each harmonie on the way counts the steps and stops at your limit. Each post, like and comment is signed by whoever made it, and so is how far a post may go, so nobody passing it on can change it, send it further than you chose, or pretend to be someone else. harmonie refuses a post that was changed, keeps one changed to go further to friends of friends, and puts both in the [security log](#break-in-alerts). (Like a screenshot, an app someone changed could still pass a post on.) Posts are kept encrypted on each device, like messages.
+**How posts travel.** There's no server for posts either. harmonie sends a new post to your friends who are online, and to the others when they next connect. Unless you chose 1 step, your friends pass it on to their friends, and so on, as far as you chose. Each harmonie on the way counts the steps and stops at your limit. Each post, like and comment is signed by whoever made it, and so is how far a post may go, so nobody passing it on can change it, send it further than you chose, or pretend to be someone else. harmonie refuses a post that was changed, keeps one changed to go further to friends of friends, and puts both in the [security log](#break-in-alerts). (Like a screenshot, an app someone changed could still pass a post on.) Posts are kept encrypted on each device, like messages.
 
 **Limits:** 2,000 characters and 4 photos a post (photos are made smaller, to 1600 pixels at most), plus the emoji and word limits of your streak (see [Post streaks](#post-streaks)), 500 characters a comment, and 30 posts a day. Friends' posts stay in your feed for 30 days, everyone else's for 14. Your own stay until you delete them. And so that nobody can fill up your device, each friend gets room for at most 900 of their own posts and 200 MB of their photos, plus 300 posts (100 MB of photos) by others that they pass on: past that, their oldest posts make way. The further away a post comes from, the lower it goes in your feed.
 
@@ -447,6 +485,7 @@ You have a number of texts and minutes of calls, and posting gives you more.
 - **Calls use call time** while someone else is in the call with you. Waiting for someone to answer doesn't count.
 - **Each post gives you more:** 25 texts and 10 minutes of calls, more the longer your streak (see the table above), and unlimited texts and calls at 100 days. Up to 10 posts a day give texts and call time.
 - **Deleting a post takes back** what it gave, even if you've used it. You can end up behind, and the next posts make it up.
+- **After you delete a post, texting waits for your next one** (since version 20). Messages, photos and voice messages wait until you post again; any post opens texting right away. Calls carry on as before. Removing harmonie from your device clears everything, this too.
 
 **Running low.** With 10 texts or fewer left, the message box says how many, with a **New post** button. Out of texts, a pop-up offers a post right there: your message waits in the box, and you stay in the chat. Out of texts in the camera, it offers to post the photo too.
 
