@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 20; /* the release; app.js checks it matches */
+  --harmonie: 21; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -250,6 +250,12 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .welcome .same p { margin: 10px 0; }
 .welcome .same .steps { font-size: 14.5px; gap: 8px; }
 .sheet.homescreen .steps { margin: 6px 0 4px; }
+.sheet.noteshelp .steps { margin: 6px 0 4px; }
+.sheet.noteshelp .steps b { overflow-wrap: anywhere; }
+/* "Still blocked": a little shake, in the accent colour. */
+.sheet.noteshelp .sub.nudged { color: var(--accent); animation: nudged .45s ease; }
+@keyframes nudged { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+@media (prefers-reduced-motion: reduce) { .sheet.noteshelp .sub.nudged { animation: none; } }
 
 /* ---------- layout ---------- */
 

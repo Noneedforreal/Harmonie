@@ -186,6 +186,8 @@ Since version 13:
   - On computers and Android, a call's notification has **Answer** and **Decline** buttons.
   - Switch off **Show message text** to keep what people write off your lock screen.
   - **Send a test**, under the switches, sends you a notification the way a friend's would come while harmonie is closed.
+  - **Tapped Turn on and nothing asked you?** A browser doesn't ask again once notifications were blocked for harmonie, and some phones' settings block them without asking. harmonie then shows where to allow them, with steps for your browser (Samsung Internet, Chrome, Firefox, Edge, Opera, Brave or Safari), and finishes turning them on by itself as soon as you allow them. **Settings → Sound & video** says so too, with a link to the same steps.
+  - **Inside another app's browser**, such as Instagram's or TikTok's, notifications can't work. harmonie says so, with a button to copy the link, so you can open it in your own browser.
 - **iPhone and iPad** only allow notifications for apps on the Home Screen. In Safari, tap **Share → Add to Home Screen**, open harmonie from there, and turn them on. harmonie on the Home Screen starts empty, so if you set it up in Safari first, bring your account along with a backup: in Safari, **Settings → Privacy → bring yours there** shows the steps. The silent switch silences the ringtone, as it does for other apps.
 - **Sound needs a tap first.** Browsers only play sound once you've tapped or clicked somewhere in harmonie since opening it. Before that, a call still shows its screen, but may not ring.
 
@@ -529,13 +531,13 @@ It also works out sums such as `15% of 80` or `sqrt 144` on your device, and ope
 
 For something that changes, such as who holds a job now, newer pages count for more.
 
-**Searching the web** needs harmonie's search helper, a small program on Cloudflare. It searches with Brave Search's official API (with your own key), reads the top pages, except from sites whose `robots.txt` asks programs not to, and keeps nothing. See [search-helper/README.md](search-helper/README.md) to set it up in about 10 minutes. Without it, Chorus answers from its other sources, as before.
+**Searching the web** needs harmonie's search helper, a small program on Cloudflare. It searches with Marginalia Search, an independent search engine, through its official API (no sign-up and no card), reads the top pages, except from sites whose `robots.txt` asks programs not to, and keeps nothing. See [search-helper/README.md](search-helper/README.md) to set it up in about 10 minutes. Without it, Chorus answers from its other sources, as before.
 
-**Credits:** a picture from Wikipedia names who made it and its license, as in Encore, and the sources say when text from Wikipedia or Wiktionary is under CC BY-SA 4.0. Web results are marked **Web results by Brave Search**.
+**Credits:** a picture from Wikipedia names who made it and its license, as in Encore, and the sources say when text from Wikipedia or Wiktionary is under CC BY-SA 4.0. Web results are marked **Web results by Marginalia Search**, with a link to their license, CC BY-NC-SA 4.0.
 
 **How sure is it?** Chorus compares the sources with simple rules. For numbers and dates, it checks whether they match, allowing for rounding and units. For words, it checks whether a source says the same key things. It doesn't understand the text the way a person does, so the percentage is a quick check, not a fact-checker: when it matters, open the sources. **How Chorus works**, under each answer, says the same.
 
-**Privacy:** your question goes from your device to Wikipedia and the other sources, and through the search helper to Brave Search. The helper reads the pages, so Brave and the sites see the helper, not you, and the helper keeps nothing. Your device reads the pages without running anything on them, and keeps only their text. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
+**Privacy:** your question goes from your device to Wikipedia and the other sources, and through the search helper to Marginalia Search. The helper reads the pages, so Marginalia and the sites see the helper, not you, and the helper keeps nothing. Your device reads the pages without running anything on them, and keeps only their text. Your recent questions are kept on your device, encrypted like your messages. **Clear** forgets them.
 
 ## Encore
 
@@ -616,7 +618,7 @@ The first time you open a new version, **What's new** lists what changed. It sho
 
 ```js
 {
-  v: 19,
+  v: 22,
   date: 'January 2027',
   items: [
     { icon: 'sparkle', title: 'Something new', text: 'One or two short sentences about it.' },
@@ -745,4 +747,4 @@ What Encore and Chorus show belongs to the people who made it, and each card or 
 
 - Text from Wikipedia and Wiktionary is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - Pictures from Wikimedia Commons and photos from iNaturalist show their author and license, and only free licenses are shown (see [Encore](#encore)).
-- Facts from Wikidata and research from OpenAlex are CC0. Posts and links from Mastodon and stories from Hacker News belong to the people who shared them. Web results come from Brave Search's API, which has its own terms: see [search-helper/README.md](search-helper/README.md).
+- Facts from Wikidata and research from OpenAlex are CC0. Posts and links from Mastodon and stories from Hacker News belong to the people who shared them. Web results come from Marginalia Search's API, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), which harmonie uses without making money from them: see [search-helper/README.md](search-helper/README.md).
