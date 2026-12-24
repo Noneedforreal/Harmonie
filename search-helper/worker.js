@@ -247,7 +247,7 @@ function robotsRules(text) {
       cur.agents.push(v.toLowerCase());
       agentLine = true;
     } else if (k === 'allow' || k === 'disallow') {
-      if (cur && v) cur.rules.push({ allow: k === 'allow', path: v });
+      if (cur && v && cur.rules.length < 1000) cur.rules.push({ allow: k === 'allow', path: v.slice(0, 500) });
       if (cur) agentLine = false;
     }
   }
@@ -264,10 +264,22 @@ function mayRead(rules, path) {
   }
   return !best || best.allow;
 }
+// * is any run of characters, and $ at the end means the path ends there
+// (without it, the path only has to start like the pattern). Matched by hand,
+// not with a regular expression: a site could write a rule with many *s that
+// takes a regular expression practically forever, and stop every search that
+// finds it. This takes at most (path length × pattern length) steps.
 function robotsMatch(pattern, path) {
-  const end = pattern.endsWith('$'), body = end ? pattern.slice(0, -1) : pattern;
-  const re = '^' + body.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + (end ? '$' : '');
-  try { return new RegExp(re).test(path); } catch { return false; }
+  const end = pattern.endsWith('$'), p = end ? pattern.slice(0, -1) : pattern + '*';
+  let i = 0, j = 0, star = -1, from = 0;
+  while (i < path.length) {
+    if (j < p.length && p[j] === '*') { star = j++; from = i; }
+    else if (j < p.length && p[j] === path[i]) { i++; j++; }
+    else if (star >= 0) { j = star + 1; i = ++from; }
+    else return false;
+  }
+  while (j < p.length && p[j] === '*') j++;
+  return j === p.length;
 }
 async function textUpTo(r, cap) {
   const reader = r.body.getReader(), got = [];

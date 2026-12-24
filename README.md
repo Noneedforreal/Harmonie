@@ -25,11 +25,11 @@ No accounts, no phone numbers, and no server that keeps your messages.
 
 | Post streak | Your streak |
 | --- | --- |
-| ![A pop-up with a flame and confetti: 3 days in a row, 15 emojis and 80 words unlocked, and 40 texts and 15 minutes of calls for each post](screenshots/phone-streak.png) | ![The streak sheet: the last 14 days, the best streak, the texts and call time left, and what grows with the streak](screenshots/phone-streak-sheet.png) |
+| ![A pop-up with a flame and confetti: 3 days in a row, 15 emojis and 80 words unlocked, and 240 words and 15 minutes of calls for each post](screenshots/phone-streak.png) | ![The streak sheet: the last 14 days, the best streak, the words and call time left, and what grows with the streak](screenshots/phone-streak-sheet.png) |
 
 | Hold the big button | Camera |
 | --- | --- |
-| ![Holding the big button splits it into Chorus, Posts and Encore](screenshots/phone-hub.png) | ![The camera, with filters to swipe through and friends to send to](screenshots/phone-camera.png) |
+| ![Holding the big button splits it into Chorus, Posts and Encore, with Posts the biggest, in the middle](screenshots/phone-hub.png) | ![The camera after a photo: filters to swipe through, friends to send to, and Post, the biggest button, in the middle, with how far the post goes beside it](screenshots/phone-camera.png) |
 
 | Hold a friend | Sound & video |
 | --- | --- |
@@ -42,8 +42,8 @@ No accounts, no phone numbers, and no server that keeps your messages.
 ## What it does
 
 - **One big button** on the home screen:
-  - **Tap it for the camera:** a photo, or a video of up to 15 seconds, with filters, sent to friends or posted in a few taps. See [The camera](#the-camera).
-  - **Hold it**, and it splits into three. Slide to one and let go, or let go first and then tap one. On a computer, right-click it, or press the down arrow key on it.
+  - **Tap it for the camera:** a photo, or a video of up to 15 seconds, with filters, sent to friends or posted in a few taps. **Post** is the biggest button, in the middle, and shows how far the post goes. See [The camera](#the-camera).
+  - **Hold it**, and it splits into three, with Posts the biggest, in the middle. Slide to one and let go, or let go first and then tap one. On a computer, right-click it, or press the down arrow key on it.
     - **Chorus** answers questions: it searches the web, reads the pages it finds, and shows how many sources agree and which you can trust most. See [Chorus](#chorus).
     - **Posts** from your friends and their friends. See [Posts](#posts).
     - **Encore**: what the world is reading and sharing, one card after another, with a search, and **Why this card?** on every card. See [Encore](#encore).
@@ -60,7 +60,7 @@ No accounts, no phone numbers, and no server that keeps your messages.
   - **message effects:** write "happy birthday" and balloons float up the screen, "good morning" and the sun comes up, "make a wish" and shooting stars cross the sky. Over 30 more have their own, from congratulations and I love you to Diwali, Eid and Halloween, in English, French and Spanish. Emoji sent on their own come alive, and three or more of one make it rain. See [Message effects](#message-effects).
 - **Groups**, with names, members and their own calls.
 - **Posts** for photos, videos and what you're up to. You choose how far each one goes: 1 step is only your friends, 2 is their friends too, and so on, up to 7 steps away from you. **Send** a post to a friend, in a chat. The feed learns what you like, on your device, and posts made with AI stay hidden unless you want them. Post every day for a **streak**: your emoji and word limits grow with it, and every post gets a pop-up, bigger with a photo or more words. See [Posts](#posts) and [Post streaks](#post-streaks).
-- **Texts and call time come from posting.** Each message uses a text and calls use call time. Every post gives you more, and the longer your streak, the more each post gives. See [Texts and call time](#texts-and-call-time).
+- **Words and call time come from posting.** Each message uses its words, and calls use call time. Every post gives you more, and the longer your streak, the more each post gives. harmonie tells you when you're running low on words, and when your streak is about to end. See [Words and call time](#words-and-call-time) and [Post streaks](#post-streaks).
 - **Voice and video calls**, plus screen sharing on computers and quick reactions during a call. Five big buttons along the bottom do what you need most (mute, camera, speaker or screen sharing, reactions and hanging up); your devices and a bigger call are at the top. On phones, calls are louder, a **Speaker** button switches to the earpiece, and video fills the screen the upright way. See [Calls on phones](#calls-on-phones).
 - **Ringing:** an incoming call fills the screen and rings, with **Answer**, **Video**, **Decline** and **Reply with a message**. Whoever calls hears a soft ringback once your harmonie is ringing.
 - **Pop-ups and notifications:** a message in another chat pops up at the top of the screen. When harmonie is in the background, or closed, messages and calls come as notifications, and a call's has **Answer** and **Decline** buttons on computers and Android. See [Notifications and ringing](#notifications-and-ringing).
@@ -318,6 +318,22 @@ Version 19 was checked again before going public:
 - **Everyone can use it:** every screen was checked with [axe](https://github.com/dequelabs/axe-core), with no problems left. Every button says what it does to a screen reader, each dialog has a name, and light text is dark enough to read.
 - **Speed:** on a slow phone on 4G, harmonie scores 87 to 88 for performance in Lighthouse, and 100 for accessibility, best practices and SEO. It fetches all its parts at once, and the password lists only when you choose a password.
 
+Version 22 came from attacking words, call time, streaks and the owner's gifts, the way someone who wants more than their share would, and the search helper with a web page made to cause trouble:
+
+| Attack | Version 21 | Version 22 |
+| --- | --- | --- |
+| Set the device's clock ahead a day at a time to make a streak in minutes, collect each day's rewards, and reach Legend (no limits) | Worked | Days go by the real time, from harmonie's website, and days and rewards from the future are taken back |
+| Set the clock back to post on a day you missed | Worked | Blocked whenever harmonie can reach its website (see below) |
+| Change the clock during a call's last minute to keep talking | Worked | Call time is counted by the steady clock |
+| Save a backup, use your texts, restore it, and again | Worked | A backup doesn't bring back words or call time |
+| Restore a backup from before the owner took unlimited back | New in 22 | The owner's harmonie sends what stands now |
+| Make a gift of unlimited without being the owner, or use one made for someone else | New in 22 | Refused: only the owner's signature counts, and only for the friend it names |
+| Chat for free in a post's comments | Worked | Comments use words |
+| Send a long message as a text file, or in a file's name | Worked | A text file uses its words, and a long name the words over ten |
+| A site's robots.txt with a rule made to be slow stops every search that finds it (one rule with 12 stars took over 2 minutes to check one address) | Worked | Checked in one pass, at most 1,000 rules a site |
+
+Two older slips were found on the way and fixed: a brand-new account set up from a friend's link could forget the link's server if it was closed within a second, and an alert that happened several times was counted as several alerts.
+
 ### What harmonie can't protect against
 
 - **The introduction server sees metadata:** when you're online, your IP address, and who you connect to. Never what you say. Your own server (below) keeps that to you.
@@ -327,6 +343,7 @@ Version 19 was checked again before going public:
 - **Stay signed in** lets anyone who can use that browser open harmonie.
 - **The first device counts.** Your friends' harmonie learns your device the first time it sees it after they update to version 16. If a copy of your account got there first, it's the one they know: then use **Trust only this device** from your real one, and tell your friends.
 - **A friend who says yes to a copy** of your account treats it as you. That's why harmonie tells you, and why your friends should only say yes when you told them yourself.
+- **Words, call time and streaks are counted on your device.** Someone who changes harmonie's code on their own device, or keeps it from reaching harmonie's website while their clock is set ahead or back, can get around their own limits. (A day ahead is taken back once harmonie reaches the website again; a day filled in with the clock set back, offline, can't be told from a real one.) They can't give anyone else more, or change what anyone else's harmonie counts. A group's name and your status use no words, and a photo of a long text uses 5, like any photo.
 
 ## Adding friends
 
@@ -416,11 +433,11 @@ Share photos, videos and what you're up to with your friends. Hold the big butto
 - Someone still on harmonie 17 or older handles a post of 3 steps or more as 2 steps: it stops with them, or with their friends if they're your friend.
 - Like anything you send, a friend could still pass a post on, for example with a screenshot.
 
-**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post that goes 1 step (only friends) can't be sent on to someone who isn't the author's friend, and a post that has gone as far as its author chose can't go further. Sending a post is free; a message with it uses a text for each chat (see [Texts and call time](#texts-and-call-time)).
+**Send to a friend.** Tap **Send** under a post, pick friends, and add a message if you like. It goes to your chat with each of them as a card that opens the post. You can send a post to anyone who's allowed to see it: a post that goes 1 step (only friends) can't be sent on to someone who isn't the author's friend, and a post that has gone as far as its author chose can't go further. Sending a post is free; a message with it uses its words for each chat (see [Words and call time](#words-and-call-time)).
 
-**From the camera.** Choose **Post** among the people to send a photo or video to, and it's posted (videos up to 15 seconds).
+**From the camera.** After a photo or a video (up to 15 seconds), tap **Post**, the big button in the middle. The button beside it says how far the post goes, such as **7 steps**: tap it to choose from 1 to 7. Pick friends too, and it goes to them as well (see [The camera](#the-camera)).
 
-**Likes and comments.** Tap **Like**, or write a comment under a post. You can delete your own comments, and any comment on your posts. Deleting a post takes it, its photos, likes and comments off your friends' devices too, the next time they connect. Tap **⋯** on someone else's post to message them, hide the post, or hide everything from them (**Settings → Chats & look** brings them back).
+**Likes and comments.** Tap **Like**, or write a comment under a post (a comment uses its words, like a message). You can delete your own comments, and any comment on your posts. Deleting a post takes it, its photos, likes and comments off your friends' devices too, the next time they connect. Tap **⋯** on someone else's post to message them, hide the post, or hide everything from them (**Settings → Chats & look** brings them back).
 
 **A feed that learns what you like.** The posts you're most likely to care about come first. harmonie learns from what you do:
 
@@ -445,28 +462,28 @@ Posts you've seen move down under **You're all caught up**, so new ones are alwa
 
 Post at least once a day, and your streak grows by one. Miss a whole day, and it starts again. Your streak is at the top of **Posts**: tap it to see your last 14 days, your best streak and what you unlock next. A small flame with the count also shows next to **Posts** on the home screen.
 
-**What grows with your streak.** A post can have only so many emojis and words, and each post gives you texts and call time. Keep your streak going, and you get more of both:
+**What grows with your streak.** A post can have only so many emojis and words, and each post gives you words for messages and call time. Keep your streak going, and you get more of both:
 
 | Streak | Level | Emojis | Words | Each post gives |
 |---|---|---|---|---|
-| Start | Spark | 10 | 50 | 25 texts and 10 minutes of calls |
-| 3 days | Flame | 15 | 80 | 40 texts and 15 minutes |
-| 7 days | Blaze | 25 | 120 | 60 texts and 25 minutes |
-| 14 days | Bonfire | 40 | 200 | 100 texts and 40 minutes |
-| 30 days | Wildfire | 60 | 300 | 150 texts and 60 minutes |
-| 100 days | Legend | no limit | no limit | unlimited texts and calls |
+| Start | Spark | 10 | 50 | 150 words and 10 minutes of calls |
+| 3 days | Flame | 15 | 80 | 240 words and 15 minutes |
+| 7 days | Blaze | 25 | 120 | 360 words and 25 minutes |
+| 14 days | Bonfire | 40 | 200 | 600 words and 40 minutes |
+| 30 days | Wildfire | 60 | 300 | 900 words and 60 minutes |
+| 100 days | Legend | no limit | no limit | unlimited words and calls |
 
 - While you write, the counter under the box shows how many you've used, such as "12/50 words · 3/10 emojis".
 - Go over, and a pop-up says so, the counter turns red, and **Post** waits until you take some out.
 - An emoji with a skin tone, or a flag, counts as one.
-- The camera's caption has the same limits when you choose **Post**.
-- These limits are only for your own new posts. Messages have no emoji or word limits (each uses a text, though), and friends' posts always show in full.
-- If your streak ends, you're back to Spark's limits and what Spark's posts give, and you climb again from day 1. The texts and call time you have stay.
+- The camera's caption has the same limits when you tap **Post**.
+- These limits are only for your own new posts. Messages have no limits of their own (they use your words, though), and friends' posts always show in full.
+- If your streak ends, you're back to Spark's limits and what Spark's posts give, and you climb again from day 1. The words and call time you have stay.
 
 **Pop-ups.** Every post gets one, and the more you share, the more you get:
 
 - **The first post of the day:** your streak, with sparks, and confetti when it unlocks a level.
-- **What it gives:** such as +25 texts · +10 min.
+- **What it gives:** such as +150 words · +10 min.
 - **A photo:** Photo bonus! Two or more: Album bonus! A video: Video bonus!
 - **10 words or more:** Detail bonus! 25 or more: Storyteller bonus!
 - **Pictures and plenty of words together** (a photo and 25 words, or two photos or a video and 10 words): Super post!, with confetti.
@@ -474,26 +491,40 @@ Post at least once a day, and your streak grows by one. Miss a whole day, and it
 
 Tap a pop-up to go to the next one. The sparks and confetti come with **Message effects** on, and the little sounds with **Play sounds** on (both in **Settings**).
 
-**Reminders.** If you have a streak and haven't posted yet today, harmonie reminds you after 5 pm, and again after 9 pm with how many hours are left. When a streak ends, it tells you once. Reminders show only while harmonie is open on the home screen or on Posts: never in a chat, a call or a sheet, and never as notifications.
+**Streak warnings.** If you have a streak and haven't posted yet today, the home screen shows it with how long is left, such as "4-day streak · 3 hours left", and a **Post** button. It turns red in the last four hours. harmonie also reminds you with a pop-up at 5 pm, 8 pm, 10 pm, 11 pm and 11:45 pm, each once (if harmonie wasn't open for some, only the latest). Pop-ups show while harmonie is open on the home screen or on Posts, never in a chat, a call or a sheet. With harmonie open in the background, the reminder comes as a notification instead, if notifications are on. Turn the reminders off with **Streak warnings** in your streak sheet. When a streak ends, harmonie tells you once.
 
-Your streak is kept on your device, encrypted like everything else, and goes with your backups and moves. Days go by your device's clock, from midnight to midnight where you are.
+Your streak is kept on your device, encrypted like everything else, and goes with your backups and moves. Days go from midnight to midnight where you are, by the real time: harmonie asks its own website what time it is, so setting your device's clock ahead (or back) doesn't make days go by, or fill in a day you missed. If it was set ahead while harmonie couldn't reach the website, the days and rewards from then are taken back once it can, and harmonie says so.
 
-### Texts and call time
+### Words and call time
 
-You have a number of texts and minutes of calls, and posting gives you more.
+You have a number of words for messages and minutes of calls, and posting gives you more. (Before version 22 these were texts: each text you had became 6 words.)
 
-- **You start with** 50 texts and 20 minutes of calls.
-- **Each message you send uses a text**, for each chat you send it to: words alone count as one, and so does each photo, video or file, voice message, quick reply and photo from the camera. Editing, reactions and deleting are free. So is sending a post or a Chorus answer to a chat: a message with it uses a text for each chat.
-- **Calls use call time** while someone else is in the call with you. Waiting for someone to answer doesn't count.
-- **Each post gives you more:** 25 texts and 10 minutes of calls, more the longer your streak (see the table above), and unlimited texts and calls at 100 days. Up to 10 posts a day give texts and call time.
+- **You start with** 300 words and 20 minutes of calls.
+- **Each message uses its words**, for each chat you send it to: "ok" uses 1, and a long message more. An emoji counts as a word, a very long word as one for every 20 letters, and every message as at least one word for every 20 characters, so a wall of symbols isn't free.
+  - **A photo or a file** uses 5 words. **A text file** (`.txt` or `.md`) is a message in a file: it uses its words, at least 5 and at most 300.
+  - **A voice message or a video** uses a word a second (at least 5). A voice message stops by itself when it has used the words you have.
+  - **A file's name** longer than ten words uses the words over ten.
+  - **Comments** on posts use their words, like messages.
+  - **Changing a message** uses the words you add. Taking words out, reactions and deleting are free. So is sending a post or a Chorus answer to a chat: a message with it uses its words for each chat.
+- **Calls use call time** while someone else is in the call with you. Waiting for someone to answer doesn't count. Call time is counted by your device's steady clock, so changing the device's time doesn't stop it.
+- **Each post gives you more:** 150 words and 10 minutes of calls, more the longer your streak (see the table above), and unlimited words and calls at 100 days. Up to 10 posts a day give words and call time.
 - **Deleting a post takes back** what it gave, even if you've used it. You can end up behind, and the next posts make it up.
-- **After you delete a post, texting waits for your next one** (since version 20). Messages, photos and voice messages wait until you post again; any post opens texting right away. Calls carry on as before. Removing harmonie from your device clears everything, this too.
+- **After you delete a post, messages wait for your next one** (since version 20). Messages, photos and voice messages wait until you post again; any post opens them right away. Calls carry on as before. Removing harmonie from your device clears everything, this too.
 
-**Running low.** With 10 texts or fewer left, the message box says how many, with a **New post** button. Out of texts, a pop-up offers a post right there: your message waits in the box, and you stay in the chat. Out of texts in the camera, it offers to post the photo too.
+**Running low.** With 100 words or fewer left, the message box shows how many, how many your message uses, and a **New post** button. It turns red when your message needs more than you have. A pop-up says so as you pass 100, 50 and 20 words left, and when you're out. Out of words, a pop-up offers a post right there: your message waits in the box, and you stay in the chat. Out of words in the camera, it offers to post the photo too.
 
 **On a call.** A pop-up shows when 2 minutes are left and again at 30 seconds, and the time left shows on the call, with **Post for more**. Out of call time, the call goes on for 1 more minute: post in that minute, and it keeps going. With no call time left you can't start or join a call, but you can always answer one, with the same minute to post.
 
-Your texts and call time show at the top of **Posts** and in your streak sheet. They're kept on your device, encrypted, and go with your backups and moves.
+Your words and call time show at the top of **Posts** and in your streak sheet. They're kept on your device, encrypted, and move with your account to a new device. **A backup doesn't bring them back:** restoring one keeps your streak, friends and chats, and starts words and call time at 0, with a word about it. (Otherwise anyone could save a backup, use their words, and restore it again and again.) Post to get more.
+
+### Unlimited, from harmonie's owner
+
+harmonie's owner has no limits on words, calls or posts, and can give the same to any of their friends: hold the friend, then **Give unlimited**. **Take back unlimited**, in the same menu, ends it. The friend's harmonie says so with a pop-up, straight away if they're online, or the next time they connect.
+
+- **Who the owner is** is set in [`js/owner.js`](js/owner.js), by a fingerprint of the owner's ID (SHA-256 of `harmonie-owner:` followed by the ID), so the ID itself isn't in the code. The file says how to make the fingerprint.
+- **Each gift, and each taking back, is signed** with the owner's account key, names the one friend it's for, and carries its time. Nobody else can make one, change one, or use one made for someone else, and the newest one counts, so an old gift sent again can't undo taking it back.
+- **The owner's harmonie sends the newest one again** each time the friend connects, so a friend who restores an old backup gets what stands now.
+- **A friend can't pass it on.** Someone who changes harmonie's code on their own device could lift their own limits there, but no one else's: every other harmonie checks the owner's signature.
 
 ## The camera
 
@@ -502,7 +533,11 @@ Tap the big button on the home screen. The camera is also in the message box, an
 - **Tap the round button** for a photo. **Hold it** for a video, up to 15 seconds.
 - **Swipe** across the picture, or tap one under it, to change the filter. There are 16, from Golden and Noir to Comic, Thermal and Kaleido, and a video keeps its filter.
 - **Switch** between the front and back camera, or choose a photo or video from your device.
-- Then pick who gets it: friends and groups (the ones you talk to most come first), and **Post** for Posts. Tap **Send**.
+- Then, under the picture:
+  - **Post**, the big button in the middle, posts it.
+  - The button on its left says how far the post goes, such as **7 steps**. Tap it to choose from 1 to 7, with a line that says who that reaches (see [Posts](#posts)).
+  - Pick friends and groups above them (the ones you talk to most come first). **Send**, on the right, sends it only to them. **Post** then posts it and sends it to them too.
+- Sending a photo uses 5 words for each chat, and a video a word a second (see [Words and call time](#words-and-call-time)). Posting is free, and gives you more.
 
 The filters are drawn on your device. A photo or video goes to the friends you picked like any message: from your device to theirs, end-to-end encrypted, and no harmonie server keeps it.
 
@@ -689,6 +724,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 - **No server holds messages for you.** A message waits on the sender's device until you are both online. With notifications on, the newest ones also come inside the notification that wakes the other device (see [When harmonie is closed](#when-harmonie-is-closed)).
 - **An account is on one device at a time.** To change devices, use **Sign in** (see [Signing in on another device](#signing-in-on-another-device)). History doesn't sync between two devices, so to use both at once, give each its own account and add one as a friend of the other.
 - **On iPhone, an app on the home screen keeps its own storage, separate from Safari.** The camera opens links in the browser, so if you use harmonie from the home screen, paste your friend's link into **Add friends → Got a friend's link?** rather than scanning it. When harmonie notices it was opened from a link in Safari, it offers to copy the link for you. To move an account between Safari and the Home Screen, use a backup file (see [Signing in on another device](#signing-in-on-another-device)).
+- **harmonie asks its own website what time it is** when it opens, every 10 minutes, when it's back online, and when your device's clock changes. It reads the time on the website's answer; the request carries nothing about you. Streak days and what posts give go by that time, and everything else, such as the time on a message, by your device's clock.
 - **When harmonie can't reach the server**, a strip under the top bar says so (**Connecting…** or **You're offline**), after a moment, so it doesn't flash each time harmonie opens.
 - **There are no usernames, and no server with your account.** A username has to be unique, which needs a central server to hand names out and look them up, and harmonie has none on purpose. Your invite link and QR code do that job, and nobody else can use your ID because it is tied to your key. Signing in on another device moves your account from your other device or from a backup file.
 - **"Phone on" or "Computer on" (amber)** means harmonie is open in the background, or the person hasn't touched it for 5 minutes. A website can't tell whether a device is on unless harmonie is open on it. Friends on a version before 15 show as **Away** instead, without saying which device.
@@ -723,7 +759,8 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/pages.js` | Web pages for Chorus: asking the search helper, reading each page safely, and how far to trust each site |
 | `js/encore.js` | Encore: the feed from Wikipedia, Mastodon, Hacker News and iNaturalist, searching it, what it learns you like, Why this card?, and the break reminder |
 | `js/credits.js` | Credits for what Encore and Chorus show: who made each picture and its license, from Wikimedia Commons and iNaturalist |
-| `js/streak.js` | Post streaks: counting the days, the emoji and word limits, texts and call time, the pop-ups and reminders, and the streak sheet |
+| `js/streak.js` | Post streaks: counting the days by the real time, the emoji and word limits, words and call time, running low, the pop-ups and streak warnings, and the streak sheet |
+| `js/owner.js` | harmonie's owner (by a fingerprint of their ID), and the signed gifts of unlimited they give and take back |
 | `js/effects.js` | Message effects: the words and emoji that come alive, and one secret |
 | `js/news.js` | The What's new list: add an entry at the top for each new version |
 | `js/guard.js` | Break-in alerts: checking files, look-alike names and links, wrong passwords, floods, and the list of what happened |

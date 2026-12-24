@@ -79,10 +79,21 @@ function parse(bytes) {
 }
 
 // Puts an account into this device's (empty, unlocked) store.
-export async function unpack(b) {
+// backup: it comes from a backup file, a copy from some time ago, so words and
+// call time don't come back with it, nor unlimited from harmonie's owner (or a
+// backup saved on a day with plenty would give them again and again; the
+// owner's harmonie sends unlimited again if it still stands). Moving with a
+// code brings them all: the other device stops using the account.
+export async function unpack(b, { backup = false } = {}) {
   if (await idFromPub(b.kv.keys.pub) !== b.kv.me.id) throw new Error('bad');
   const settings = b.kv.settings && typeof b.kv.settings === 'object' ? { ...b.kv.settings } : null;
   if (settings) delete settings.dev; // microphones and cameras are this device's own
+  if (settings && backup) {
+    delete settings.gift;
+    const st = settings.streak && typeof settings.streak === 'object' ? settings.streak : { n: 0, best: 0, last: '', ended: '', days: [], warned: '', quiet: 0 };
+    settings.streak = { ...st, bank: { w: 0, s: 0, g: {}, hi: 1, d: 0, lw: 0, u: 2 } };
+    settings.restored = 1;
+  }
   for (const k of KV) {
     const v = k === 'settings' ? settings : b.kv[k];
     if (v != null) await db.put('kv', v, k);

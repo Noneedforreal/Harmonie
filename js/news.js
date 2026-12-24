@@ -19,6 +19,16 @@
 
 export const NEWS = [
   {
+    v: 22,
+    date: 'December 2026',
+    items: [
+      { icon: 'chat', title: 'Words, not texts', text: 'A message uses one word for each word in it, so “ok” uses 1 and a long one more. As you type, harmonie shows how many words are left, and tells you when you’re down to 100, 50 and 20. Each post gives you 150 words, and more with a longer streak.' },
+      { icon: 'flame', title: 'Streak warnings', text: 'Haven’t posted yet today? The home screen shows how long your streak has left, and harmonie reminds you at 5, 8, 10 and 11 pm and at 11:45. You can turn the reminders off from your streak.' },
+      { icon: 'camera', title: 'See how far it goes', text: 'After you take a photo or video, the camera shows how far your post will go, 1 to 7 steps, and you can change it there. Post is now the biggest button, in the middle, with Send beside it.' },
+      { icon: 'shield', title: 'Fair for everyone', text: 'Streak days go by the real time, not your device’s clock. A backup brings back your friends and chats but not words you’ve used. Comments and text files use words too, like messages.' },
+    ],
+  },
+  {
     v: 21,
     date: 'December 2026',
     items: [
