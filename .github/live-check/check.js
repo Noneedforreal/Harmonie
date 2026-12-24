@@ -460,10 +460,11 @@ async function cameraCheck(A, B) {
   const words = `From ${A.name}'s camera, ${new Date().toISOString().slice(11, 19)}`;
   await A.page.fill('.cam-cap', words);
   await A.page.click(`.cam-tg[data-to*="${idB}"]`);
-  const go = await A.page.$eval('.cam-go', b => b.textContent.trim());
-  if (!go.includes(`Send to ${B.name}`)) throw new Error(`the camera's button says "${go}"`);
+  // Since version 22, Post is the biggest button, in the middle, with Send beside it.
+  const go = await A.page.$eval('.cam-sendto', b => b.textContent.trim());
+  if (!go.includes(`Send to ${B.name}`)) throw new Error(`the camera's Send button says "${go}"`);
   let t = Date.now();
-  await A.page.click('.cam-go');
+  await A.page.click('.cam-sendto');
   await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
   await chatWith(B, idA);
   await B.page.waitForFunction(x => (document.querySelector('#feed')?.textContent || '').includes(x)
@@ -506,7 +507,7 @@ async function cameraCheck(A, B) {
     const pre = await A.page.$eval('.cam-tg[aria-pressed="true"]', b => b.textContent.trim()).catch(() => '');
     if (!pre.includes(B.name)) throw new Error(`from ${A.name}'s chat with ${B.name}, the camera has "${pre}" chosen`);
     t = Date.now();
-    await A.page.click('.cam-go');
+    await A.page.click('.cam-sendto');
     await A.page.waitForSelector('.camera', { state: 'detached', timeout: 20000 });
     await A.page.waitForSelector('#feed:not([hidden]) .msg.me video.clip', { timeout: 20000 });
     await B.page.waitForSelector('#feed .msg.them video.clip', { timeout: 150000 });
