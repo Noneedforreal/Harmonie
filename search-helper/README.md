@@ -33,7 +33,7 @@ Use the same Cloudflare account as your **harmonie-push** Worker. harmonie finds
 
 That's all. harmonie starts using it straight away: ask Chorus something, and its sources include web pages. **How Chorus works**, under an answer, says whether the helper is on.
 
-**Already have the helper from version 17 to 20?** Open your **harmonie-search** Worker, select **Edit code**, replace everything with the new [worker.js](worker.js), and select **Deploy**. Then open `/check` as in step 7. Nothing else is needed.
+**Already have the helper from version 17 to 21?** Open your **harmonie-search** Worker, select **Edit code**, replace everything with the new [worker.js](worker.js), and select **Deploy**. Then open `/check` as in step 7. Nothing else is needed. (Version 22's helper reads each site's robots.txt in a single pass: before it, a robots.txt made to be slow could stop every search that found that site.)
 
 Button names in Cloudflare's dashboard change from time to time, so yours may differ a little.
 

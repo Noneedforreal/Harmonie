@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 21; /* the release; app.js checks it matches */
+  --harmonie: 22; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -604,6 +604,22 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .pstreak > .i:last-child { color: var(--mute); }
 .pstreak.risk { background: color-mix(in srgb, #ff8a3d 19%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #ff8a3d 60%, transparent); }
 .pstreak.off { background: var(--soft); }
+/* The streak warning on the home screen, while today's post is missing. */
+.sban { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 6px 8px 6px 6px; border-radius: 18px; background: color-mix(in srgb, #ff8a3d 13%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #ff8a3d 45%, transparent); }
+.sban-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 12px; text-align: left; color: var(--ink); }
+.sban-t .i.flame { flex: none; width: 30px; height: 30px; }
+.sban-t > span { display: grid; min-width: 0; }
+.sban-t b { font-size: 14.5px; }
+.sban-t .nw { white-space: nowrap; }
+.sban-t small { color: var(--mute); font-size: 12.5px; }
+.sban .btn { flex: none; }
+.sban.late { background: color-mix(in srgb, #e5383b 12%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #e5383b 55%, transparent); animation: sban 2.4s ease-in-out infinite; }
+@keyframes sban { 50% { box-shadow: inset 0 0 0 2.5px color-mix(in srgb, #e5383b 80%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .sban.late { animation: none; } }
+.st-warn { margin-top: 6px; }
+/* Unlimited, from harmonie's owner (js/owner.js). */
+.owner-l { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.4; color: var(--ink2); background: color-mix(in srgb, #6c6cff 12%, var(--bg)); }
+.profile .owner-l { justify-content: center; }
 .schip { display: inline-flex; align-items: center; gap: 1px; padding: 2px 8px 2px 4px; border-radius: 10px; color: var(--ink); background: color-mix(in srgb, #ff8a3d 16%, var(--bg)); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; flex: none; }
 .schip .i.flame { width: 17px; height: 17px; }
 .schip.risk { box-shadow: inset 0 0 0 1.5px #ff8a3d; }
@@ -684,7 +700,9 @@ mark { background: color-mix(in srgb, var(--idle) 45%, transparent); color: inhe
 .cx-left > span { flex: 1; min-width: 0; }
 .cx-left b { color: var(--ink); }
 .cx-left .btn { flex: none; }
-.cx-left.out { background: color-mix(in srgb, #ff8a3d 18%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #ff8a3d 55%, transparent); }
+.cx-left.low { background: color-mix(in srgb, #ff8a3d 18%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #ff8a3d 55%, transparent); }
+.cx-left.out { background: color-mix(in srgb, #e5383b 13%, var(--bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #e5383b 60%, transparent); }
+.cx-left.out > .i { color: #e5383b; }
 .callleft { position: absolute; z-index: 4; top: 48px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 6px 6px 12px; border-radius: 999px; font-size: 13px; color: #fff; background: rgba(214, 96, 22, .94); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); white-space: nowrap; }
 .callleft[hidden] { display: none; }
 .callleft .i { flex: none; width: 16px; height: 16px; }
@@ -1298,17 +1316,38 @@ html.camopen, html.camopen body { overflow: hidden; }
 .cam-to::-webkit-scrollbar { display: none; }
 .cam-tg { position: relative; flex: none; display: grid; justify-items: center; gap: 5px; width: 64px; color: #fff; font-size: 12.5px; font-weight: 500; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
 .cam-tg .av { box-shadow: 0 0 0 2px rgba(255, 255, 255, .4); }
-.cam-tgi { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #6c6cff, #c45fe0); box-shadow: 0 0 0 2px rgba(255, 255, 255, .4); }
-.cam-tgi .i { width: 25px; height: 25px; }
 .cam-tg .nm { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-tg .ck { position: absolute; top: 32px; right: 4px; width: 22px; height: 22px; border-radius: 50%; display: none; place-items: center; background: #1fd1b2; color: #04231d; box-shadow: 0 0 0 2px #000; }
 .cam-tg .ck .i { width: 14px; height: 14px; stroke-width: 3.2; }
 .cam-tg[aria-pressed="true"] .ck { display: grid; }
-.cam-tg[aria-pressed="true"] .av, .cam-tg[aria-pressed="true"] .cam-tgi { box-shadow: 0 0 0 3px #1fd1b2; }
+.cam-tg[aria-pressed="true"] .av { box-shadow: 0 0 0 3px #1fd1b2; }
 .cam-none { align-self: center; padding: 0 8px; color: rgba(255, 255, 255, .8); font-size: 13.5px; }
-.cam-go { height: 54px; border-radius: 27px; display: flex; align-items: center; justify-content: center; gap: 10px; background: #fff; color: #111; font: 700 16.5px var(--font); }
-.cam-go .i { width: 21px; height: 21px; }
-.cam-go:disabled { background: rgba(255, 255, 255, .3); color: rgba(255, 255, 255, .92); }
+/* After the photo: how far a post goes, Post (the biggest, in the middle), and Send. */
+.cam-acts { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.cam-side { justify-self: center; display: grid; justify-items: center; gap: 5px; min-width: 0; max-width: 100%; color: #fff; font-size: 12.5px; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.cam-side .cam-si { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: rgba(24, 24, 28, .62); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .35); transition: background .15s, color .15s, transform .15s; }
+.cam-side .cam-si .i { width: 23px; height: 23px; }
+.cam-side .cam-sl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-side:active .cam-si { transform: scale(.92); }
+.cam-sendto[aria-disabled="true"] { color: rgba(255, 255, 255, .75); }
+.cam-sendto.on .cam-si { background: #fff; color: #111; box-shadow: none; }
+.cam-reach.on .cam-si { background: #fff; color: #5b4bdb; box-shadow: none; }
+.cam-post { min-width: 150px; min-height: 70px; padding: 8px 26px; border-radius: 35px; display: grid; justify-items: center; align-content: center; gap: 1px; color: #fff; background: linear-gradient(135deg, #6c6cff, #c45fe0); box-shadow: 0 10px 28px -8px rgba(108, 108, 255, .75), inset 0 0 0 2px rgba(255, 255, 255, .45); transition: transform .15s, opacity .15s; }
+.cam-pt { display: flex; align-items: center; gap: 9px; font: 800 20px/1.1 var(--display); }
+.cam-pt .i { width: 24px; height: 24px; }
+.cam-post small { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; opacity: .92; }
+.cam-post:active { transform: scale(.96); }
+.cam-post:disabled { opacity: .5; }
+.cam-rpick { display: grid; gap: 8px; padding: 10px; border-radius: 18px; background: rgba(24, 24, 28, .72); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.cam-rpick[hidden] { display: none; }
+.cam-rline { margin: 0 4px; color: #fff; font-size: 13.5px; line-height: 1.35; text-align: center; }
+.cam-rpick .reach { background: rgba(255, 255, 255, .12); }
+.cam-rpick .reach button { color: rgba(255, 255, 255, .8); }
+.cam-rpick .reach button.in { background: rgba(255, 255, 255, .18); color: #fff; }
+.cam-rpick .reach button[aria-checked="true"] { background: #fff; color: #5b4bdb; box-shadow: none; }
+.cam-to.nudge { animation: nudge .45s; }
+@keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .cam-to.nudge { animation: none; } }
 .camera[data-mode="photo"] .cam-low, .camera[data-mode="video"] .cam-low { padding-top: 64px; background: linear-gradient(transparent, rgba(0, 0, 0, .78) 40%); }
 @media (min-width: 700px) and (pointer: fine) {
   .cam-b { width: 44px; height: 44px; }
@@ -1384,6 +1423,12 @@ html.camopen, html.camopen body { overflow: hidden; }
 .fan-c { position: relative; width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .25); transition: transform .15s, box-shadow .15s; }
 .fan-c .i { width: 32px; height: 32px; stroke-width: 2; }
 .fan-c .ch-mark { width: 40px; height: 40px; }
+/* Posts, in the middle, is the biggest. */
+.fan-i.posts { width: 124px; }
+.fan.open .fan-i.posts { transform: translate(-50%, -62px) scale(1); }
+.fan-i.posts .fan-c { width: 96px; height: 96px; box-shadow: 0 14px 34px -10px rgba(108, 108, 255, .8), inset 0 0 0 2px rgba(255, 255, 255, .35); }
+.fan-i.posts .fan-c .i { width: 42px; height: 42px; }
+.fan-i.posts b { font-size: 18px; }
 .fan-i.chorus .fan-c { background: linear-gradient(135deg, #19b9a8, #3f9cff); }
 .fan-i.posts .fan-c { background: linear-gradient(135deg, #6c6cff, #b45fe0); }
 .fan-i.encore .fan-c { background: linear-gradient(135deg, #ff5a4e, #ffb13b); }
@@ -1394,7 +1439,7 @@ html.camopen, html.camopen body { overflow: hidden; }
 .fan-i b, .fan-i small { transition: transform .15s; }
 .fan-i.hot b, .fan-i.hot small, .fan-i:focus-visible b, .fan-i:focus-visible small { transform: translateY(8px); }
 .fan-c .badge { top: -2px; right: -4px; box-shadow: none; background: #fff; color: #7a3cd8; }
-@media (prefers-reduced-motion: reduce) { .fan-i { transition: opacity .15s; left: var(--x); top: var(--y); transform: translate(-50%, -51px); } }
+@media (prefers-reduced-motion: reduce) { .fan-i { transition: opacity .15s; left: var(--x); top: var(--y); transform: translate(-50%, -51px); } .fan-i.posts { transform: translate(-50%, -62px); } }
 
 /* Page titles */
 .top .ptitle { display: inline-flex; align-items: center; gap: 8px; }

@@ -244,8 +244,16 @@ export async function open(o = {}) {
       <form class="cam-send" hidden autocomplete="off">
         <p class="cam-over" role="status" hidden></p>
         <input class="cam-cap" maxlength="2000" placeholder="Add a caption…" aria-label="Caption" enterkeyhint="done">
-        <div class="cam-to" role="group" aria-label="Send to"></div>
-        <button type="submit" class="cam-go" disabled>${icon('send')}<span>Choose who gets it</span></button>
+        <div class="cam-to" role="group" aria-label="Send to friends"></div>
+        <div class="cam-rpick" hidden>
+          <p class="cam-rline" id="camRLine"></p>
+          <div class="reach" role="radiogroup" aria-label="How far your post goes" aria-describedby="camRLine">${Array.from({ length: A.reach.max }, (_, i) => i + 1).map(n => `<button type="button" role="radio" data-v="${n}" aria-label="${n} ${n === 1 ? 'step' : 'steps'}: ${esc(A.reach.name(n))}">${n}</button>`).join('')}</div>
+        </div>
+        <div class="cam-acts">
+          <button type="button" class="cam-side cam-reach" data-c="reach" aria-expanded="false"><span class="cam-si"></span><span class="cam-sl"></span></button>
+          <button type="submit" class="cam-post"><span class="cam-pt">${icon('posts')}<b>Post</b></span><small hidden></small></button>
+          <button type="button" class="cam-side cam-sendto" data-c="sendto" aria-disabled="true"><span class="cam-si">${icon('send')}</span><span class="cam-sl">Send</span></button>
+        </div>
       </form>
     </div>
     <input type="file" class="cam-file" accept="image/*,video/*" hidden>`;
@@ -256,7 +264,7 @@ export async function open(o = {}) {
     el, q, view, painter, back: document.activeElement,
     filters: FILTERS.filter(f => painter?.ok(f)), fi: 0, facing: 'user', flash: false,
     mode: 'live', stream: null, video: q('.cam-src'), crop: [0, 0, 1, 1], mirror: true,
-    from: o.to || '', to: new Set(o.to && o.to !== 'post' ? [o.to] : []), post: o.to === 'post', stay: !!o.stay, shot: null, clip: null, raf: 0,
+    from: o.to || '', to: new Set(o.to && o.to !== 'post' ? [o.to] : []), stay: !!o.stay, shot: null, clip: null, raf: 0,
   };
   // Safari only plays a video it thinks someone can see: so the camera's own
   // video is in the page, full size, under the picture drawn from it.
@@ -461,7 +469,7 @@ function review(kind) {
   } else { clip.pause(); clip.removeAttribute('src'); clip.load(); }
   stopStream(c);
   sync();
-  setTimeout(() => C === c && c.q('.cam-go')?.focus({ preventScroll: true }), 50);
+  setTimeout(() => C === c && c.q('.cam-post')?.focus({ preventScroll: true }), 50);
 }
 
 // Back to the camera, for another go.
@@ -472,6 +480,7 @@ async function retake() {
   const clip = c.q('.cam-clip');
   clip.pause(); clip.removeAttribute('src'); clip.load();
   c.mode = 'live';
+  reachOpen(false);
   sync();
   if (c.painter && !c.q('.cam-shutter').disabled) await start();
   else if (c.painter) { c.q('.cam-shutter').disabled = false; await start(); }
@@ -538,21 +547,46 @@ function setFilter(i, say = true) {
 
 /* ---------- who gets it ---------- */
 
+// After the photo or video: friends to send it to (tap to choose), then three
+// buttons: how far a post goes (tap to see and change it), Post (the biggest,
+// in the middle: posts it, and sends it to the friends chosen), and Send (only
+// to the friends chosen).
 function targets() {
   const c = C, list = A.targets();
   c.list = list;
-  c.q('.cam-to').innerHTML = `<button type="button" class="cam-tg topost" data-to="post" aria-pressed="${c.post}"><span class="cam-tgi">${icon('posts')}</span><span class="nm">Post</span><span class="ck">${icon('check')}</span></button>`
-    + list.map(t => `<button type="button" class="cam-tg" data-to="${esc(t.id)}" aria-pressed="${c.to.has(t.id)}">${t.av}<span class="nm">${esc(t.name)}</span><span class="ck">${icon('check')}</span></button>`).join('')
-    + (list.length ? '' : `<span class="cam-none">Add friends to send them photos</span>`);
+  c.q('.cam-to').innerHTML = list.map(t => `<button type="button" class="cam-tg" data-to="${esc(t.id)}" aria-pressed="${c.to.has(t.id)}">${t.av}<span class="nm">${esc(t.name)}</span><span class="ck">${icon('check')}</span></button>`).join('')
+    || `<span class="cam-none">Add friends to send them photos</span>`;
 }
 
-function goLabel() {
+// "Ben", or "3" for more than one.
+function toWho() {
   const c = C, n = c.to.size;
-  const first = n === 1 ? c.list.find(t => t.id === [...c.to][0])?.name || '' : '';
-  if (!n && !c.post) return 'Choose who gets it';
-  if (!n) return 'Post';
-  const to = n === 1 ? `Send to ${first.split(' ')[0]}` : `Send to ${n}`;
-  return c.post ? `${to} and post` : to;
+  return n === 1 ? (c.list.find(t => t.id === [...c.to][0])?.name || '').split(' ')[0] || '1' : String(n);
+}
+
+// How far a post goes: on the button, and in the chooser above it.
+function reachPaint() {
+  const c = C, R = A.reach, n = R.get(), steps = `${n} ${n === 1 ? 'step' : 'steps'}`;
+  const b = c.q('.cam-reach');
+  b.querySelector('.cam-si').innerHTML = icon(R.icon(n));
+  b.querySelector('.cam-sl').textContent = steps;
+  b.setAttribute('aria-label', `How far your post goes: ${steps}, ${R.name(n)}`);
+  c.q('.cam-rline').textContent = R.line(n);
+  for (const r of c.q('.cam-rpick').querySelectorAll('[data-v]')) {
+    const v = +r.dataset.v;
+    r.setAttribute('aria-checked', String(v === n));
+    r.tabIndex = v === n ? 0 : -1;
+    r.classList.toggle('in', v < n); // the steps it reaches on the way
+  }
+}
+// Opens or closes the chooser (by itself: the other way from now).
+function reachOpen(open) {
+  const c = C;
+  if (open === undefined) open = c.q('.cam-rpick').hidden;
+  c.q('.cam-rpick').hidden = !open;
+  c.q('.cam-reach').setAttribute('aria-expanded', String(open));
+  c.q('.cam-reach').classList.toggle('on', open);
+  if (open) reachPaint();
 }
 
 function sync() {
@@ -582,17 +616,24 @@ function sync() {
   const sh = c.q('.cam-shutter');
   sh.classList.toggle('rec', rec);
   sh.setAttribute('aria-label', rec ? 'Stop recording' : 'Take a photo. Hold to record a video.');
-  for (const b of c.el.querySelectorAll('.cam-tg')) b.setAttribute('aria-pressed', String(b.dataset.to === 'post' ? c.post : c.to.has(b.dataset.to)));
-  // Posting: the caption keeps to the streak's limits (js/streak.js). Going over: a friendly pop-up, once each time.
-  const o = c.post ? streak.over(c.q('.cam-cap').value) : null, ov = c.q('.cam-over');
-  ov.hidden = !o?.any;
-  ov.textContent = o?.any ? `Remove ${streak.extra(o)} from the caption to post, or turn Post off.` : '';
-  if (o?.oe && !c.oe) streak.limitPop('emojis');
-  else if (o?.ow && !c.ow) streak.limitPop('words');
-  c.oe = !!o?.oe; c.ow = !!o?.ow;
-  const go = c.q('.cam-go');
-  go.disabled = (!c.post && !c.to.size) || !!o?.any;
-  go.querySelector('span').textContent = goLabel();
+  for (const b of c.el.querySelectorAll('.cam-tg')) b.setAttribute('aria-pressed', String(c.to.has(b.dataset.to)));
+  // A post's caption keeps to the streak's limits (js/streak.js). Going over: a
+  // friendly pop-up, once each time (unless it's going to friends: then Send still can).
+  const o = streak.over(c.q('.cam-cap').value), ov = c.q('.cam-over'), n = c.to.size;
+  ov.hidden = !o.any;
+  ov.textContent = o.any ? `Remove ${streak.extra(o)} from the caption to post${n ? ', or just send it' : ''}.` : '';
+  if (!n && o.oe && !c.oe) streak.limitPop('emojis');
+  else if (!n && o.ow && !c.ow) streak.limitPop('words');
+  c.oe = !!o.oe; c.ow = !!o.ow;
+  const post = c.q('.cam-post'), also = post.querySelector('small'), sendto = c.q('.cam-sendto');
+  post.disabled = c.busy || o.any;
+  also.hidden = !n;
+  also.textContent = n ? `and send to ${toWho()}` : '';
+  post.setAttribute('aria-label', n ? `Post, and send to ${toWho()}` : 'Post');
+  sendto.classList.toggle('on', n > 0);
+  sendto.setAttribute('aria-disabled', String(!n || !!c.busy));
+  sendto.querySelector('.cam-sl').textContent = n ? `Send to ${toWho()}` : 'Send';
+  reachPaint();
 }
 
 /* ---------- sending ---------- */
@@ -609,24 +650,36 @@ async function result() {
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 const ext = t => ({ 'image/jpeg': 'jpg', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' }[t] || 'bin');
 
-async function send() {
+// posting: Post (and send to the friends chosen); or Send (only to them).
+async function send(posting) {
   const c = C;
-  if (c.busy || (!c.post && !c.to.size)) return;
+  if (c.busy) return;
+  if (!posting && !c.to.size) { // Send, with nobody chosen yet
+    const row = c.q('.cam-to');
+    row.classList.remove('nudge');
+    void row.offsetWidth;
+    row.classList.add('nudge');
+    toast(c.list.length ? 'Tap the friends to send it to' : 'Add friends to send them photos');
+    return;
+  }
   c.busy = true;
-  const go = c.q('.cam-go');
-  go.disabled = true;
-  go.querySelector('span').textContent = c.post && !c.to.size ? 'Posting…' : 'Sending…';
+  reachOpen(false);
+  const label = posting ? c.q('.cam-post b') : c.q('.cam-sendto .cam-sl');
+  sync();
+  label.textContent = posting ? 'Posting…' : 'Sending…';
   try {
     const m = await result();
     if (m.kind === 'video' && m.blob.size > A.maxFile) { toast(`That video is over ${Math.round(A.maxFile / 1048576)} MB`); return; }
-    if (c.post && m.blob.size > A.maxPost(m.type)) { toast(`Videos in posts can be up to ${Math.round(A.maxPost(m.type) / 1048576)} MB`); return; }
+    if (posting && m.blob.size > A.maxPost(m.type)) { toast(`Videos in posts can be up to ${Math.round(A.maxPost(m.type) / 1048576)} MB`); return; }
     const text = c.q('.cam-cap').value.trim();
-    if (c.post && streak.over(text).any) return;
+    if (posting && streak.over(text).any) return;
     const file = new File([m.blob], `harmonie-${m.kind}-${stamp()}.${ext(m.type)}`, { type: m.type });
-    const to = [...c.to], from = c.from, posting = c.post, ai = m.kind === 'photo' ? c.shot?.ai || '' : '';
-    // Each chat it goes to uses a text (js/streak.js). Short of texts: posting it too gives more.
-    if (to.length && !A.canText(to.length, posting)) {
-      A.noTexts(to.length, posting ? null : () => { if (C === c) { c.post = true; sync(); } });
+    const to = [...c.to], from = c.from, ai = m.kind === 'photo' ? c.shot?.ai || '' : '';
+    // Each chat it goes to uses the words with it, and the photo or the
+    // video's seconds (js/streak.js). Short of words: posting it too gives more.
+    const need = to.length * A.cost(text, m);
+    if (need && !A.canSend(need, posting)) {
+      A.noWords(need, posting ? null : () => { if (C === c) send(true); });
       return;
     }
     close();
@@ -637,7 +690,7 @@ async function send() {
     console.warn(e);
     toast('That didn’t work. Try again.');
   } finally {
-    if (C === c) { c.busy = false; sync(); }
+    if (C === c) { c.busy = false; c.q('.cam-post b').textContent = 'Post'; sync(); }
   }
 }
 
@@ -714,11 +767,11 @@ function bind() {
     if (!b || C !== c) return;
     if (b.dataset.f !== undefined) return setFilter(+b.dataset.f);
     if (b.dataset.to) {
-      if (b.dataset.to === 'post') c.post = !c.post;
-      else if (c.to.has(b.dataset.to)) c.to.delete(b.dataset.to);
+      if (c.to.has(b.dataset.to)) c.to.delete(b.dataset.to);
       else c.to.add(b.dataset.to);
       return sync();
     }
+    if (b.dataset.v) { A.reach.set(+b.dataset.v); return reachPaint(); }
     switch (b.dataset.c) {
       case 'close': return c.mode === 'live' ? close() : retake();
       case 'gallery': return c.q('.cam-file').click();
@@ -726,9 +779,21 @@ function bind() {
       case 'flash': c.flash = !c.flash; return sync();
       case 'save': return save();
       case 'sound': { const v = c.q('.cam-clip'); v.muted = !v.muted; if (!v.muted) v.play().catch(() => {}); return sync(); }
+      case 'reach': return reachOpen();
+      case 'sendto': return send(false);
     }
   });
-  c.q('.cam-send').addEventListener('submit', e => { e.preventDefault(); send(); });
+  c.q('.cam-send').addEventListener('submit', e => { e.preventDefault(); send(true); });
+  // The arrow keys go along the steps, as in any group of radio buttons.
+  c.q('.cam-rpick').addEventListener('keydown', e => {
+    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, Home: -A.reach.max, End: A.reach.max }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    A.reach.set(Math.max(1, Math.min(A.reach.max, A.reach.get() + d)));
+    reachPaint();
+    c.q(`.cam-rpick [data-v="${A.reach.get()}"]`).focus();
+  });
   c.q('.cam-cap').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   c.q('.cam-cap').addEventListener('input', () => C === c && sync());
   c.q('.cam-file').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; pick(f); });
@@ -753,9 +818,9 @@ function bind() {
 function onKey(e) {
   const c = C;
   if (!c) return;
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return c.mode === 'live' ? close() : retake(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return !c.q('.cam-rpick').hidden ? reachOpen(false) : c.mode === 'live' ? close() : retake(); }
   if (e.target.closest?.('input, textarea')) return;
-  if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && c.mode !== 'video' && !c.rec && !e.target.closest?.('.cam-to')) {
+  if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && c.mode !== 'video' && !c.rec && !e.target.closest?.('.cam-to, .cam-rpick')) {
     e.preventDefault();
     setFilter(c.fi + (e.key === 'ArrowRight' ? 1 : -1));
   }

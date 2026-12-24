@@ -35,9 +35,9 @@ const steps = () => `<ol class="steps3">
   </ol>`;
 // How far a post goes: 1 step (only your friends), 2 (and their friends), and
 // on, up to 7 steps away. Next to a name it's a small icon (words don't fit on phones).
-const reachIcon = n => (n === 1 ? 'user' : n === 2 ? 'users' : 'globe');
-const reachName = n => (n === 1 ? 'only your friends' : n === 2 ? 'friends of friends' : n === posts.REACH ? 'as far as posts go' : `up to ${n} steps away`);
-const reachLine = n => (n === 1 ? 'Only your friends can see this post.'
+export const reachIcon = n => (n === 1 ? 'user' : n === 2 ? 'users' : 'globe');
+export const reachName = n => (n === 1 ? 'only your friends' : n === 2 ? 'friends of friends' : n === posts.REACH ? 'as far as posts go' : `up to ${n} steps away`);
+export const reachLine = n => (n === 1 ? 'Only your friends can see this post.'
   : n === 2 ? 'Your friends and their friends can see this post.'
   : `Your friends pass it on to their friends, and they to theirs, up to ${n} steps away from you${n === posts.REACH ? ': as far as a post goes' : ''}.`);
 const audIcon = p => {
@@ -231,9 +231,14 @@ function onSubmit(e) {
   e.preventDefault();
   const inp = f.querySelector('.pcin'), text = inp.value.trim();
   if (!text) return;
+  // A comment uses its words, like a message: otherwise comments under a
+  // friend's post would be a way to chat with no limit.
+  const need = A.cost(text);
+  if (!A.canSend(need)) return A.noWords(need, { comment: true });
   inp.value = '';
   f.querySelector('button').hidden = true;
   posts.comment(f.dataset.pc, text);
+  A.spend(need);
 }
 
 function postMenu(id, anchor) {
@@ -243,7 +248,7 @@ function postMenu(id, anchor) {
   if (by === A.me()) {
     return menu(anchor, [{
       label: 'Delete post', icon: 'trash', danger: true,
-      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it. The texts and call time it gave you go too, and texting waits until you post again.', 'Delete', () => { posts.remove(id); A.deleted(id); }),
+      on: () => A.confirm('Delete this post?', 'It goes from your friends’ feeds too, as soon as their devices hear about it. The words and call time it gave you go too, and messages wait until you post again.', 'Delete', () => { posts.remove(id); A.deleted(id); }),
     }], { align: 'right' });
   }
   menu(anchor, [
@@ -280,8 +285,9 @@ function sendSheet(id) {
   const send = () => {
     if (!pick.size) return;
     const note = el.querySelector('#psNote').value.trim();
-    // Sending a post is free; a message with it uses a text for each chat.
-    if (note && !A.canText(pick.size)) return A.noTexts(pick.size);
+    // Sending a post is free; a message with it uses its words in each chat.
+    const need = note ? A.cost(note) * pick.size : 0;
+    if (need && !A.canSend(need)) return A.noWords(need);
     closeSheet();
     A.sharePost([...pick], id, note);
   };

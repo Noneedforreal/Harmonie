@@ -25,6 +25,7 @@ import * as encore from './encore.js';
 import * as pwc from './pwcheck.js';
 import * as guard from './guard.js';
 import * as streak from './streak.js';
+import * as owner from './owner.js';
 
 /* ---------- state ---------- */
 
@@ -49,7 +50,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 21;
+const VERSION = 22;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -248,6 +249,7 @@ async function main() {
   wall.init(wallHooks);
   fx.setup({ on: () => S.settings.effects !== false, sounds: () => !!S.settings.sounds, repaint: () => paint('feed') });
   streak.init(streakHooks);
+  ownerStart();
   camera.init(camHooks);
   hub.init(hubHooks);
   chorus.init(chorusHooks);
@@ -259,6 +261,7 @@ async function main() {
   net.on('alert', (k, pid, d) => { if (S.contacts[pid] && !S.blocked.includes(pid)) guard.report(k, pid, d || {}); });
   // Wi-Fi or mobile data gone, or back: say so at once, before the server notices.
   for (const ev of ['offline', 'online']) addEventListener(ev, () => paint('top', 'dock', 'home', 'feed'));
+  addEventListener('online', () => clockCheck(true));
   net.on('online', pid => { S.pres[pid] ||= 'active'; paint('dock', 'top', 'feed', 'home'); });
   net.on('offline', gone);
   net.on('ready', onReady);
@@ -270,6 +273,9 @@ async function main() {
   net.on('held', () => paint('feed'));
   net.start({ id: me0.id, pub: keys.pub, wanted, blocked: pid => S.blocked.includes(pid), trusted: pid => mayWake(pid), direct: directOk, held: devHeld, server: serverOpts });
   paint('all');
+  // A new account's settings (the server from a friend's link, say) are written
+  // now, not in a moment: closed right away, a page can't finish writing.
+  if (joined) flushSave();
   activity();
   handleHash();
   addEventListener('hashchange', handleHash);
@@ -279,6 +285,13 @@ async function main() {
   notesWatch();
   newsWatch();
   streak.start(); // the first time: the days you already posted count
+  if (S.settings.restored) {
+    delete S.settings.restored;
+    save('settings');
+    setTimeout(() => toast('Your account is back from its backup. Words and call time don’t come back with a backup: post to get more.', { ms: 9000, action: 'New post', onAction: newPost }), 1500);
+  }
+  clockMoved();
+  clockCheck(true);
   setTimeout(streakCheck, 5000);
   setInterval(streakCheck, 60e3);
   setInterval(callMeter, 1000);
@@ -630,7 +643,7 @@ function signInForm(done) {
       const vault = await makeVault(pw.value, { name: me0.name, color: me0.color });
       await db.put('kv', vault, 'vault');
       if ($('#siStay').checked) await remember();
-      const kv = await move.unpack(account);
+      const kv = await move.unpack(account, { backup: !!file });
       await ok?.(); // your other device signs out once it hears the account arrived
       pw.value = pw2.value = '';
       $('#welcome').hidden = true;
@@ -975,6 +988,11 @@ function ready2(pid) {
     if (rtc.call.conv === cv.id) net.send(pid, callPkt(cv.id, true));
   }
   net.flush(pid);
+  // The owner's latest word on unlimited, each time: so a friend who restored
+  // an old backup can't bring back unlimited that was taken back (and gets it
+  // back if it still stands).
+  const gv = S.settings.gifts?.[pid];
+  if (gv?.sig && gv.to === pid) net.send(pid, { t: 'gift', ...gv });
   posts.connected(pid);
   const ans = S.answer?.conv;
   if (ans && S.convs[ans]?.kind === 'dm' && others(S.convs[ans])[0] === pid) {
@@ -1211,6 +1229,7 @@ async function onPacket(pid, d) {
       return;
     case 'mfp': return rtc.checkFp(pid, d);
     case 'push': return gotPush(pid, d);
+    case 'gift': return gotGift(pid, d);
     case 'post': case 'pacts': case 'psync': case 'pget': case 'ppic': return posts.got(pid, d);
   }
 }
@@ -1656,6 +1675,7 @@ function secText(e) {
     case 'impostor': return d.like ? `Someone named “${d.what}” asked to be friends. The name looks like your friend ${dn(S.contacts[d.like]) || 'someone'}’s, but it’s a different account.` : `Someone pretended to be ${who} but couldn’t prove it, so harmonie hung up${times}.`;
     case 'forged': return d.what === 'reach'
       ? `A post${who !== 'Someone' ? ` passed on by ${who}` : ''} had been changed to go further than its author chose, so harmonie keeps it to friends of friends${times}.`
+      : d.what === 'gift' ? `${who} sent you “unlimited” that wasn’t really from harmonie’s owner, so harmonie ignored it${times}.`
       : `${d.what === 'push' ? 'A notification' : d.what === 'act' ? 'A like or comment' : 'A post'}${who !== 'Someone' ? ` passed on by ${who}` : ''} wasn’t really from who it named, so harmonie dropped it${times}.`;
     case 'pw': return `${d.n} wrong password${d.n > 1 ? 's were' : ' was'} typed on this device since you last signed in, the last ${ago(d.last || e.t)}.`;
     case 'taken': return 'Your account is connected from somewhere else right now. If that isn’t you on another device, someone may have a copy of your account.';
@@ -1675,7 +1695,8 @@ function secText(e) {
 let secRecent = [];
 function secAlert(e) {
   const t = secText(e), at = Date.now();
-  secRecent = secRecent.filter(x => at - x < 9000).concat(at);
+  // The same alert again counts once: its text says how many times.
+  secRecent = secRecent.filter(x => at - x.at < 9000 && x.e !== e).concat({ e, at });
   const more = secRecent.length - 1;
   toast(more ? `${t} And ${more} more alert${more > 1 ? 's' : ''}.` : t, { key: 'sec', ms: 9000, action: 'See', onAction: securitySheet });
   if (document.hidden) notify('harmonie stopped something', t, 'sec');
@@ -1985,25 +2006,37 @@ async function sendFile(cv, file, o = {}) {
   return post(cv, { text: o.text || '', reply: o.reply || null, file: { id, name, size: local.size, type, w, h, dur: o.dur || 0, voice: !!o.voice, sha } });
 }
 
+let measuring = false;
 async function submit() {
   const cv = cur();
-  if (!cv || !canWrite(cv)) return;
+  if (!cv || !canWrite(cv) || measuring) return;
   const ta = $('#text');
-  const text = ta.value.replace(/^\s*\n/, '').replace(/\s+$/, '');
   if (S.edit) {
-    const id = S.edit;
+    // A change uses the words it adds (js/streak.js editCost); taking words out is free.
+    const id = S.edit, m = findMsg(cv.id, id), text = ta.value.replace(/^\s*\n/, '').replace(/\s+$/, '');
+    const need = m && text.trim() && text !== m.text ? streak.editCost(m.text, text) : 0;
+    if (need && !streak.canSend(need)) { streak.outOfWords(need, { edit: true }); return; }
     S.edit = null;
     ta.value = '';
     afterType();
-    await editMsg(id, text);
+    if (await editMsg(id, text) && need) { streak.spend(need); bankChanged(); }
     paint('composer');
     return;
   }
+  if (!ta.value.trim() && !S.tray.length) return;
+  // A video or a sound file uses a word a second, a text file its words: wait
+  // for its length, if it isn't known yet.
+  if (S.tray.some(t => t.wait && !t.known)) {
+    measuring = true;
+    try { await Promise.all(S.tray.map(t => t.wait)); } finally { measuring = false; }
+    if (cur() !== cv) return;
+  }
+  const text = ta.value.replace(/^\s*\n/, '').replace(/\s+$/, '');
   if (!text.trim() && !S.tray.length) return;
-  // Each message uses a text: each photo or file is one, words alone are one.
-  const need = Math.max(1, S.tray.length);
-  if (!streak.canText(need)) { streak.outOfTexts(need); return; }
-  streak.spendTexts(need);
+  // A message uses its words and emojis, and a few for each photo or file (js/streak.js cost).
+  const need = streak.cost(text, S.tray);
+  if (!streak.canSend(need)) { streak.outOfWords(need); return; }
+  streak.spend(need);
   bankChanged();
   const files = S.tray.splice(0);
   const reply = S.reply?.id || null;
@@ -2029,14 +2062,16 @@ function canWrite(cv) {
   return !!S.contacts[others(cv)[0]]?.friend;
 }
 
+// Whether it changed.
 async function editMsg(id, text) {
   const cv = cur(), m = cv && findMsg(cv.id, id);
-  if (!m || m.from !== me() || m.del || !text.trim() || text === m.text) return;
+  if (!m || m.from !== me() || m.del || !text.trim() || text === m.text) return false;
   m.text = text;
   m.edit = now();
   await db.put('msgs', m);
   paint('feed');
   for (const pid of others(cv)) net.durable(pid, 'u:' + id, { t: 'upd', conv: cv.id, id, text, ts: m.edit });
+  return true;
 }
 
 async function deleteMsg(id) {
@@ -2816,8 +2851,9 @@ async function quickReply(cid, q) {
   const cv = S.convs[cid];
   if (!cv) return;
   if (q === 'write') { openConv(cid); setTimeout(() => $('#text')?.focus(), 80); return; }
-  if (!streak.canText(1)) { streak.outOfTexts(1); return; }
-  streak.spendTexts(1);
+  const need = streak.cost(QUICK[+q]);
+  if (!streak.canSend(need)) { streak.outOfWords(need); return; }
+  streak.spend(need);
   bankChanged();
   await post(cv, { text: QUICK[+q] });
   toast(`Sent: ${QUICK[+q]}`);
@@ -2918,30 +2954,39 @@ async function joinCall(cid, video, answer = false) {
 // a second. Near the end, a word with a button to post (a post gives more
 // minutes); at the end, a minute to post or say goodbye, then the call ends.
 const GRACE = 60;
-const meter = { on: false, warned: 0, out: 0 };
+// Time goes by the steady clock (performance.now): not by how often the timer
+// runs (less often with harmonie in the background), nor by this device's
+// clock (which can be moved).
+const meter = { on: false, warned: 0, out: 0, at: 0, part: 0 };
 // The call is over: keep what it used right away.
 function meterStop() {
   if (!meter.on) return;
-  Object.assign(meter, { on: false, warned: 0, out: 0 });
+  Object.assign(meter, { on: false, warned: 0, out: 0, at: 0, part: 0 });
   streak.flushCall();
+  if (dirty.size) flushSave(); // written now: harmonie may be closed right after a call
 }
 function callMeter() {
   const cid = rtc.call.conv;
   if (!cid) return meterStop();
   meter.on = true;
+  const t = performance.now(), gone = meter.at ? Math.min(600, Math.max(0, (t - meter.at) / 1000)) : 1;
+  meter.at = t;
   if (!S.calls[cid]?.size || streak.unlimited()) return paintMeter();
   let left = streak.left().secs;
-  if (left > 0) left = streak.spendCall(1);
+  meter.part += gone;
+  const secs = Math.floor(meter.part);
+  meter.part -= secs;
+  if (left > 0 && secs) left = streak.spendCall(secs);
   if (left > 0) {
     meter.out = 0;
     if (left > 120) meter.warned = 0;
     else if (left <= 30 && meter.warned < 2) { meter.warned = 2; streak.callLow(left); }
     else if (meter.warned < 1) { meter.warned = 1; streak.callLow(left); }
   } else if (!meter.out) {
-    meter.out = now();
+    meter.out = t;
     streak.flushCall();
     streak.callOut(GRACE);
-  } else if (now() - meter.out >= GRACE * 1000) {
+  } else if (t - meter.out >= GRACE * 1000) {
     meter.out = meter.warned = 0;
     rtc.leave();
     streak.callEnded();
@@ -2956,7 +3001,7 @@ function paintMeter() {
   const show = left <= 120;
   el.hidden = !show;
   if (!show) return;
-  const out = left <= 0, grace = !out ? 0 : meter.out ? Math.max(0, GRACE - Math.floor((now() - meter.out) / 1000)) : GRACE;
+  const out = left <= 0, grace = !out ? 0 : meter.out ? Math.max(0, GRACE - Math.floor((performance.now() - meter.out) / 1000)) : GRACE;
   el.classList.toggle('out', out);
   el.innerHTML = `${icon('clock')}<span>${out ? `Call ends in ${streak.clock(grace)}` : `${streak.clock(left)} left`}</span><b>Post for more</b>`;
   el.setAttribute('aria-label', out ? `Out of call time: the call ends in ${streak.clock(grace)}. Post for more.` : `${streak.clock(left)} of call time left. Post for more.`);
@@ -3459,6 +3504,7 @@ function renderHome() {
       <p class="sub">${esc(line)}</p>
     </header>
     ${bigButton()}
+    ${streak.banner()}
     ${devCard() || secCard() || noteCard() || backupCard() || pwCard() || noteElsewhereCard()}
     ${friends.length ? '' : invite}
     ${wall.homeHtml()}
@@ -3695,7 +3741,7 @@ function renderComposer() {
   $('#cxNote').textContent = note;
   $('#cxRow').hidden = !!note || !!rec;
   $('#rec').hidden = !rec;
-  paintTexts(!!note);
+  paintWords();
   const bar = $('#cxBar'), ref = S.edit ? S.index.get(S.edit) : S.reply;
   if (ref && !note) {
     bar.hidden = false;
@@ -3708,26 +3754,39 @@ function renderComposer() {
   syncSend();
 }
 
-// Above the message box: how many texts are left, once there are 10 or fewer.
-function paintTexts(closed = false) {
-  const el = $('#cxLeft');
+// Above the message box, once 100 words or fewer are left, or this message
+// needs more than that: how many are left, what this message uses, and how to
+// get more. Red once there are none, or too few for this message.
+function paintWords() {
+  const el = $('#cxLeft'), cv = cur();
   if (!el) return;
-  const n = streak.left().texts, wait = streak.locked(), show = !closed && (wait || n <= 10);
+  const closed = !cv || !canWrite(cv) || !!rec;
+  const n = streak.left().words, wait = streak.locked();
+  const need = closed || n === Infinity ? 0 : msgCost();
+  const show = !closed && (wait || n <= streak.LOW[0] || need > n);
   el.hidden = !show;
   if (!show) return;
-  if (wait) { // a post was deleted: texting waits for the next one
-    el.classList.add('out');
+  if (wait) { // a post was deleted: messages wait for the next one
+    el.className = 'cx-left out';
     el.innerHTML = `${icon('chat')}<span><b>Post to keep texting.</b> You deleted a post, so messages wait for your next one.</span><button type="button" class="btn sm primary" data-act="postmore">New post</button>`;
     return;
   }
-  const e = streak.nextGift(), more = e.texts ? `A post gives you ${e.texts} more.` : 'Posts give more again tomorrow.';
-  el.classList.toggle('out', n <= 0);
-  el.innerHTML = `${icon('chat')}<span>${n > 0 ? `<b>${n === 1 ? '1 text' : `${n} texts`} left.</b> ${more}`
-    : `<b>Out of texts.</b> ${n < 0 ? `You’re ${-n} behind. ` : ''}${more}`}</span>${e.texts ? '<button type="button" class="btn sm primary" data-act="postmore">New post</button>' : ''}`;
+  const e = streak.nextGift(), more = e.words ? `A post gives you ${e.words} more.` : 'Posts give more again tomorrow.', short = need > n;
+  const words = k => `${k} ${k === 1 ? 'word' : 'words'}`;
+  el.className = `cx-left${n <= 0 || short ? ' out' : n <= streak.LOW[2] ? ' low' : ''}`;
+  el.innerHTML = `${icon('chat')}<span>${n <= 0 ? `<b>Out of words.</b> ${n < 0 ? `You’re ${words(-n)} behind. ` : ''}${more}`
+    : short ? `<b>This needs ${words(need)}: you have ${n}.</b> ${S.edit ? 'Change less' : 'Make it shorter'}, or post: ${more.charAt(0).toLowerCase() + more.slice(1)}`
+    : `<b>${words(n)} left</b>${need ? ` · this uses ${need}` : ''}. ${more}`}</span>${e.words ? '<button type="button" class="btn sm primary" data-act="postmore">New post</button>' : ''}`;
 }
-// Texts or call time changed: what shows them.
+// The words what's in the message box would use (for a change: what it adds).
+function msgCost() {
+  const text = $('#text')?.value || '';
+  if (S.edit) { const m = S.index.get(S.edit); return m && text.trim() && text !== m.text ? streak.editCost(m.text, text) : 0; }
+  return text.trim() || S.tray.length ? streak.cost(text, S.tray) : 0;
+}
+// Words or call time changed: what shows them.
 function bankChanged() {
-  if (cur()) paintTexts(!canWrite(cur()) || (cur().kind === 'group' && cur().left));
+  paintWords();
   paintMeter();
   if (S.page === 'posts' && !S.conv) wall.streakChanged();
 }
@@ -3737,6 +3796,7 @@ function syncSend() {
   $('#sendBtn').hidden = !has;
   $('#micBtn').hidden = has;
   $('#camBtn').hidden = has;
+  paintWords();
 }
 
 function autosize() {
@@ -3754,10 +3814,37 @@ function addTray(files) {
   for (const file of files) {
     if (file.size > MAX_FILE) { toast(`${file.name} is over 25 MB`); continue; }
     if (S.tray.length >= 10) break;
-    S.tray.push({ file, url: /^image\//.test(file.type) ? URL.createObjectURL(file) : '' });
+    const kind = /^video\//.test(file.type) ? 'video' : /^audio\//.test(file.type) ? 'voice' : /^image\//.test(file.type) ? 'photo' : 'file';
+    const t = { file, kind, url: kind === 'photo' ? URL.createObjectURL(file) : '' };
+    const known = () => { t.known = true; if (S.tray.includes(t)) paintWords(); };
+    if (kind === 'video' || kind === 'voice') t.wait = mediaLength(file).then(d => { t.dur = d; known(); });
+    else if (kind === 'file' && TEXT_FILE(file)) t.wait = textWords(file).then(n => { t.words = n; known(); });
+    S.tray.push(t);
   }
   paint('composer');
   $('#text').focus({ preventScroll: true });
+}
+
+// A text file is a message in a file: it uses its words (js/streak.js fileCost).
+const TEXT_FILE = f => /^text\/(plain|markdown)$/.test(f.type) || (!f.type && /\.(txt|md|markdown|text)$/i.test(f.name || ''));
+async function textWords(file) {
+  try {
+    const part = await file.slice(0, 1e6).text();
+    return Math.ceil(streak.cost(part) * Math.max(1, file.size / 1e6));
+  } catch { return 0; }
+}
+// How long a video or a sound file plays, in seconds (NaN when the browser can't tell).
+function mediaLength(file) {
+  return new Promise(res => {
+    const el = document.createElement(/^audio\//.test(file.type) ? 'audio' : 'video'), url = URL.createObjectURL(file);
+    const end = d => { clearTimeout(t); el.removeAttribute('src'); URL.revokeObjectURL(url); res(d); };
+    const t = setTimeout(() => end(NaN), 5000);
+    el.preload = 'metadata';
+    el.muted = true;
+    el.onloadedmetadata = () => end(Number.isFinite(el.duration) ? el.duration : NaN);
+    el.onerror = () => end(NaN);
+    el.src = url;
+  });
 }
 
 function cancelCx() {
@@ -3793,14 +3880,15 @@ async function startRec() {
   const cv = cur();
   if (!cv || rec) return;
   if (!window.MediaRecorder) { toast('This browser cannot record voice messages'); return; }
-  if (!streak.canText(1)) { streak.outOfTexts(1); return; }
+  if (!streak.canSend(streak.COST.min)) { streak.outOfWords(streak.COST.min); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { toast('No microphone access'); return; }
   const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
   let mr;
   try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch { stream.getTracks().forEach(t => t.stop()); toast('Could not start recording'); return; }
-  const r = rec = { mr, stream, chunks: [], t0: now(), send: false, conv: cv.id };
+  // A voice message uses a word a second, so it stops when the words run out (or at 5 minutes).
+  const r = rec = { mr, stream, chunks: [], t0: now(), send: false, conv: cv.id, most: Math.min(300, streak.left().words) };
   mr.ondataavailable = e => { if (e.data.size) r.chunks.push(e.data); };
   mr.onstop = async () => {
     stream.getTracks().forEach(t => t.stop());
@@ -3812,16 +3900,16 @@ async function startRec() {
     const btype = (mr.mimeType || type || 'audio/webm').split(';')[0];
     const ext = btype.includes('mp4') ? 'm4a' : btype.includes('ogg') ? 'ogg' : 'webm';
     const target = S.convs[r.conv];
-    if (target) { streak.spendTexts(1); bankChanged(); }
+    if (target) { streak.spend(Math.min(streak.fileCost({ kind: 'voice', dur }), Math.max(streak.COST.min, r.most))); bankChanged(); }
     if (target) await sendFile(target, new File(r.chunks, `voice-message.${ext}`, { type: btype }), { voice: true, dur, reply: S.reply?.id || null });
     S.reply = null;
     paint('composer');
     scrollBottom();
   };
   r.timer = setInterval(() => {
-    const s = (now() - r.t0) / 1000;
-    $('#recTime').textContent = fmtDur(s);
-    if (s > 300) stopRec(true);
+    const s = (now() - r.t0) / 1000, end = r.most - s;
+    $('#recTime').textContent = fmtDur(s) + (r.most < 300 && end <= 15 ? ` · ${Math.max(0, Math.ceil(end))}s left` : '');
+    if (end <= 0) { if (r.most < 300) toast('Out of words: your voice message stopped there and was sent.'); stopRec(true); }
   }, 250);
   $('#recTime').textContent = '0:00';
   $('#recLvl').innerHTML = '<i></i>'.repeat(24);
@@ -4015,9 +4103,11 @@ const wallHooks = {
     celebrate(id);
   },
   deleted: id => { streak.deletedPost(id); bankChanged(); },
-  // A message with a post or an answer sent to n chats uses n texts.
-  canText: n => streak.canText(n),
-  noTexts: n => streak.outOfTexts(n, { note: true }),
+  // A message with a post or an answer uses its words in each chat it goes to.
+  cost: text => streak.cost(text),
+  canSend: n => streak.canSend(n),
+  noWords: (n, o = { note: true }) => streak.outOfWords(n, o),
+  spend: n => { streak.spend(n); bankChanged(); },
   streakOpen: () => streak.open(),
 };
 
@@ -4031,7 +4121,104 @@ const streakHooks = {
   fx: () => S.settings.effects !== false,
   play: name => fx.play(name),
   sounds: () => !!S.settings.sounds,
+  free: () => ownerFree(),
+  notify: (title, body) => notify(title, body, 'streak'),
+  now: () => trueNow(),
 };
+/* ---------- the real time ----------
+   Streaks, and the words and call time posts give, go by days, so a clock set
+   ahead mustn't make days go by. harmonie's own website says what time it is
+   (the Date on its answers), and the streak goes by that: this device's clock
+   plus how far off it is. Checked at the start, when harmonie comes back to
+   the front or online, when this device's clock moves, and every 10 minutes. */
+let clockOff = 0, clockAt = -Infinity, clockBusy = false, clockWall = 0, clockMono = 0;
+const trueNow = () => Date.now() + clockOff;
+async function clockCheck(force = false) {
+  if (clockBusy || noNet() || (!force && performance.now() - clockAt < 10 * 60e3)) return;
+  clockBusy = true;
+  try {
+    const t0 = Date.now(), p0 = performance.now();
+    const r = await fetch(`${location.pathname}?time=${t0}`, { method: 'HEAD', cache: 'no-store' });
+    // (A copy kept by the website's cache is older by its Age.)
+    const p1 = performance.now(), server = Date.parse(r.headers.get('Date') || '') + (Number(r.headers.get('Age')) || 0) * 1000;
+    if (!Number.isFinite(server) || p1 - p0 > 8000) return;
+    clockAt = p1;
+    // The Date is in whole seconds, from about the middle of the wait. A few
+    // minutes either way is a clock that drifted, not one that was moved.
+    const off = server + 500 - (t0 + (p1 - p0) / 2);
+    clockOff = Math.abs(off) < 5 * 60e3 ? 0 : Math.round(off);
+    const fix = streak.timeFix();
+    if (fix) timeFixed(fix);
+  } catch {} finally { clockBusy = false; }
+}
+// This device's clock moved (not just time going by): check again now.
+function clockMoved() {
+  const w = Date.now(), m = performance.now(), moved = clockWall && Math.abs((w - clockWall) - (m - clockMono)) > 2 * 60e3;
+  clockWall = w;
+  clockMono = m;
+  return moved;
+}
+function timeFixed(fix) {
+  const parts = [fix.days && `${fix.days} streak day${fix.days > 1 ? 's' : ''}`, fix.words && `${fix.words} words`, fix.mins && `${fix.mins} min of calls`].filter(Boolean);
+  if (parts.length) toast(`This device’s clock was set ahead, so ${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0]} from then don’t count.`, { key: 'timefix', ms: 9000 });
+  bankChanged();
+  wall.streakChanged();
+  paint('home');
+}
+/* ---------- harmonie's owner, and unlimited (js/owner.js) ---------- */
+
+// meOwner: this account is harmonie's owner. gift: the unlimited the owner
+// gave you, checked: { on, at, by, ... } (the newest, on or off).
+let meOwner = false, gift = null;
+function ownerFree() {
+  if (meOwner) return { owner: true };
+  return gift?.on ? { by: firstName(nameOf(gift.by)) || 'harmonie’s owner' } : null;
+}
+// At the start: whether you're the owner, and whether the unlimited you were
+// given is still real (it's checked again each time, not taken on trust).
+async function ownerStart() {
+  try {
+    meOwner = await owner.isOwner(me());
+    gift = S.settings.gift ? await owner.check(S.settings.gift, me()) : null;
+  } catch (e) { console.warn('harmonie: owner', e); }
+  if (meOwner || gift?.on) { bankChanged(); paint('home'); }
+}
+// The owner gave you unlimited, or took it back. Only the owner's own account
+// can: it's signed with their key, names you, and is newer than the last one.
+async function gotGift(pid, d) {
+  const g = await owner.check({ to: d.to, on: d.on, at: d.at, pub: d.pub, sig: d.sig }, me());
+  if (!g || g.by !== pid) { if (d.to === me()) guard.report('forged', pid, { what: 'gift' }); return ack(pid, d); }
+  ack(pid, d);
+  if (gift && g.at <= gift.at) return;
+  const was = !!gift?.on;
+  gift = g;
+  S.settings.gift = { to: g.to, on: g.on, at: g.at, pub: g.pub, sig: g.sig };
+  save('settings');
+  bankChanged();
+  paint('home');
+  const who = firstName(nameOf(pid)) || 'harmonie’s owner';
+  if (g.on && !was) streak.pop({ big: '<span class="spop-e">♾️</span>', title: `${who} gave you unlimited!`, text: 'No limits on words, calls or posts, for as long as they say.', ms: 7000, fx: 'confetti', ding: 'pop' });
+  else if (!g.on && was) streak.pop({ size: 'small', big: '<span class="spop-e">♾️</span>', title: `${who} took back unlimited`, text: 'Words and call time come from posting again, like before.', ms: 6000 });
+}
+// The owner: give a friend unlimited, or take it back. It waits on this device
+// until their harmonie (version 22 or later) takes it.
+async function giveUnlimited(pid, on) {
+  if (!meOwner || !mutual(pid)) return;
+  const g = await owner.make(pid, on, S.keys.pub);
+  (S.settings.gifts ||= {})[pid] = g; // kept, to send again (see ready2)
+  save('settings');
+  await net.durable(pid, 'gift', { t: 'gift', ...g });
+  const c = S.contacts[pid], who = cap(dn(c) || 'They');
+  const when = (c.app || 0) < 22 ? ' once their harmonie updates' : net.isOnline(pid) ? '' : ' next time they’re online';
+  toast(on ? `${who} ${when ? `gets unlimited${when}` : 'has unlimited now'}.` : `Unlimited taken back from ${dn(c) || 'them'}${when ? `: they hear${when}` : ''}.`, { ms: 5000 });
+}
+const gaveTo = pid => !!S.settings.gifts?.[pid]?.on;
+// From a friend's menu or profile: give, or (after asking) take back.
+function giftTap(pid) {
+  if (!gaveTo(pid)) return giveUnlimited(pid, true);
+  confirmSheet('Take back unlimited?', `${cap(dn(S.contacts[pid]) || 'They')} goes back to getting words and call time from posting.`, 'Take it back', () => giveUnlimited(pid, false));
+}
+
 // After a post of yours: the streak's pop-ups, more for a post that shares more,
 // and the texts and call time it gives.
 function celebrate(id) {
@@ -4048,12 +4235,24 @@ function newPost() {
   if (camera.isOpen()) return;
   wall.compose({ stay: true });
 }
-// While harmonie is in front, on the home screen or Posts, with nothing else
-// open: a reminder before the streak runs out, or a word once it has.
+// Every minute: the streak warning on the home screen, and while harmonie is
+// in front, on the home screen or Posts, with nothing else open, a reminder
+// before the streak runs out, or a word once it has. With harmonie open in
+// the background, a reminder comes as a notification, if they're on.
 function streakCheck() {
+  clockCheck(clockMoved());
   if (S.page === 'posts') wall.streakChanged(); // a new day: what it says changes
-  if (!S.me || document.hidden || $('#shell').hidden || S.conv || (S.page && S.page !== 'posts') || sheetOpen() || S.ring || rtc.call.conv || $('.menu') || streak.popping()) return;
+  paintStreakBan();
+  if (!S.me || $('#shell').hidden) return;
+  if (document.hidden) { if (notesOn()) streak.check(trueNow(), true); return; }
+  if (S.conv || (S.page && S.page !== 'posts') || sheetOpen() || S.ring || rtc.call.conv || $('.menu') || streak.popping()) return;
   streak.check();
+}
+// The streak warning on the home screen, while today's post is missing.
+function paintStreakBan() {
+  const el = $('#home .sban'), html = streak.banner();
+  if (el) { if (html) el.outerHTML = html; else el.remove(); }
+  else if (html && !S.page) $('#home .hubwrap')?.insertAdjacentHTML('afterend', html);
 }
 
 // Sending a post to friends: the post goes to each of them, and a message
@@ -4067,10 +4266,10 @@ async function sharePost(pids, id, note) {
   const ref = { id: p.id, by: p.by, name: str(p.name, 40), snip, kind, note: !!note };
   // What older versions of harmonie show instead of the post.
   const plain = `📮 ${p.by === me() ? 'My post' : `${who.first}’s post`}${snip ? `: “${snip.length > 100 ? snip.slice(0, 100) + '…' : snip}”` : kind === 'text' ? '' : ` (a ${kind})`}`;
-  const sent = [];
+  const sent = [], per = note ? streak.cost(note) : 0;
   for (const pid of pids) {
     if (!posts.give(pid, id)) continue;
-    if (note) { streak.spendTexts(1); bankChanged(); }
+    if (per) { streak.spend(per); bankChanged(); }
     await post(ensureDm(pid), { text: note || plain, post: ref });
     sent.push(firstName(nameOf(pid)));
   }
@@ -4148,14 +4347,15 @@ function shareSheet(text, title = 'Send to a friend') {
   const send = async () => {
     if (!pick.size) return;
     const note = el.querySelector('#shNote').value.trim(), body = (note ? `${note}\n\n${text}` : text).slice(0, 4000);
-    if (note && !streak.canText(pick.size)) { streak.outOfTexts(pick.size, { note: true }); return; }
+    const per = note ? streak.cost(note) : 0;
+    if (per && !streak.canSend(per * pick.size)) { streak.outOfWords(per * pick.size, { note: true }); return; }
     closeSheet();
     const names = [];
     for (const id of pick) {
       let cv = S.convs[id];
       if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
       if (!cv || !canWrite(cv)) continue;
-      if (note) { streak.spendTexts(1); bankChanged(); }
+      if (per) { streak.spend(per); bankChanged(); }
       await post(cv, { text: body });
       names.push(firstName(convName(cv)));
     }
@@ -4189,13 +4389,20 @@ const camHooks = {
     let cv = S.convs[id];
     if (!cv) { const pid = friendIds().find(p => dmId(p) === id); if (pid) cv = ensureDm(pid); }
     if (!cv || !canWrite(cv)) return;
-    streak.spendTexts(1);
+    streak.spend(camHooks.cost(text, m));
     bankChanged();
     await sendFile(cv, file, { text, dur: m.dur });
   },
-  // Enough texts for n chats? Posting it too gives more first.
-  canText: (n, posting) => streak.canText(n, posting),
-  noTexts: (n, turnOnPost) => streak.outOfTexts(n, turnOnPost ? { camera: 'off', action: 'Post it too', onAction: turnOnPost } : { camera: 'on', action: null }),
+  // What sending it to one chat uses: the words with it, and the photo, or the video's seconds.
+  cost: (text, m) => streak.cost(text, [{ kind: m.kind === 'video' ? 'video' : 'photo', dur: m.dur }]),
+  // Enough words for that? Posting it too gives more first.
+  canSend: (n, posting) => streak.canSend(n, posting),
+  noWords: (n, turnOnPost) => streak.outOfWords(n, turnOnPost ? { camera: 'off', action: 'Post it too', onAction: turnOnPost } : { camera: 'on', action: null }),
+  // How far a post goes (1 to 7 steps): the same choice as when writing a post.
+  reach: {
+    max: posts.REACH, get: () => posts.stepsOf(S.settings.postAud), set: n => { S.settings.postAud = posts.stepsOf(n); save('settings'); },
+    name: wall.reachName, line: wall.reachLine, icon: wall.reachIcon,
+  },
   async post(m, text, ai) {
     const rec = await posts.create({ text, pics: [{ blob: m.blob, type: m.type, w: m.w, h: m.h }], aud: posts.stepsOf(S.settings.postAud), ai: !!ai });
     S.settings.postTip = true;
@@ -4485,6 +4692,7 @@ function contactSheet(pid) {
       ${renamed ? `<p class="sub">Their own name: ${esc(c.name)}</p>` : ''}
       <p class="sub">${esc(blocked ? 'Blocked' : statusText(pid))}</p>
       ${c.status && !blocked ? `<p class="status-q">${esc(c.status)}</p>` : ''}
+      ${meOwner && gaveTo(pid) && !blocked ? '<p class="owner-l">♾️ Has unlimited from you</p>' : ''}
       ${!blocked && routeNote(pid) ? `<p class="fine route">${esc(routeNote(pid))}</p>` : ''}
     </div>
     <div class="actions${friends && !blocked ? ' cardacts' : ''}">${
@@ -4497,6 +4705,7 @@ function contactSheet(pid) {
       <button data-x="nick">${icon('edit')}<span>Edit name</span></button>
       ${cv ? `<button data-x="mute">${icon(cv.muted ? 'bell' : 'bellOff')}<span>${cv.muted ? 'Unmute notifications' : 'Mute notifications'}</span></button>` : ''}
       ${sent && !blocked ? `<button data-x="cancel">${icon('x')}<span>Cancel friend request</span></button>` : ''}
+      ${meOwner && friends && !blocked ? `<button data-x="gift">${icon('gift')}<span>${gaveTo(pid) ? 'Take back unlimited' : 'Give unlimited ∞'}</span></button>` : ''}
       ${friends && !blocked ? `<button data-x="remove" class="danger">${icon('userMinus')}<span>Remove friend</span></button>` : ''}
       ${blocked ? '' : `<button data-x="block" class="danger">${icon('block')}<span>Block</span></button>`}
     </div>
@@ -4514,6 +4723,7 @@ function contactSheet(pid) {
     else if (x === 'unblock') { unblockPerson(pid); contactSheet(pid); toast(`${cap(dn(c) || 'They')} can reach you again`); }
     else if (x === 'mute') { toggleMute(cv); contactSheet(pid); }
     else if (x === 'cancel') cancelRequest(pid);
+    else if (x === 'gift') { closeSheet(); giftTap(pid); }
     else if (x === 'remove') confirmRemove(pid);
     else if (x === 'block') confirmBlock(pid);
   });
@@ -4588,6 +4798,7 @@ function personMenu(pid, anchor) {
     sent && { label: 'Send request again', icon: 'userPlus', on: () => resendRequest(pid) },
     { label: 'Edit name', icon: 'edit', on: () => nickSheet(pid) },
     cv && { label: cv.muted ? 'Unmute notifications' : 'Mute notifications', icon: cv.muted ? 'bell' : 'bellOff', on: () => toggleMute(cv) },
+    meOwner && friends && { label: gaveTo(pid) ? 'Take back unlimited' : 'Give unlimited ∞', icon: 'gift', on: () => giftTap(pid) },
     { label: 'View profile', icon: 'user', on: () => contactSheet(pid) },
     sent && { label: 'Cancel friend request', icon: 'x', danger: true, on: () => cancelRequest(pid) },
     friends && { label: 'Remove friend', icon: 'userMinus', danger: true, on: () => confirmRemove(pid) },
@@ -5265,6 +5476,8 @@ function settingsSheet(tab = 'profile', part = '') {
       <h3>Your link</h3>
       <div class="linkbox"><input class="input" readonly value="${esc(myLink())}" aria-label="Your link"><button class="btn" data-x="copy">${icon('copy')}Copy</button></div>
       <p class="fine mono">Your ID ${esc(me())}</p>
+      ${meOwner ? '<p class="owner-l">♾️ <span><b>harmonie’s owner</b>: no limits on words, calls or posts. To give a friend the same, hold them and choose “Give unlimited”.</span></p>'
+        : ownerFree() ? `<p class="owner-l">♾️ <span><b>Unlimited</b>, from ${esc(ownerFree().by)}: no limits on words, calls or posts.</span></p>` : ''}
       <h3>harmonie ${VERSION}</h3>
       <div class="rowx sec"><button class="btn" data-x="news">${icon('gift')}What’s new</button><button class="btn" data-x="credits">${icon('heart')}Credits and licenses</button></div>
     </div>
@@ -5810,6 +6023,7 @@ function act(a, el) {
     case 'hubtip': S.settings.hubTip = true; save('settings'); return paint('home');
     case 'hubshow': { S.settings.hubTip = true; save('settings'); paint('home'); const b = $('#home [data-hub]'); return b && hub.reveal(b); }
     case 'newpost': return wall.compose();
+    case 'streak': return streak.open();
     case 'postprefs': return settingsSheet('look', 'posts');
     case 'news': return newsSheet();
     case 'resend': case 'cancelreq': case 'acceptreq': case 'declinereq': case 'addback': case 'unblock': {
