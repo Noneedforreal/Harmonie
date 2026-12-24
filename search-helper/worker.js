@@ -3,10 +3,11 @@
 //
 // Browsers don't let one website read another's pages, so harmonie can't
 // search the web or open a page by itself. This Worker can. For each question
-// it asks Brave's search API (the official way for a program to search, with
-// your key), reads the top pages, and hands them to harmonie, which picks out
-// the answer on your device. It keeps nothing. Before it reads a page, it
-// asks the site's robots.txt, and leaves the page alone if the site says no.
+// it asks Marginalia Search's API (an independent search engine that lets
+// programs search it, free for non-commercial use, no card needed), reads the
+// top pages, and hands them to harmonie, which picks out the answer on your
+// device. It keeps nothing. Before it reads a page, it asks the site's
+// robots.txt, and leaves the page alone if the site says no.
 //
 // Setting it up: in the Cloudflare dashboard, go to Workers & Pages → Create
 // application → Start with Hello World!, name it harmonie-search (on the same
@@ -14,11 +15,18 @@
 // and deploy. Then Edit code, replace everything with this file, and Deploy.
 // Open https://harmonie-search.<your-subdomain>.workers.dev/check to see it work.
 //
-// The key: get one at api-dashboard.search.brave.com (the Search plan). Then
-// in Cloudflare open harmonie-search → Settings → Variables and Secrets → Add:
-// type Secret, name BRAVE_KEY, and the key as the value. Deploy. Without a
-// key the helper says so, and Chorus answers from Wikipedia and its other
-// sources.
+// It works without a key: it then uses Marginalia's shared key, "public",
+// which everyone shares, so it's often busy. Your own key is free: email
+// contact@marginalia-search.com, say it's for harmonie, a free messaging app
+// with no ads, and ask for a non-commercial key. Then in Cloudflare open
+// harmonie-search → Settings → Variables and Secrets → Add: type Secret, name
+// MARGINALIA_KEY, and the key as the value. Deploy.
+//
+// Marginalia's results are CC BY-NC-SA 4.0: harmonie names Marginalia Search
+// wherever it shows them, and uses them without making money from them.
+//
+// A Brave Search key (BRAVE_KEY) still works if you ever have one: Brave goes
+// first, and Marginalia steps in when Brave doesn't answer.
 
 // Pages that may use the helper: harmonie on GitHub Pages, and copies running
 // on your own computer for testing.
@@ -74,9 +82,8 @@ export default {
 
     const t0 = Date.now();
     const found = await search(q, lang, env);
-    if (found.nokey) return say(503, 'No search key yet: add BRAVE_KEY (see the notes at the top of this Worker).');
-    if (found.status === 429) return say(429, 'Brave asks to slow down. Try again in a minute.', { 'Retry-After': '60' });
-    if (found.status >= 400 && found.status < 500) return say(503, `Brave said ${found.status}: check the key, and the plan's credit.`);
+    if (!found.results.length && (found.status === 429 || found.status === 503)) return say(429, `${NAME[found.last] || 'The search engine'} asks to slow down. Try again in a minute.`, { 'Retry-After': '60' });
+    if (!found.results.length && found.status >= 400 && found.status < 500) return say(503, `${NAME[found.last] || 'The search engine'} said ${found.status}: check its key (see the notes at the top of this Worker).`);
     const pages = await readTop(found.results, n, skip, t0 + ALL_MS);
 
     // The answer: one line of JSON, then each page as it came, one after the
@@ -102,15 +109,37 @@ export default {
 
 /* ---------- searching ---------- */
 
-// Brave's search API, with your key: the official way to search from a
-// program (search engines don't allow programs to read their result pages).
+const NAME = { marginalia: 'Marginalia Search', brave: 'Brave Search' };
+
+// Search engines don't allow programs to read their result pages, so the
+// helper asks one through its API: Brave if you have its key, then Marginalia,
+// with your own free key (MARGINALIA_KEY) or the shared one.
 async function search(q, lang, env) {
-  if (!env.BRAVE_KEY) return { engine: '', results: [], nokey: true, tried: [{ engine: 'brave', status: 0, n: 0, ms: 0, error: 'no key yet (BRAVE_KEY)' }] };
-  const t = Date.now();
-  let r;
-  try { r = await within(brave(q, lang, env.BRAVE_KEY), SEARCH_MS); } catch (e) { r = { status: 0, results: [], error: e?.message === 'timeout' ? 'took too long' : 'could not connect' }; }
-  const results = dedupe(r.results.filter(x => okUrl(x.url) && x.title));
-  return { engine: 'brave', results, status: r.status, tried: [{ engine: 'brave', status: r.status, n: results.length, ms: Date.now() - t, ...(r.error ? { error: r.error } : {}) }] };
+  const tried = [];
+  let last = '', status = 0;
+  for (const [engine, ask] of [
+    env.BRAVE_KEY ? ['brave', () => brave(q, lang, env.BRAVE_KEY)] : null,
+    ['marginalia', () => marginalia(q, env.MARGINALIA_KEY || 'public')],
+  ].filter(Boolean)) {
+    const t = Date.now();
+    let r;
+    try { r = await within(ask(), SEARCH_MS); } catch (e) { r = { status: 0, results: [], error: e?.message === 'timeout' ? 'took too long' : 'could not connect' }; }
+    const results = dedupe(r.results.filter(x => okUrl(x.url) && x.title));
+    tried.push({ engine, status: r.status, n: results.length, ms: Date.now() - t, ...(engine === 'marginalia' && !env.MARGINALIA_KEY ? { shared: true } : {}), ...(r.error ? { error: r.error } : {}) });
+    last = engine; status = r.status;
+    if (results.length) return { engine, results, status, tried, last };
+  }
+  return { engine: '', results: [], status, tried, last };
+}
+
+// Marginalia Search: https://about.marginalia-search.com/article/api
+async function marginalia(q, key) {
+  const r = await fetch('https://api2.marginalia-search.com/search?' + new URLSearchParams({ query: q, count: '10' }), {
+    headers: { 'Accept': 'application/json', 'API-Key': key },
+  });
+  if (!r.ok) { r.body?.cancel(); return { status: r.status, results: [] }; }
+  const j = await r.json();
+  return { status: r.status, results: (Array.isArray(j?.results) ? j.results : []).map(x => ({ url: String(x?.url || ''), title: clean(x?.title), snippet: clean(x?.description || x?.snippet || '') })) };
 }
 
 async function brave(q, lang, key) {
@@ -303,29 +332,23 @@ async function check(q, env) {
   const t0 = Date.now();
   const found = await search(question, 'en', env);
   const lines = [`harmonie search helper`, ``, `Searched for: ${question}`];
-  for (const t of found.tried) lines.push(`  ${t.engine}: ${t.n} results${t.status ? ` (it answered ${t.status})` : ''}${t.error ? `, ${t.error}` : ''}, ${(t.ms / 1000).toFixed(1)} s`);
-  if (found.nokey) {
-    lines.push('', 'No search key yet. Add one named BRAVE_KEY (see the notes at the top of this Worker). Until then, Chorus answers from Wikipedia and its other sources.');
-    return lines.join('\n');
-  }
-  if (found.status === 429) {
-    lines.push('', 'Brave asks to slow down: the plan’s searches per second, or its credit for the month, is used up. Chorus answers from Wikipedia and its other sources until then.');
-    return lines.join('\n');
-  }
-  if (found.status >= 400 && found.status < 500) {
-    lines.push('', `Brave refused the search (${found.status}). Check that BRAVE_KEY is the key from Brave’s dashboard, and that the plan has credit left.`);
-    return lines.join('\n');
-  }
+  for (const t of found.tried) lines.push(`  ${NAME[t.engine]}${t.shared ? ' (the shared key)' : ''}: ${t.n} results${t.status ? ` (it answered ${t.status})` : ''}${t.error ? `, ${t.error}` : ''}, ${(t.ms / 1000).toFixed(1)} s`);
+  const shared = found.tried.some(t => t.shared);
+  const ownKey = shared ? ['', 'Tip: your own Marginalia key is free and keeps searches from waiting for others. Email contact@marginalia-search.com for a non-commercial key, then add it as a Secret named MARGINALIA_KEY (see the notes at the top of this Worker).'] : [];
   if (!found.results.length) {
-    lines.push('', 'Brave gave no results, so Chorus will answer from Wikipedia and its other sources for now.');
+    const why = found.status === 429 || found.status === 503 ? `${NAME[found.last]} is busy right now${shared ? ': the shared key is used by everyone' : ''}.`
+      : found.status === 401 || found.status === 403 ? `${NAME[found.last]} refused the key (${found.status}): check ${found.last === 'brave' ? 'BRAVE_KEY' : 'MARGINALIA_KEY'}.`
+      : found.status >= 400 ? `${NAME[found.last]} answered ${found.status}.`
+      : found.tried.some(t => t.error) ? 'The search engine couldn’t be reached.' : 'No results for this question.';
+    lines.push('', why, 'Until it answers, Chorus answers from Wikipedia and its other sources.', ...ownKey);
     return lines.join('\n');
   }
   const pages = await readTop(found.results, 3, [], t0 + ALL_MS);
   lines.push('', `Read ${pages.filter(p => p.bytes).length} of ${pages.length} pages:`);
   const size = n => n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`;
   for (const p of pages) lines.push(`  ${new URL(p.url).hostname}: ${p.bytes ? size(p.bytes.length) : p.error}, ${(p.ms / 1000).toFixed(1)} s`);
-  lines.push('', 'Top results from Brave:');
+  lines.push('', `Top results from ${NAME[found.engine]}:`);
   found.results.slice(0, 5).forEach((r, i) => lines.push(`  ${i + 1}. ${r.title} (${new URL(r.url).hostname})`));
-  lines.push('', pages.some(p => p.bytes) ? 'It works: Chorus can search the web.' : 'The search works, but no page could be read.');
+  lines.push('', pages.some(p => p.bytes) ? 'It works: Chorus can search the web.' : 'The search works, but no page could be read.', ...ownKey);
   return lines.join('\n');
 }

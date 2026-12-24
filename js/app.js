@@ -49,7 +49,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 20;
+const VERSION = 21;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -276,6 +276,7 @@ async function main() {
   registerSW();
   keepStorage();
   pushStart().catch(e => console.warn('harmonie: push', e));
+  notesWatch();
   newsWatch();
   streak.start(); // the first time: the days you already posted count
   setTimeout(streakCheck, 5000);
@@ -306,7 +307,7 @@ function creditsSheet() {
     <ul class="credits">
       <li>Text from <b>Wikipedia</b> and <b>Wiktionary</b>, by their editors, under ${a('https://creativecommons.org/licenses/by-sa/4.0/', 'CC BY-SA 4.0')}. Each card and source links to its page.</li>
       <li>Pictures from <b>Wikimedia Commons</b> and photos from <b>iNaturalist</b>: each one names who made it and its license, and only free licenses are shown.</li>
-      <li>Facts from <b>Wikidata</b> and research from <b>OpenAlex</b> (CC0). Posts and links from <b>Mastodon</b> and stories from <b>Hacker News</b> belong to the people who shared them, each with a link. Web results by <b>Brave Search</b>.</li>
+      <li>Facts from <b>Wikidata</b> and research from <b>OpenAlex</b> (CC0). Posts and links from <b>Mastodon</b> and stories from <b>Hacker News</b> belong to the people who shared them, each with a link. Web results by <b>Marginalia Search</b>, under ${a('https://creativecommons.org/licenses/by-nc-sa/4.0/', 'CC BY-NC-SA 4.0')}, used without making money from them.</li>
     </ul>
     <div class="actions"><button type="button" class="btn primary" data-close>Done</button></div>`, { cls: 'creditsheet' });
 }
@@ -815,8 +816,11 @@ const standalone = () => !!navigator.standalone || matchMedia('(display-mode: st
 const phoneName = () => (iPad() ? 'iPad' : 'iPhone');
 const browserName = () => {
   const ua = navigator.userAgent;
-  return /CriOS|Chrome\//.test(ua) && !/EdgA?\/|EdgiOS/.test(ua) ? 'Chrome' : /FxiOS|Firefox/.test(ua) ? 'Firefox' : /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : iOS() ? 'Safari' : 'your browser';
+  return /SamsungBrowser\//.test(ua) ? 'Samsung Internet' : /EdgA?\/|EdgiOS|Edg\//.test(ua) ? 'Edge' : /OPR\/|OPT\/|Opera/.test(ua) ? 'Opera'
+    : 'brave' in navigator ? 'Brave' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox/.test(ua) ? 'Firefox'
+    : iOS() || (/Safari\//.test(ua) && /Version\//.test(ua) && !/Android/.test(ua)) ? 'Safari' : 'your browser';
 };
+const isAndroid = () => /Android/.test(navigator.userAgent);
 // Another app's own browser (Instagram, Facebook, Snapchat, TikTok…) keeps its
 // own harmonie, apart from the phone's browser and Home Screen. Its name, or ''.
 function inAppBrowser() {
@@ -1394,35 +1398,165 @@ function notify(title, body, tag, o = {}) {
   showNote(title, { body, tag, silent: !S.settings.sounds, ...o });
   return true;
 }
-async function turnOnNotes() {
-  const p = await Promise.resolve(Notification.requestPermission()).catch(() => 'denied');
+/* Turning notifications on. Most browsers ask "Allow notifications?". Some
+   don't: Samsung Internet and Chrome can be set to block the question, they
+   stop asking a site that was told no, some ask quietly (a bell or a small
+   message), and older ones answer only through a callback. So harmonie waits
+   for an answer, and when none comes shows where to allow it, for this browser
+   and phone. Back from the settings, it finishes turning them on by itself. */
+let notesAsking = null;
+function askNotes() {
+  return new Promise(res => {
+    let got = false;
+    const end = p => { if (!got) { got = true; res(p || 'default'); } };
+    try { Promise.resolve(Notification.requestPermission(end)).then(p => { if (p) end(p); }, () => end('error')); }
+    catch { end('error'); }
+  });
+}
+// From a tap (the browser asks only then). back: what to show after the help.
+async function turnOnNotes(back) {
+  if (!('Notification' in window)) return notesHelp('missing', back);
   const s = S.settings;
-  s.notify = p === 'granted';
-  if (p !== 'default') s.noteAsked = true;
+  if (!s.notifyWant) { s.notifyWant = true; save('settings'); }
+  if (Notification.permission === 'denied') return notesHelp('denied', back);
+  if (notesAsking) return notesHelp('waiting', back); // tapped again: the browser still hasn't answered
+  const t0 = Date.now();
+  const asking = notesAsking = askNotes();
+  const slow = setTimeout(() => { if (notesAsking === asking) notesHelp('waiting', back); }, 6000);
+  const p = await asking;
+  clearTimeout(slow);
+  if (notesAsking === asking) notesAsking = null;
+  if (p === 'granted') return notesGranted();
+  // An answer at once means no question was shown.
+  const quick = Date.now() - t0 < 1500, open = !!$('.sheet.noteshelp');
+  if (p === 'denied') {
+    s.noteAsked = true;
+    save('settings');
+    paint('home');
+    syncNoteSwitch();
+    if (quick || open) notesHelp('denied', back);
+    else toast('Notifications are blocked for harmonie', { ms: 8000, action: 'How to allow', onAction: () => notesHelp('denied') });
+    return;
+  }
+  if (quick || p === 'error') notesHelp('quiet', back);
+  else if (!open) toast(`No answer from ${browserName()} yet. Tap Turn on when you’re ready.`, { ms: 6000 });
+}
+const syncNoteSwitch = () => { const sw = $('#sNotify'); if (sw) sw.checked = !!S.settings.notify; };
+async function notesGranted() {
+  const s = S.settings;
+  s.notify = true;
+  s.noteAsked = true;
+  s.notifyWant = false;
   save('settings');
   paint('home');
-  const sw = $('#sNotify');
-  if (sw) sw.checked = s.notify;
-  if (p === 'granted') {
-    // Setting up the push address can take a moment: don't keep them waiting for long.
-    const done = await Promise.race([pushCheck().then(() => true), sleep(8000).then(() => false)]);
-    toast(pushOn() ? 'Notifications are on, also when harmonie is closed.'
-      : done ? 'Notifications are on. harmonie shows them while it’s open in the background.' : 'Notifications are on.', { ms: 6000 });
-  } else if (p === 'denied') toast('Notifications are blocked for harmonie in your browser settings', { ms: 6000 });
+  syncNoteSwitch();
+  if ($('.sheet.noteshelp')) closeSheet();
+  // Setting up the push address can take a moment: don't keep them waiting for long.
+  const done = await Promise.race([pushCheck().then(() => true), sleep(8000).then(() => false)]);
+  toast(pushOn() ? 'Notifications are on, also when harmonie is closed.'
+    : done ? 'Notifications are on. harmonie shows them while it’s open in the background.' : 'Notifications are on.', { ms: 6000 });
 }
+// Back from the settings: if they're allowed now, finish what was started.
+function notesRecheck() {
+  const s = S.settings;
+  if (!s || s.notify || !s.notifyWant || !('Notification' in window) || Notification.permission !== 'granted') return;
+  notesGranted();
+}
+function notesWatch() {
+  notesRecheck();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) notesRecheck(); });
+  navigator.permissions?.query({ name: 'notifications' }).then(st => st.addEventListener('change', notesRecheck)).catch(() => {});
+}
+
+// Where to allow notifications, for this browser and device.
+function notesSteps() {
+  const ua = navigator.userAgent, br = browserName(), site = `<b>${esc(location.host)}</b>`;
+  const b = t => `<b>${t}</b>`;
+  if (iOS()) return [
+    `Open the ${phoneName()}’s ${b('Settings')} app › ${b('Notifications')} › ${b('harmonie')}, and turn on ${b('Allow Notifications')}.`,
+    `Not listed there? Open harmonie from your Home Screen, and tap ${b('Turn on')} again.`,
+  ];
+  if (isAndroid()) {
+    const named = br !== 'your browser';
+    const app = standalone() ? [`Press and hold the ${b('harmonie')} icon › ${b('App info')} › ${b('Notifications')}, and allow them.`] : [];
+    const os = `Check that Android lets ${named ? esc(br) : 'your browser'} notify: Android ${b('Settings')} › ${b('Notifications')} › ${b('App notifications')}${named ? `, and turn on ${b(esc(br))}` : ', and turn your browser on'}.`;
+    if (br === 'Samsung Internet') return [...app,
+      `In Samsung Internet, tap ${b('≡')} › ${b('Settings')} › ${b('Sites and downloads')} › ${b('Notifications')}.`,
+      `Let sites ask, and make sure ${site} isn’t blocked: ${b('⋮')} › ${b('Allow or block sites')} there.`,
+      os,
+      `Notifications don’t work in a ${b('Secret mode')} tab: use a normal one.`];
+    if (br === 'Chrome') return [...app,
+      `In Chrome, tap the icon left of the address › ${b('Permissions')}, and turn ${b('Notifications')} on. Or ${b('⋮')} › ${b('Settings')} › ${b('Site settings')} › ${b('Notifications')}, and allow ${site}.`,
+      os];
+    if (br === 'Firefox') return [...app,
+      `In Firefox, tap ${b('⋮')} › ${b('Settings')} › ${b('Site permissions')} › ${b('Notifications')}: choose ${b('Ask to allow')}, and if ${site} is under ${b('Exceptions')}, allow it.`,
+      os];
+    return [...app,
+      `In ${named ? esc(br) : 'your browser'}, open its menu › ${b('Settings')} › ${b('Site settings')} (or ${b('Site permissions')}) › ${b('Notifications')}, and allow ${site}.`,
+      os];
+  }
+  // Computers.
+  const steps = br === 'Firefox' ? [`Click the icon left of the address. Next to ${b('Send notifications')}, click ${b('×')} to clear the block. Or ${b('Settings')} › ${b('Privacy & Security')} › ${b('Permissions')} › ${b('Notifications')} › ${b('Settings…')}, and allow ${site}.`]
+    : br === 'Safari' ? [`${b('Safari')} › ${b('Settings')} › ${b('Websites')} › ${b('Notifications')}: set ${site} to ${b('Allow')}.`]
+    : [`Click the icon left of the address (a lock, or two sliders) › ${b('Notifications')} › ${b('Allow')}. Or ${b('Settings')} › ${b('Privacy and security')} › ${b('Site settings')} › ${b('Notifications')}, and allow ${site}.`];
+  if (br === 'Brave') steps.push(`For notifications while harmonie is closed: Brave ${b('Settings')} › ${b('Privacy and security')}, and turn on ${b('Use Google services for push messaging')}.`);
+  const who = br === 'your browser' ? 'your browser' : esc(br);
+  if (/Mac OS X|Macintosh/.test(ua)) steps.push(`On the Mac: ${b('System Settings')} › ${b('Notifications')} › ${b(who)}, and turn on ${b('Allow notifications')}.`);
+  else if (/Windows/.test(ua)) steps.push(`On Windows: ${b('Settings')} › ${b('System')} › ${b('Notifications')}: turn on ${b(who)}, and check that ${b('Do not disturb')} is off.`);
+  return steps;
+}
+
+// why: denied (blocked), quiet (no question shown), waiting (no answer yet),
+// missing (this browser has no notifications).
+function notesHelp(why, back) {
+  const br = esc(browserName()), app = inAppBrowser(), android = isAndroid();
+  if (why === 'missing' && iosBrowser() && !app) return homeScreenSheet();
+  const html = why === 'missing' ? `<h2 id="notesHelpH">Turn on notifications</h2>
+    <p class="sub">${app ? `${esc(app)}’s own browser can’t show notifications. Open harmonie in ${android ? 'Chrome or Samsung Internet' : 'Safari'} for them.` : 'This browser can’t show notifications. Chrome, Samsung Internet, Firefox, Edge and Safari can.'}</p>
+    ${app ? `<ol class="steps">
+      <li><span>Tap <b>${android ? '⋮' : '⋯'}</b> (in a top or bottom corner) and choose <b>Open in browser</b>${android ? '' : ' or <b>Open in Safari</b>'}. Or copy the link and paste it there.</span></li>
+      <li><span>Your account stays here until you move it: there, choose <b>Sign in</b>, and here open <b>Settings › Privacy › Move to another device</b>.</span></li>
+    </ol>` : ''}
+    <div class="actions">${app ? `<button type="button" class="btn" data-x="copy">${icon('copy')}Copy link</button>` : ''}<button type="button" class="btn primary" data-close>Done</button></div>`
+    : `<h2 id="notesHelpH">Turn on notifications</h2>
+    <p class="sub" id="notesWhy">${{
+      denied: `${br} has notifications blocked for harmonie, so it can’t ask you. You can allow them in its settings:`,
+      quiet: `${br} didn’t show the question. It may be set to block sites from asking, or to block harmonie. Here’s how to allow it:`,
+      waiting: `Don’t see a question from ${br}? It may be asking quietly (look for a bell, or a small message at the top or bottom of the screen), or blocking the question. Here’s how to allow harmonie:`,
+    }[why]}</p>
+    <ol class="steps">${notesSteps().map(x => `<li><span>${x}</span></li>`).join('')}</ol>
+    <p class="fine">The names can differ a little on your ${android || iOS() ? 'phone' : 'computer'}. Then come back: harmonie turns notifications on by itself once they’re allowed.</p>
+    <div class="actions"><button type="button" class="btn" data-close>Not now</button><button type="button" class="btn primary" data-x="again">Try again</button></div>`;
+  // Already open: change it where it is, rather than closing and opening.
+  let el = $('.sheet.noteshelp');
+  if (el) el.innerHTML = html;
+  else el = sheet(html, { cls: 'noteshelp', onClose: back });
+  el.querySelector('[data-x="copy"]')?.addEventListener('click', () => copy(location.origin + location.pathname, `Link copied. Paste it in ${android ? 'Chrome or Samsung Internet' : 'Safari'}.`));
+  el.querySelector('[data-x="again"]')?.addEventListener('click', () => {
+    if (Notification.permission === 'granted') return notesGranted();
+    if (Notification.permission === 'denied') {
+      const w = $('#notesWhy');
+      w.textContent = `Still blocked in ${browserName()}. Allow harmonie with the steps below, then tap Try again.`;
+      w.classList.remove('nudged'); void w.offsetWidth; w.classList.add('nudged');
+      return;
+    }
+    turnOnNotes(back);
+  });
+}
+
 // On the home screen until they say yes or not now.
 function noteCard() {
   const s = S.settings;
   if (s.noteAsked || s.notify) return '';
   if (!('Notification' in window)) {
-    if (!iosBrowser()) return '';
+    if (inAppBrowser() || !iosBrowser()) return ''; // inside another app: noteElsewhereCard
     return `<section class="nudge" aria-label="Notifications">
       <span class="nudge-i">${icon('bell')}</span>
-      <div class="nudge-t"><b>Want notifications on this ${phoneName()}?</b><p>${phoneName()}s only allow them for apps on the Home Screen. harmonie there starts empty, so bring your account along with a backup.</p></div>
+      <div class="nudge-t"><b>Want notifications on this ${phoneName()}?</b><p>${phoneName()}s only allow them for apps on the Home Screen. harmonie there starts empty, so bring your account along with a backup.</p>
       <div class="nudge-b"><button class="btn primary sm" data-act="homescreen">Show me how</button><button class="btn sm" data-act="notifyno">Not now</button></div>
     </section>`;
   }
-  if (Notification.permission === 'denied') return '';
+  if (Notification.permission === 'denied') return ''; // blocked: noteElsewhereCard
   return `<section class="nudge" aria-label="Notifications">
     <span class="nudge-i">${icon('bell')}</span>
     <div class="nudge-t"><b>Know when friends write or call</b><p>${push.supported() ? 'Get a notification, even when harmonie is closed.' : 'Get a notification while harmonie is open in the background.'}</p></div>
@@ -1458,6 +1592,27 @@ function backupDue() {
   // Never: a day after your first friend. Since then: a month on, if you have new friends.
   if (!s.backupAt) return t - Math.min(...friends.map(c => c.added || t)) > DAY_MS;
   return t - s.backupAt > 30 * DAY_MS && friends.some(c => (c.added || 0) > s.backupAt);
+}
+// Notifications that can't be turned on from here: harmonie is open inside
+// another app, or the browser blocks them. The fix is outside harmonie, so these
+// cards come after the backup and password cards rather than hiding them.
+function noteElsewhereCard() {
+  const s = S.settings;
+  if (s.noteAsked || s.notify) return '';
+  if (!('Notification' in window)) {
+    const app = inAppBrowser();
+    return app ? `<section class="nudge" aria-label="Notifications">
+      <span class="nudge-i">${icon('bell')}</span>
+      <div class="nudge-t"><b>No notifications in ${esc(app)}’s browser</b><p>Open harmonie in ${isAndroid() ? 'Chrome or Samsung Internet' : 'Safari'} to know when friends write or call.</p></div>
+      <div class="nudge-b"><button class="btn primary sm" data-act="notifyhelp">Show me how</button><button class="btn sm" data-act="notifyno">Not now</button></div>
+    </section>` : '';
+  }
+  if (Notification.permission !== 'denied') return '';
+  return `<section class="nudge" aria-label="Notifications">
+    <span class="nudge-i">${icon('bell')}</span>
+    <div class="nudge-t"><b>Notifications are blocked</b><p>${esc(browserName() === 'your browser' ? 'Your browser' : browserName())} blocks them for harmonie. You can allow them in its settings.</p></div>
+    <div class="nudge-b"><button class="btn primary sm" data-act="notifyhelp">Show me how</button><button class="btn sm" data-act="notifyno">Not now</button></div>
+  </section>`;
 }
 function backupCard() {
   if (!backupDue()) return '';
@@ -3304,7 +3459,7 @@ function renderHome() {
       <p class="sub">${esc(line)}</p>
     </header>
     ${bigButton()}
-    ${devCard() || secCard() || noteCard() || backupCard() || pwCard()}
+    ${devCard() || secCard() || noteCard() || backupCard() || pwCard() || noteElsewhereCard()}
     ${friends.length ? '' : invite}
     ${wall.homeHtml()}
     ${convs.length ? `<section class="recent"><div class="rh"><h2>Conversations</h2><button class="ib sm" data-act="search" aria-label="Search messages">${icon('search')}</button></div><div class="rows">${convs.map(row).join('')}</div></section>` : ''}
@@ -5019,7 +5174,7 @@ async function lockNow() {
 /* ---------- settings ---------- */
 
 const DEFAULTS = {
-  sounds: true, notify: false, preview: true, noteAsked: false, receipts: true, typing: true, server: null, turn: null,
+  sounds: true, notify: false, preview: true, noteAsked: false, notifyWant: false, receipts: true, typing: true, server: null, turn: null,
   dev: { mic: '', spk: '', cam: '', micName: '', spkName: '', camName: '' }, noise: true, agc: true,
   ring: 'harmonie', ping: 'chime', vol: 0.8,
   theme: 'system', text: 'm', enter: true,
@@ -5132,12 +5287,13 @@ function settingsSheet(tab = 'profile', part = '') {
       <div class="field"><span class="lbl">Ringtone</span>${segHtml('ring', s.ring, Object.entries(RINGS).map(([k, v]) => [k, v[0]]))}</div>
       <div class="field"><span class="lbl">New message</span>${segHtml('ping', s.ping, Object.entries(PINGS).map(([k, v]) => [k, v[0]]))}</div>
       <div class="field"><label for="sVol">Volume</label><div class="range">${icon('speaker')}<input type="range" id="sVol" min="0" max="1" step="0.05" value="${s.vol}"></div></div>
-      <h3>Notifications</h3>
+      <h3 id="notifySet">Notifications</h3>
       ${notifOk ? swHtml('sNotify', 'Notifications for messages and calls', s.notify && Notification.permission === 'granted',
         push.supported() ? 'When harmonie is in another tab or app, or closed.' : 'While harmonie is open in another tab or app. Phones pause harmonie soon after you leave it: then nothing arrives until you open it again.')
+        + (Notification.permission === 'denied' ? `<p class="note">${esc(browserName() === 'your browser' ? 'Your browser' : browserName())} blocks notifications for harmonie: <button type="button" class="link" data-x="noteshelp">how to allow them</button>.</p>` : '')
         + swHtml('sPreview', 'Show message text', s.preview, 'When off, a notification only says who wrote.')
         + (push.supported() ? `<p class="note" id="pushNote">${pushNoteHtml()}</p>` : '')
-      : `<p class="note">${iosBrowser() ? `${phoneName()}s only allow notifications for apps on the Home Screen. harmonie there starts empty, so bring your account along: <button type="button" class="link" data-x="homescreen">show me how</button>.` : 'This browser can’t show notifications.'}</p>`}
+      : `<p class="note">${iosBrowser() ? `${phoneName()}s only allow notifications for apps on the Home Screen. harmonie there starts empty, so bring your account along: <button type="button" class="link" data-x="homescreen">show me how</button>.` : inAppBrowser() ? `${esc(inAppBrowser())}’s own browser can’t show notifications: <button type="button" class="link" data-x="noteshelp">open harmonie in your browser</button>.` : 'This browser can’t show notifications. Chrome, Samsung Internet, Firefox, Edge and Safari can.'}</p>`}
     </div>
 
     <div class="pane" id="pane-look" role="tabpanel" aria-labelledby="tab-look" data-pane="look" hidden>
@@ -5300,10 +5456,10 @@ function settingsSheet(tab = 'profile', part = '') {
   $in('#sVol').addEventListener('change', () => sfx.msg());
   $in('#sNotify')?.addEventListener('change', async e => {
     s.noteAsked = true;
-    if (!e.target.checked) { s.notify = false; save('settings'); clearNotes(); paint('home'); pushOff(); return; }
-    if (Notification.permission === 'granted') { s.notify = true; save('settings'); paint('home'); pushCheck(); return; }
+    if (!e.target.checked) { s.notify = false; s.notifyWant = false; save('settings'); clearNotes(); paint('home'); pushOff(); return; }
+    if (Notification.permission === 'granted') { s.notify = true; s.notifyWant = false; save('settings'); paint('home'); pushCheck(); return; }
     e.target.checked = false;
-    await turnOnNotes();
+    await turnOnNotes(() => settingsSheet('av', 'notify'));
   });
   $in('#sPreview')?.addEventListener('change', e => { s.preview = e.target.checked; save('settings'); });
 
@@ -5386,6 +5542,7 @@ function settingsSheet(tab = 'profile', part = '') {
       fillDevices();
     }
     else if (x === 'install') { installPrompt?.prompt(); installPrompt = null; }
+    else if (x === 'noteshelp') notesHelp(!('Notification' in window) ? 'missing' : 'denied', () => settingsSheet('av', 'notify'));
     else if (x === 'news') newsSheet();
     else if (x === 'credits') creditsSheet();
     else if (x === 'feedover') {
@@ -5423,6 +5580,7 @@ function settingsSheet(tab = 'profile', part = '') {
   });
   show(tab);
   if (part === 'posts') setTimeout(() => $in('#postsSet')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
+  if (part === 'notify') setTimeout(() => $in('#notifySet')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
   if (part === 'connection') {
     const box = $in('#connBox');
     box.open = true;
@@ -5624,7 +5782,8 @@ function act(a, el) {
     case 'camera': return camera.open({ to: el?.dataset.to || S.conv || '' });
     case 'postmore': return newPost(); // out of texts or call time: post, and stay where you are
     case 'notifyon': return turnOnNotes();
-    case 'notifyno': S.settings.noteAsked = true; save('settings'); return paint('home');
+    case 'notifyhelp': return notesHelp(!('Notification' in window) ? 'missing' : Notification.permission === 'denied' ? 'denied' : 'quiet');
+    case 'notifyno': S.settings.noteAsked = true; S.settings.notifyWant = false; save('settings'); return paint('home');
     case 'backup': return backupSheet();
     case 'backupno': S.settings.backupSnooze = now() + 14 * DAY_MS; save('settings'); return paint('home');
     case 'security': return securitySheet();
@@ -5696,6 +5855,7 @@ function registerSW() {
     toast('A new version of harmonie is ready', { key: 'update', action: 'Update', ms: 36e5, onAction: () => location.reload() });
   });
   sw.register('sw.js').then(reg => {
+    if (!reg) return;
     checkUpdate = () => reg.update().catch(() => {});
     setInterval(checkUpdate, 30 * 60 * 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });

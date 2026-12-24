@@ -1,16 +1,26 @@
 {
+  "id": "./",
   "name": "harmonie",
   "short_name": "harmonie",
-  "description": "Messages and calls that go straight from your device to your friends'.",
+  "description": "Free messages and calls that go straight from your device to your friends'. No phone number, no email.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#111214",
   "theme_color": "#111214",
+  "categories": ["social"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "screenshots": [
+    { "src": "screenshots/phone-chat.png", "sizes": "1170x1992", "type": "image/png", "form_factor": "narrow", "label": "A chat with a friend" },
+    { "src": "screenshots/phone-video-call.png", "sizes": "1170x1992", "type": "image/png", "form_factor": "narrow", "label": "A video call" },
+    { "src": "screenshots/phone-camera.png", "sizes": "1170x1992", "type": "image/png", "form_factor": "narrow", "label": "The camera, with filters" },
+    { "src": "screenshots/phone-posts.png", "sizes": "1170x1992", "type": "image/png", "form_factor": "narrow", "label": "Posts from friends and their friends" },
+    { "src": "screenshots/desktop-chat.png", "sizes": "2560x1640", "type": "image/png", "form_factor": "wide", "label": "Chats on a computer" },
+    { "src": "screenshots/desktop-group-call.png", "sizes": "2560x1640", "type": "image/png", "form_factor": "wide", "label": "A group call on a computer" }
   ]
 }

@@ -183,14 +183,14 @@ async function webDocs(qa, signal) {
     docs.push({
       src: 'web', site: pg.site || host, kind: pg.kind, title: pg.title || res.title || host, desc: pg.desc, url: p.url, date: pg.date, host,
       text: pg.parts.map(x => x.t).join(' '), parts: pg.parts, lists: pg.lists, steps: pg.steps,
-      trust: pg.trust, why: whyOf(pg.kind), rank: p.i,
+      trust: pg.trust, why: whyOf(pg.kind), rank: p.i, by: r.engine,
     });
   }
   // The rest of the results, to look at yourself.
   const read = new Set(docs.map(d => d.url));
   for (const x of r.results) {
     if (read.has(x.url) || /(^|\.)wikipedia\.org$/.test(hostOf(x.url))) continue;
-    docs.push({ src: 'link', web: true, site: hostOf(x.url), kind: 'Search result', title: x.title, url: x.url, text: '', snippet: x.snippet, trust: 0 });
+    docs.push({ src: 'link', web: true, site: hostOf(x.url), kind: 'Search result', title: x.title, url: x.url, text: '', snippet: x.snippet, trust: 0, by: r.engine });
   }
   return docs;
 }
@@ -1198,7 +1198,7 @@ function finish(qa, docs, links, o) {
   return {
     kind: 'answer', q: qa.q, type: qa.type, head: o.head || '', text, from: ad, img: pic?.img || '', credit: pic?.credit || null, voices, counted: counted.length, agree, partly, pct, note, more,
     silent: voices.length - counted.length, fixed: qa.fixed || '', items: o.items || null, steps: o.steps || null, ingredients: o.ingredients || null, sides: o.sides || null,
-    web: docs.some(d => d.src === 'web') || links.some(d => d.web),
+    web: docs.some(d => d.src === 'web') || links.some(d => d.web), engines: enginesOf([...docs, ...links]),
   };
 }
 
@@ -1212,6 +1212,21 @@ const mark_ = (text, want) => {
 };
 const out = (url, label, cls = '') => `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 const webSearch = q => 'https://duckduckgo.com/?q=' + encodeURIComponent(q);
+
+// Who found the web results, named wherever they're shown. Marginalia's
+// results are CC BY-NC-SA 4.0: harmonie credits it, and makes no money from them.
+const ENGINES = {
+  marginalia: { name: 'Marginalia Search', url: 'https://marginalia-search.com/', license: 'CC BY-NC-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-nc-sa/4.0/' },
+  brave: { name: 'Brave Search', url: 'https://search.brave.com/' },
+};
+const enginesOf = list => [...new Set(list.filter(d => d.web || d.src === 'web').map(d => d.by || ''))];
+const engineNames = list => list.map(e => ENGINES[e]?.name || 'a search engine').join(' and ') || 'a search engine';
+const link_ = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+function webCreditHtml(engines) {
+  if (!engines?.length) return '';
+  const one = e => { const x = ENGINES[e]; return x ? link_(x.url, x.name) + (x.license ? ` (${link_(x.licenseUrl, x.license)})` : '') : 'a search engine'; };
+  return `<p class="fine ch-by">Web results by ${engines.map(one).join(' and ')}</p>`;
+}
 
 function render(res, extra = {}) {
   const o = $('#chOut');
@@ -1282,8 +1297,8 @@ function render(res, extra = {}) {
     ${res.silent ? `<p class="fine">Sources marked “Doesn’t say” talk about this but don’t give an answer, so they aren’t counted.</p>` : ''}
     ${wikiText(res) ? `<p class="fine ch-lic">Text from ${wikiText(res)} is shared under ${out(WIKI_TEXT.licUrl, WIKI_TEXT.lic)}. Follow a source’s link to see who wrote it.</p>` : ''}
   </section>
-  ${moreHtml(res.more)}
-  <p class="fine ch-foot">${icon('lock')}${res.web ? 'Your question went from this device to Wikipedia and the other sources, and through harmonie’s search helper to Brave Search, which found the web pages.' : 'Your question went straight from this device to these sites.'} <button type="button" class="link" data-how>How Chorus works</button></p>`;
+  ${moreHtml(res.more)}${enginesOf(res.more || []).length ? '' : webCreditHtml(res.engines)}
+  <p class="fine ch-foot">${icon('lock')}${res.web ? `Your question went from this device to Wikipedia and the other sources, and through harmonie’s search helper to ${esc(engineNames(res.engines || []))}, which found the web pages.` : 'Your question went straight from this device to these sites.'} <button type="button" class="link" data-how>How Chorus works</button></p>`;
 }
 
 // Wikipedia and Wiktionary text is CC BY-SA: say so where it's quoted.
@@ -1323,7 +1338,7 @@ function moreHtml(list) {
       <small>${esc(host(d.url))}</small><b>${esc(d.title || d.site)}</b>
       ${d.text ? `<span>${esc(tidy(sentences(d.text)[0] || '').slice(0, 180))}</span>` : d.snippet ? `<span>${esc(d.snippet.slice(0, 180))}</span>` : `<span>${esc(d.kind || '')}</span>`}
     </a>`).join('')}
-    ${list.some(d => d.web || d.src === 'web') ? '<p class="fine ch-by">Web results by <a href="https://search.brave.com/" target="_blank" rel="noopener noreferrer">Brave Search</a></p>' : ''}
+    ${webCreditHtml(enginesOf(list))}
   </section>`;
 }
 
@@ -1341,7 +1356,7 @@ function how() {
     <ol class="ch-how">
       <li><b>It works out what you’re asking.</b> It leaves out words like “hey, can you tell me”, and works out what kind of answer you want: a number, a date, a name, a list, steps, or two things compared. It also fixes spelling mistakes it’s sure about.</li>
       <li><b>It asks several sources at once.</b> Your question goes straight from this device to Wikipedia, Wikidata, Wiktionary, OpenAlex (a catalogue of research papers) and Hacker News.</li>
-      <li><b>It searches the whole web.</b> ${web ? 'harmonie’s search helper, a small program on Cloudflare, asks Brave Search through its official API, and fetches the top pages, except from sites whose robots.txt asks programs not to. Your device reads them, without running anything on them, and keeps only their text. The helper keeps nothing. The sites see the helper, not you.' : 'This needs harmonie’s search helper, which isn’t set up for this copy of harmonie, so Chorus uses the sources above.'}</li>
+      <li><b>It searches the whole web.</b> ${web ? 'harmonie’s search helper, a small program on Cloudflare, asks Marginalia Search, an independent search engine, through its official API (or Brave Search, if the helper has a Brave key), and fetches the top pages, except from sites whose robots.txt asks programs not to. Your device reads them, without running anything on them, and keeps only their text. The helper keeps nothing. The sites see the helper, not you.' : 'This needs harmonie’s search helper, which isn’t set up for this copy of harmonie, so Chorus uses the sources above.'}</li>
       <li><b>Every source votes.</b> For a number, a date or a name, each source’s answer counts once, and sources that are usually more reliable count for more. The answer with the most support wins. For a list, the things most pages list come first. For steps, they come from the most trusted page that gives them.</li>
       <li><b>It checks who agrees.</b> For every source that talks about your question, it looks for the same numbers, dates and names, or the same key words. That gives the % that agree. Sources that don’t say either way aren’t counted.</li>
       <li><b>Trust is a rough guide</b> from the kind of source: encyclopedias, government and university sites, fact databases, news agencies and research that other research cites a lot score high; forums, blogs and readers’ comments score low. It doesn’t prove a source right or wrong.</li>

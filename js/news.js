@@ -19,6 +19,15 @@
 
 export const NEWS = [
   {
+    v: 21,
+    date: 'December 2026',
+    items: [
+      { icon: 'bell', title: 'Notifications on more phones', text: 'If tapping Turn on doesn’t bring up the question, harmonie shows where to allow notifications in your browser, with steps for Samsung Internet, Chrome, Firefox, Edge, Opera, Brave and Safari. Once you allow them, it finishes by itself.' },
+      { icon: 'mobile', title: 'Opened inside another app?', text: 'Instagram, TikTok and other apps can’t show harmonie’s notifications. harmonie tells you, with a button to copy the link so you can open it in your browser.' },
+      { icon: 'search', title: 'Web search with Marginalia', text: 'Chorus searches the web with Marginalia Search, an independent search engine, and names it under the results.' },
+    ],
+  },
+  {
     v: 20,
     date: 'December 2026',
     items: [
