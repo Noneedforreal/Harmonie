@@ -173,7 +173,20 @@ Since version 13:
 ## Notifications and ringing
 
 - **Calls ring full screen** with the ringtone chosen in **Settings → Sound & video**, and Android phones vibrate too.
-  - The ringtone **Harmonie**, the one you get unless you pick another, is harmonie's own tune (since version 13), and since version 20 a whole beat at 144 beats a minute: a hard kick and claps, a deep 808 bass, wide bright chords that pump with the kick, the harmonie tune on a lead synth with bells, an 8-bit answer, and a build-up that drops back into the start each time round. It's played in your browser rather than from a sound file, so nothing in it comes from anywhere else. Tap a ringtone in the settings to hear it once. **Bright**, **Soft** and **Classic** are still there.
+  - The ringtone **Harmonie**, the one you get unless you pick another, is harmonie's own tune (since version 13), and since version 20 a whole beat at 144 beats a minute: a hard kick and claps, a deep 808 bass, wide bright chords that pump with the kick, the harmonie tune on a lead synth with bells, an 8-bit answer, and a build-up that drops back into the start each time round.
+  - Since version 23 there are six more tunes to choose from:
+
+    | Ringtone | What it is |
+    |---|---|
+    | **Pixel** | An 8-bit game tune at 150 beats a minute: two square-wave leads, fast arpeggios, a stepping bass and chip drums. |
+    | **Sunny** | A warm groove at 114: log drums, shakers and rims under a marimba tune, electric piano chords, and a whistle in the second half. |
+    | **Bounce** | A club beat at 140: kick, claps and open hats, an 808 bass, off-beat synth chords, sung "ah" and "oh" chops, a plucked lead and a "hey!" |
+    | **Strum** | Strummed acoustic guitar at 112, with claps, a shaker and a whistled tune. |
+    | **Daydream** | Calm lo-fi at 84: soft electric piano, a swung beat, vinyl crackle and a flute. |
+    | **Old phone** | The double ring of an old desk phone's bell. |
+
+    **Bright**, **Soft** and **Classic** are still there too.
+  - Every tune is harmonie's own, written note by note and played in your browser rather than from a sound file (the guitar, the voices and the bell too), so nothing in them comes from anywhere else. In **Settings → Sound & video**, tap a ringtone to hear it once, and tap it again to stop it. Your phone plays the one you chose when someone calls, round and round for up to a minute.
   - **Answer** or **Video** to pick up.
   - **Decline** to say no, or **Reply with a message** to decline and send a ready reply, such as *Can’t talk right now. I’ll call you back.*
   - On a computer, **Esc** only stops the ringing.
@@ -750,7 +763,8 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 | `js/push.js` | Notifications when harmonie is closed: push addresses, encrypting and signing pushes, and the sealed inbox |
 | `js/move.js` | Signing in on another device: moving your account with a code, and backup files |
 | `js/ui.js` | Small helpers: icons, toasts, sheets, sounds, ringing and notifications |
-| `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer |
+| `js/ringtone.js` | The Harmonie ringtone, written out note by note and played into a sound buffer, and the mixing desk and instruments the other tunes use too |
+| `js/tunes.js` | The other ringtone tunes (Pixel, Sunny, Bounce, Strum, Daydream, Old phone) and their instruments, and the worker that plays whichever one you chose into memory |
 | `js/posts.js` | Posts: signing, sharing up to 7 steps away, likes and comments, the feed's ranking, and spotting AI pictures |
 | `js/wall.js` | The Posts screen: the feed, writing a post, photos, sending a post to a friend, and the posts on the home screen |
 | `js/hub.js` | The big button: tap for the camera, hold for Chorus, Posts and Encore |
@@ -773,7 +787,7 @@ Then enter its address, username and password in **Settings → Privacy → Conn
 
 ## Credits and licenses
 
-harmonie's own code, design and ringtone are original. It's built with these, under their licenses (the app lists them too, in **Settings → Profile → Credits and licenses**):
+harmonie's own code, design and ringtones are original. It's built with these, under their licenses (the app lists them too, in **Settings → Profile → Credits and licenses**):
 
 - [PeerJS](https://github.com/peers/peerjs) 1.5.5, © 2015 Michelle Bu and Eric Zhang, MIT license (`vendor/peerjs.LICENSE`).
 - [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4, © 2009 Kazuhiko Arase, MIT license. QR Code is a registered trademark of DENSO WAVE INCORPORATED.

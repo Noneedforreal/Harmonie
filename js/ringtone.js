@@ -1,9 +1,11 @@
-// harmonie's ringtone: a big, bright beat made for harmonie. A kick and a clap
-// that hit hard, a deep 808 bass, wide shiny chords that pump with the kick,
-// the harmonie tune on a lead synth with bells, an 8-bit answer, and a fill
-// that builds up and drops back into the start. All of it is written out here
-// note by note and played into a sound buffer: no audio files, no samples, and
-// it sounds the same everywhere.
+// harmonie's own ringtone, Harmonie: a big, bright beat made for harmonie. A
+// kick and a clap that hit hard, a deep 808 bass, wide shiny chords that pump
+// with the kick, the harmonie tune on a lead synth with bells, an 8-bit answer,
+// and a fill that builds up and drops back into the start. All of it is written
+// out here note by note and played into a sound buffer: no audio files, no
+// samples, and it sounds the same everywhere. The mixing desk and the
+// instruments here play harmonie's other ringtones too (tunes.js, which is also
+// the worker that plays them all).
 //
 // The tune goes up and down the chords D, A, B minor, then G and A, three notes
 // to a bar in a 3-3-2 rhythm, and the kick bounces on the same 3-3-2: eight
@@ -167,8 +169,9 @@ export function desk(sr, n) {
     // clipping. delay: the echo's, in samples.
     mix(len, { delay = 0, feedback = 0.32, wet = 0.22, drive = 2.3 } = {}) {
       if (delay) pingpong(echo, L, R, sr, delay, feedback, wet);
-      // The room, at half the sample rate (there's nothing up high in it anyway).
-      const h = n >> 1, half = new Float32Array(h), rl = new Float32Array(h + 1), rr = new Float32Array(h + 1);
+      // The room, at half the sample rate (there's nothing up high in it anyway),
+      // with one to spare at the end for when n is odd.
+      const h = n >> 1, half = new Float32Array(h), rl = new Float32Array(h + 2), rr = new Float32Array(h + 2);
       for (let i = 0; i < h; i++) half[i] = (room[2 * i] + room[2 * i + 1]) / 2;
       reverb(half, rl, sr / 2, 0, 0.9);
       reverb(half, rr, sr / 2, 23, 0.9);
@@ -259,7 +262,7 @@ export function rng(seed) {
 }
 
 // A partial that rings and dies away, a·e^(-t/tau)·sin(2πft), from sample i0.
-function partial(b, sr, i0, a, f, tau) {
+export function partial(b, sr, i0, a, f, tau) {
   if (a < FLOOR || f <= 0 || f >= sr * 0.45) return;
   const w = 2 * Math.PI * f / sr, d = Math.exp(-1 / (tau * sr)), cr = Math.cos(w) * d, ci = Math.sin(w) * d;
   const end = Math.min(b.length, i0 + Math.ceil(tau * sr * Math.log(a / FLOOR)));
@@ -295,7 +298,7 @@ export function svf() {
 
 // Noise through that filter, n samples from i0: its cutoff fc(t) and its level
 // env(t), t in seconds. type: 'lp', 'bp' or 'hp'.
-function fnoise(b, sr, i0, n, env, fc, q, type, rand) {
+export function fnoise(b, sr, i0, n, env, fc, q, type, rand) {
   const flt = svf();
   for (let k = 0; k < n && i0 + k < b.length; k++) {
     const t = k / sr;
@@ -306,7 +309,7 @@ function fnoise(b, sr, i0, n, env, fc, q, type, rand) {
 }
 
 // Takes the corners off a jump in a wave, so it doesn't alias (PolyBLEP).
-function blep(t, dt) {
+export function blep(t, dt) {
   if (t < dt) { t /= dt; return t + t - t * t - 1; }
   if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
   return 0;
@@ -439,12 +442,4 @@ export function riser(b, sr, i0, n, v, rand) {
 // A cymbal played backwards: it swells, n samples, into the next bar.
 export function swell(b, sr, i0, n, v, rand) {
   fnoise(b, sr, i0, n, t => v * (t * sr / n) ** 3, () => 5000, 0.7, 'hp', rand);
-}
-
-// In a worker: play it there, away from the page, and hand it back.
-if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  self.onmessage = e => {
-    const r = render(+e.data || 44100);
-    self.postMessage(r, [r.L.buffer, r.R.buffer]);
-  };
 }

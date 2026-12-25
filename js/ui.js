@@ -1,5 +1,4 @@
 // UI helpers: icons, avatars, text formatting, toasts, sheets, menus, sounds.
-import { render as renderBand, SECONDS as BAND_SECONDS } from './ringtone.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -262,7 +261,8 @@ const snd = { vol: 0.8, ring: 'harmonie', ping: 'chime', on: true };
 export const setSounds = p => {
   Object.assign(snd, p);
   // The band takes a moment to get ready: before the first call, not during it.
-  if (snd.on && RINGS[snd.ring]?.[1] === BAND && !bandPcm) setTimeout(() => bandReady().catch(() => {}), 3000);
+  // Only the one chosen then: a quick look through them in Settings changes it.
+  if (snd.on && RINGS[snd.ring]?.band && !pcms.has(snd.ring)) setTimeout(() => { if (snd.on && RINGS[snd.ring]?.band) bandReady(snd.ring).catch(() => {}); }, 3000);
 };
 export const audioCtx = () => {
   if (!ac) {
@@ -303,14 +303,21 @@ export function tone(freqs, { dur = 0.14, gap = 0.08, vol = 0.05, type = 'sine',
   } catch {}
 }
 // A major chord runs through every sound: it is called harmonie, after all.
-// Ringtones: [name, notes, how they sound, seconds from one ring to the next].
-// Harmonie's own is a whole beat, played into memory by ringtone.js (the band).
-const BAND = 'band';
+// Ringtones: harmonie's own tunes, each a whole little band played into memory
+// by tunes.js (band), and three that are a few plain notes (tones: the notes,
+// how they sound, and seconds from one ring to the next). desc: what each
+// sounds like, for Settings.
 export const RINGS = {
-  harmonie: ['Harmonie', BAND],
-  bright: ['Bright', [784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.42, hold: 0.05 }, 2.2],
-  soft: ['Soft', [392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.42, hold: 0.12 }, 3],
-  classic: ['Classic', [1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.25, hold: 0.03, type: 'square' }, 2.4],
+  harmonie: { name: 'Harmonie', desc: 'Big beat', band: true },
+  pixel: { name: 'Pixel', desc: '8-bit game', band: true },
+  sunny: { name: 'Sunny', desc: 'Marimba groove', band: true },
+  bounce: { name: 'Bounce', desc: 'Club, with voices', band: true },
+  strum: { name: 'Strum', desc: 'Guitar and whistle', band: true },
+  daydream: { name: 'Daydream', desc: 'Lo-fi, calm', band: true },
+  oldphone: { name: 'Old phone', desc: 'Desk phone bell', band: true },
+  bright: { name: 'Bright', desc: 'Quick chime', tones: [[784, 987.8, 1174.7, 1568, 1174.7, 1568], { dur: 0.22, gap: 0.11, vol: 0.42, hold: 0.05 }, 2.2] },
+  soft: { name: 'Soft', desc: 'Gentle chime', tones: [[392, 493.9, 587.3, 784], { dur: 0.8, gap: 0.3, vol: 0.42, hold: 0.12 }, 3] },
+  classic: { name: 'Classic', desc: 'Electronic trill', tones: [[1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5, 1318.5, 1046.5], { dur: 0.07, gap: 0.06, vol: 0.25, hold: 0.03, type: 'square' }, 2.4] },
 };
 export const PINGS = {
   chime: ['Chime', [987.8, 1318.5], { dur: 0.16, gap: 0.07, vol: 0.04 }],
@@ -345,32 +352,41 @@ export const sfx = {
 
 /* ---------- the band ---------- */
 
-// The band plays its 13 seconds into memory once, in a worker so the page
-// doesn't stall (here, where there's no worker), and then they go round. A slow
-// phone can take a few seconds: it starts soon after harmonie does.
-let bandPcm = null, bandBuf = null;
-export function bandReady() {
-  return bandPcm ||= new Promise((res, rej) => {
-    const here = () => { try { res(renderBand(44100)); } catch (e) { rej(e); } };
+// A band plays its tune (6 to 17 seconds) into memory once, in a worker so the
+// page doesn't stall (here, where there's no worker), and then it goes round. A
+// slow phone can take a few seconds: the chosen one starts soon after harmonie
+// does. Two are kept: the chosen one, and the last one heard.
+const pcms = new Map(), bufs = new WeakMap();
+export function bandReady(k = RINGS[snd.ring]?.band ? snd.ring : 'harmonie') {
+  if (!RINGS[k]?.band) k = 'harmonie';
+  let p = pcms.get(k);
+  if (p) { pcms.delete(k); pcms.set(k, p); return p; }
+  p = new Promise((res, rej) => {
+    const here = () => import('./tunes.js').then(m => res(m.TUNES[k](44100)), rej);
     let w;
-    try { w = new Worker(new URL('./ringtone.js', import.meta.url), { type: 'module' }); } catch { return here(); }
+    try { w = new Worker(new URL('./tunes.js', import.meta.url), { type: 'module' }); } catch { return here(); }
     const late = setTimeout(() => { w.terminate(); here(); }, 20000);
     w.onmessage = e => { clearTimeout(late); w.terminate(); if (e.data?.L) res(e.data); else here(); };
     w.onerror = e => { e.preventDefault?.(); clearTimeout(late); w.terminate(); here(); };
-    w.postMessage(44100);
-  }).catch(e => { bandPcm = null; throw e; });
+    w.postMessage({ tune: k, sr: 44100 });
+  });
+  p.catch(() => { if (pcms.get(k) === p) pcms.delete(k); });
+  pcms.set(k, p);
+  for (const o of pcms.keys()) if (pcms.size > 2 && o !== k && o !== snd.ring) pcms.delete(o);
+  return p;
 }
-// The band from `at` on the sound clock, round and round for `secs`, fading
-// out over the last `fade` seconds.
+// A band from `at` on the sound clock, round and round for `secs`, fading out
+// over the last `fade` seconds.
 function band(a, pcm, dest, at, secs, fade = 1) {
-  if (bandBuf?.ctx !== a) {
+  let buf = bufs.get(pcm);
+  if (buf?.ctx !== a) {
     const b = a.createBuffer(2, pcm.L.length, pcm.sr);
     b.getChannelData(0).set(pcm.L);
     b.getChannelData(1).set(pcm.R);
-    bandBuf = { ctx: a, b };
+    bufs.set(pcm, buf = { ctx: a, b });
   }
   const src = a.createBufferSource(), g = a.createGain(), v = snd.vol * 1.1;
-  src.buffer = bandBuf.b;
+  src.buffer = buf.b;
   src.loop = true;
   g.gain.setValueAtTime(v, at);
   g.gain.setValueAtTime(v, at + secs - fade);
@@ -380,27 +396,43 @@ function band(a, pcm, dest, at, secs, fade = 1) {
   src.stop(at + secs + 0.05);
   return src;
 }
-// A ringtone or message sound, once, to hear it. The band's comes back round
-// to its first chord, and fades.
+// A ringtone or message sound, once, to hear it. A band's comes back round to
+// its start, and fades. on(what) hears how it goes: 'wait' while a band is
+// played into memory, 'play', and 'end' once it's over or stopped.
 let pre = null;
-export function preview(set, k) {
+const over = (me, ms) => { me.t = setTimeout(() => { if (pre === me) { pre = null; me.on('end'); } }, ms); };
+export function preview(set, k, on = () => {}) {
   stopPreview();
-  const [, f, o] = (set === 'ring' ? RINGS : PINGS)[k] || [];
-  if (f !== BAND) return f && tone(f, o);
+  const me = pre = { on }, ring = set === 'ring' ? RINGS[k] : null;
+  if (!ring?.band) {
+    const [f, o] = ring ? ring.tones : (PINGS[k] || []).slice(1);
+    if (!f) { pre = null; return on('end'); }
+    tone(f, o);
+    on('play');
+    return over(me, ((f.length - 1) * (o.gap ?? 0.08) + (o.dur ?? 0.14)) * 1000 + 150);
+  }
   // The tap that asked for it may still be waking the sound up.
-  const me = pre = {}, a = audioCtx();
-  const on = a.state === 'running' || Promise.race([a.resume(), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
-  Promise.all([bandReady(), on]).then(([pcm]) => {
-    if (pre !== me || a.state !== 'running' || !snd.vol) return;
+  const a = audioCtx();
+  const up = a.state === 'running' || Promise.race([a.resume(), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
+  on('wait');
+  Promise.all([bandReady(k), up]).then(([pcm]) => {
+    if (pre !== me) return;
+    if (a.state !== 'running' || !snd.vol) { pre = null; return on('end'); }
+    const secs = pcm.L.length / pcm.sr + 1.5;
     me.bus = a.createGain();
     me.bus.connect(a.destination);
-    me.src = band(a, pcm, me.bus, a.currentTime + 0.03, BAND_SECONDS + 1.5, 1.5);
-  }, () => { if (pre === me) tone(BAND_TONES[0], BAND_TONES[1]); });
+    me.src = band(a, pcm, me.bus, a.currentTime + 0.03, secs, 1.5);
+    on('play');
+    over(me, secs * 1000 + 100);
+  }, () => { if (pre === me) { pre = null; tone(BAND_TONES[0], BAND_TONES[1]); on('end'); } });
 }
 export function stopPreview() {
   const p = pre;
   pre = null;
-  if (!p?.bus) return;
+  if (!p) return;
+  clearTimeout(p.t);
+  p.on('end');
+  if (!p.bus) return;
   try {
     const t = p.bus.context.currentTime;
     p.bus.gain.setTargetAtTime(0, t, 0.03);
@@ -458,7 +490,7 @@ export function startLoop(kind) {
     const a = audioCtx(), bus = a.createGain(), t0 = a.currentTime + 0.05;
     bus.connect(a.destination);
     const lp = loop = { kind, bus }, ring = kind === 'ring' ? RINGS[snd.ring] || RINGS.harmonie : null;
-    if (ring?.[1] !== BAND) return tones(ring ? ring.slice(1) : LOOPS[kind], bus, t0);
+    if (!ring?.band) return tones(ring ? ring.tones : LOOPS[kind], bus, t0);
     // The band, as soon as it's ready (usually it already is).
     bandReady().then(pcm => {
       if (loop === lp && snd.vol) lp.src = band(a, pcm, bus, Math.max(t0, a.currentTime + 0.03), 60);

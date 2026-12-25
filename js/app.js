@@ -10,7 +10,7 @@ import * as push from './push.js';
 import {
   $, $$, esc, icon, avatar, COLORS, safeColor, safeImg, initials, fmtTime, fmtDay, ago, fmtDur, fmtClock,
   fmtSize, markup, bigEmoji, toast, untoast, sheet, closeSheet, sheetOpen, menu, closeMenu, sfx,
-  showNote, clearNotes, startLoop, stopLoop, audioCtx, setSounds, setSoundSink, RINGS, PINGS, preview, testSpeaker,
+  showNote, clearNotes, startLoop, stopLoop, audioCtx, setSounds, setSoundSink, RINGS, PINGS, preview, stopPreview, testSpeaker,
 } from './ui.js';
 import qrcode from '../vendor/qrcode.mjs';
 import * as move from './move.js';
@@ -50,7 +50,7 @@ const S = {
 
 // Bump with every release, together with --harmonie in app.css, the meta tag in
 // index.html and CACHE in sw.js: a page that mixes versions reloads itself.
-const VERSION = 22;
+const VERSION = 23;
 const MAX_FILE = 25 * 1024 * 1024;
 const REACTS = ['❤️', '😂', '👍', '😮', '😢', '🔥'];
 const EMOJI = '😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😇 🙂 😉 😌 😴 🤔 🤨 😐 🙄 😏 😬 😮 😲 😳 🥺 😢 😭 😤 😡 🤯 😱 🤗 🤭 🫡 🫠 😅 😆 🙃 👍 👎 👏 🙌 🙏 🤝 💪 👋 🤙 ✌️ 🤞 👀 💯 🔥 ✨ 🎉 🎊 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ⭐ 🌙 ☀️ 🌈 ☕ 🍕 🍔 🍟 🍣 🍰 🎂 🍿 🎵 🎶 🎧 🎮 ⚽ 🏀 🚀 ✈️ 🏠 💡 📷 🎁 🐶 🐱 🦊 🐼 🌸 🌻'.split(' ');
@@ -309,7 +309,7 @@ const newsLatest = () => newsOut()[0]?.v || 0;
 function creditsSheet() {
   const a = (u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`;
   sheet(`<h2>Credits and licenses</h2>
-    <p class="sub">harmonie’s own code, design and ringtone are original. It’s built with these, used under their licenses:</p>
+    <p class="sub">harmonie’s own code, design and ringtones are original. It’s built with these, used under their licenses:</p>
     <ul class="credits">
       <li><b>${a('https://peerjs.com/', 'PeerJS')} 1.5.5</b>, connections between devices. © 2015 Michelle Bu and Eric Zhang, ${a('vendor/peerjs.LICENSE', 'MIT license')}.</li>
       <li><b>${a('https://github.com/kazuhikoarase/qrcode-generator', 'QR Code Generator')} 2.0.4</b>. © 2009 Kazuhiko Arase, MIT license. QR Code is a registered trademark of DENSO WAVE INCORPORATED.</li>
@@ -367,8 +367,8 @@ async function stalePage() {
   if (sessionStorage.getItem('harmonie.refreshed') === String(VERSION)) return false;
   sessionStorage.setItem('harmonie.refreshed', String(VERSION));
   const files = ['./', 'index.html', 'app.css', 'js/app.js', 'js/store.js', 'js/net.js', 'js/relay.js', 'js/call.js', 'js/media.js', 'js/worklet.js',
-    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js',
-    'js/pages.js', 'js/streak.js', 'js/credits.js'];
+    'js/ui.js', 'js/push.js', 'js/move.js', 'js/ringtone.js', 'js/tunes.js', 'js/posts.js', 'js/wall.js', 'js/news.js', 'js/effects.js', 'js/camera.js', 'js/hub.js', 'js/chorus.js', 'js/encore.js', 'js/guard.js', 'js/pwcheck.js',
+    'js/pages.js', 'js/streak.js', 'js/owner.js', 'js/credits.js'];
   await Promise.all(files.map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
   location.reload();
   return true;
@@ -5516,6 +5516,9 @@ const pickDevice = (kind, sel) => useDevice(kind, sel.value, sel.selectedOptions
 
 const segHtml = (name, cur, opts) => `<div class="seg" role="radiogroup" data-seg="${name}">${opts.map(([v, label, ic]) =>
   `<button type="button" role="radio" aria-checked="${v === cur}" data-v="${v}">${ic ? icon(ic) : ''}${esc(label)}</button>`).join('')}</div>`;
+// The ringtones: a tile each, with its name and what it sounds like.
+const ringsHtml = cur => `<div class="tunes" role="radiogroup" aria-labelledby="ringLbl" data-seg="ring">${Object.entries(RINGS).map(([k, r]) =>
+  `<button type="button" role="radio" aria-checked="${k === cur}" data-v="${k}"><span class="tn"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small></span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>`).join('')}</div>`;
 const swHtml = (id, label, on, note = '') => `<label class="sw"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
 
 function settingsSheet(tab = 'profile', part = '') {
@@ -5561,7 +5564,7 @@ function settingsSheet(tab = 'profile', part = '') {
       <video class="campv" id="camPv" muted playsinline autoplay hidden></video>
       <h3>Sounds</h3>
       ${swHtml('sSounds', 'Play sounds', s.sounds)}
-      <div class="field"><span class="lbl">Ringtone</span>${segHtml('ring', s.ring, Object.entries(RINGS).map(([k, v]) => [k, v[0]]))}</div>
+      <div class="field"><span class="lbl" id="ringLbl">Ringtone</span><small>Tap one to hear it, and again to stop it.</small>${ringsHtml(RINGS[s.ring] ? s.ring : 'harmonie')}</div>
       <div class="field"><span class="lbl">New message</span>${segHtml('ping', s.ping, Object.entries(PINGS).map(([k, v]) => [k, v[0]]))}</div>
       <div class="field"><label for="sVol">Volume</label><div class="range">${icon('speaker')}<input type="range" id="sVol" min="0" max="1" step="0.05" value="${s.vol}"></div></div>
       <h3 id="notifySet">Notifications</h3>
@@ -5770,11 +5773,14 @@ function settingsSheet(tab = 'profile', part = '') {
     const sg = e.target.closest('[data-seg] [data-v]');
     if (sg) {
       const name = sg.parentElement.dataset.seg, v = sg.dataset.v;
+      // The ringtone that's playing: a tap stops it.
+      if (name === 'ring' && sg.classList.contains('busy')) return stopPreview();
       for (const b of sg.parentElement.children) b.setAttribute('aria-checked', b === sg);
       s[name] = v;
       save('settings');
       applySettings();
-      if (name === 'ring' || name === 'ping') preview(name, v);
+      if (name === 'ring') preview(name, v, st => { sg.classList.toggle('busy', st !== 'end'); sg.classList.toggle('wait', st === 'wait'); });
+      else if (name === 'ping') preview(name, v);
       return;
     }
     const sw = e.target.closest('[data-col]');
