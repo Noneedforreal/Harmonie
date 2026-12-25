@@ -30,7 +30,23 @@ export async function fingerprint(id) {
 export async function isOwner(id) {
   if (typeof id !== 'string' || !ID_RE.test(id)) return false;
   const f = await fingerprint(id);
-  return OWNERS.some(x => HEX.test(x) && x === f);
+  return owners.some(x => HEX.test(x) && x === f);
+}
+
+// A harmonie left open since before an owner was added still has the older
+// list. Before it calls a gift fake, it reads the website's list again (at
+// most every 10 minutes): true if the list changed.
+let owners = OWNERS, freshAt = 0, freshN = 0;
+export async function fresh() {
+  if (Date.now() - freshAt < 10 * 60e3) return false;
+  freshAt = Date.now();
+  try {
+    const list = (await import(`./owner.js?fresh=${++freshN}`)).OWNERS;
+    if (!Array.isArray(list)) return false;
+    const was = owners.join();
+    owners = list.filter(x => HEX.test(x));
+    return owners.join() !== was;
+  } catch { return false; }
 }
 
 // What's signed: who it's for, on or off, and when.

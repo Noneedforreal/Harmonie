@@ -4186,7 +4186,10 @@ async function ownerStart() {
 // The owner gave you unlimited, or took it back. Only the owner's own account
 // can: it's signed with their key, names you, and is newer than the last one.
 async function gotGift(pid, d) {
-  const g = await owner.check({ to: d.to, on: d.on, at: d.at, pub: d.pub, sig: d.sig }, me());
+  const got = { to: d.to, on: d.on, at: d.at, pub: d.pub, sig: d.sig };
+  let g = await owner.check(got, me());
+  // Open since before the owner was named? The website's list of owners first.
+  if ((!g || g.by !== pid) && d.to === me() && await owner.fresh()) g = await owner.check(got, me());
   if (!g || g.by !== pid) { if (d.to === me()) guard.report('forged', pid, { what: 'gift' }); return ack(pid, d); }
   ack(pid, d);
   if (gift && g.at <= gift.at) return;
