@@ -17,6 +17,7 @@
 import { sign, verify, idFromPub } from './store.js';
 
 export const OWNERS = [
+  '4597ed3f383db8885125776bb447552ded96e4e5095f93628915b0d54d9c8fbc', // harmonie's owner, since version 22
 ];
 
 const ID_RE = /^h[a-z2-7]{25}$/, HEX = /^[0-9a-f]{64}$/;
