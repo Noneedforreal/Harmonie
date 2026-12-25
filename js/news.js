@@ -19,6 +19,13 @@
 
 export const NEWS = [
   {
+    v: 23,
+    date: 'December 2026',
+    items: [
+      { icon: 'bell', title: 'Six new ringtones', text: 'Pixel, an 8-bit game tune. Sunny, a marimba groove. Bounce, a club beat with voices. Strum, a guitar and a whistle. Daydream, calm lo-fi. And Old phone, the bell of a desk phone. Choose one in Settings → Sound & video: tap a ringtone to hear it, and again to stop it.' },
+    ],
+  },
+  {
     v: 22,
     date: 'December 2026',
     items: [

@@ -36,7 +36,7 @@
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: Outfit, Inter, system-ui, sans-serif;
   --col: 860px;
-  --harmonie: 22; /* the release; app.js checks it matches */
+  --harmonie: 23; /* the release; app.js checks it matches */
   color-scheme: light;
 }
 /* Dark when chosen in Settings, or when the system is dark and Light was not chosen. */
@@ -1134,6 +1134,22 @@ button.pick:hover { background: var(--soft); }
 .seg button { flex: 1 0 0; min-width: max-content; }
 .tabs [aria-selected="true"], .seg [aria-checked="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
 .seg { margin: 2px 0 10px; }
+/* The ringtones in Settings: a tile each, to tap and hear. */
+.tunes { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 8px; margin: 2px 0 10px; }
+.tunes button { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px 8px 12px; border-radius: 14px; background: var(--soft); text-align: left; transition: background .15s, box-shadow .15s; }
+.tunes .tn { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.tunes b, .tunes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tunes b { font-size: 14px; font-weight: 650; color: var(--ink); }
+.tunes small { font-size: 12px; color: var(--mute); }
+.tunes [aria-checked="true"] { background: var(--bg); box-shadow: 0 0 0 2px var(--accent), 0 1px 3px rgba(0, 0, 0, .14); }
+.tunes .eq { display: flex; align-items: flex-end; gap: 2px; width: 14px; height: 14px; flex: none; opacity: 0; transition: opacity .15s; }
+.tunes .eq i { flex: 1; height: 30%; border-radius: 1px; background: var(--accent); }
+.tunes .busy .eq { opacity: 1; }
+.tunes .busy:not(.wait) .eq i { animation: lvl .7s ease-in-out infinite; }
+.tunes .busy .eq i:nth-child(2) { animation-delay: -.25s; }
+.tunes .busy .eq i:nth-child(3) { animation-delay: -.5s; }
+.tunes .wait .eq { animation: pulse 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .tunes .eq, .tunes .eq i { animation: none !important; } .tunes .busy .eq i { height: 70%; } }
 /* Tabs share the room evenly, but never squeeze a name; on narrow screens the short names are used. */
 .tabbar { container-type: inline-size; }
 .tabs button { flex: 1 1 0; min-width: max-content; }
