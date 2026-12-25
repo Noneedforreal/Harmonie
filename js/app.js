@@ -1996,6 +1996,8 @@ async function sendFile(cv, file, o = {}) {
   let type = (file.type || 'application/octet-stream').split(';')[0];
   if (/^image\/(jpeg|png|webp)$/.test(type)) ({ blob, w, h } = await shrinkImage(file));
   else if (type === 'image/gif') { try { const b = await createImageBitmap(file); w = b.width; h = b.height; b.close?.(); } catch {} }
+  // A video's size goes with it, so the chat has its space before it loads.
+  else if (/^video\//.test(type) && o.w > 0 && o.h > 0) { w = Math.round(o.w); h = Math.round(o.h); }
   type = (blob.type || type).split(';')[0];
   const id = uid(), name = str(file.name, 200) || 'file';
   const local = new Blob([blob], { type: SAFE_TYPE.test(type) ? type : 'application/octet-stream' });
@@ -2049,7 +2051,7 @@ async function submit() {
   scrollBottom();
   if (S.settings.sounds) sfx.out();
   for (const [i, t] of files.entries()) {
-    await sendFile(cv, t.file, { reply: i === 0 ? reply : null, text: i === files.length - 1 ? text : '' });
+    await sendFile(cv, t.file, { reply: i === 0 ? reply : null, text: i === files.length - 1 ? text : '', w: t.w, h: t.h });
     if (t.url) URL.revokeObjectURL(t.url);
   }
   if (!files.length) fx.message(await post(cv, { text, reply }), !reply && bigEmoji(text), 'sent');
@@ -3557,12 +3559,49 @@ const dayKey = ts => new Date(ts).toDateString();
 const nearBottom = () => { const el = $('#feed'); return el.scrollHeight - el.scrollTop - el.clientHeight < 140; };
 function scrollBottom() { requestAnimationFrame(() => { const el = $('#feed'); el.scrollTop = el.scrollHeight; $('#jump').hidden = true; }); }
 
+// Reading further up the chat: the message at the top of the view, and where it
+// sits. After a redraw, or anything changing height above it, it goes back
+// there, so what you're reading stays put.
+function topMsg(el) {
+  const top = el.getBoundingClientRect().top;
+  for (const m of el.querySelectorAll('.msg[data-id]')) {
+    const r = m.getBoundingClientRect();
+    if (r.bottom > top + 1) return { id: m.dataset.id, y: r.top - top };
+  }
+  return null;
+}
+function backTo(el, at) {
+  const m = at && el.querySelector(`.msg[data-id="${CSS.escape(at.id)}"]`);
+  if (!m) return false;
+  el.scrollTop += m.getBoundingClientRect().top - el.getBoundingClientRect().top - at.y;
+  return true;
+}
+// Something in the open chat changes height after it was drawn (a video finding
+// its shape, one that can't play becoming a file): stay on the newest message if
+// you were there, or keep what you're reading where it is.
+function keepView(change) {
+  const el = $('#feed');
+  if (el.hidden || !cur()) return change();
+  const pin = nearBottom(), at = pin ? null : topMsg(el);
+  change();
+  if (pin) el.scrollTop = el.scrollHeight;
+  else backTo(el, at);
+}
+// While a video from the chat is full screen, the chat waits to be redrawn:
+// taking the video out of the page, even for a moment, would end full screen.
+const fullClip = () => [...$('#feed').querySelectorAll('video.clip')].some(v => v === (document.fullscreenElement || document.webkitFullscreenElement) || v.webkitDisplayingFullscreen);
+let feedHeld = 0;
+
 function renderFeed(fresh) {
   const cv = cur();
   if (!cv) return;
   const el = $('#feed');
+  if (!fresh && fullClip()) {
+    feedHeld ||= setInterval(() => { if (!fullClip()) { clearInterval(feedHeld); feedHeld = 0; paint('feed'); } }, 700);
+    return;
+  }
   const stick = fresh || nearBottom();
-  const top = el.scrollTop;
+  const top = el.scrollTop, at = stick ? null : topMsg(el);
   const list = msgsOf(cv.id);
   const start = Math.max(0, list.length - S.limit);
   const items = list.slice(start);
@@ -3589,8 +3628,16 @@ function renderFeed(fresh) {
     h += bubble(cv, m, first, last);
     if (m === lastMine) h += receipt(cv, m);
   }
+  // The videos already in the chat stay the same ones: one you're watching
+  // plays on, and none has to load and find its size again.
+  const clips = new Map([...el.querySelectorAll('video.clip[data-clip]')].map(v => [v.dataset.clip, v]));
   el.innerHTML = h;
-  if (stick) el.scrollTop = el.scrollHeight; else el.scrollTop = top;
+  for (const v of el.querySelectorAll('video.clip[data-clip]')) {
+    const was = clips.get(v.dataset.clip);
+    if (was && was.getAttribute('src') === v.getAttribute('src')) v.replaceWith(was);
+  }
+  if (stick) el.scrollTop = el.scrollHeight;
+  else if (!backTo(el, at)) el.scrollTop = top;
   $('#jump').hidden = stick;
   voiceUi();
   fx.after(el);
@@ -3672,6 +3719,16 @@ function reactions(m) {
   return `<div class="rx">${keys.map(e => `<button class="${by[e].includes(me()) ? 'mine' : ''}" data-rx="${esc(e)}" title="${esc(by[e].map(nameOf).join(', '))}">${esc(e)}${by[e].length > 1 ? `<span>${by[e].length}</span>` : ''}</button>`).join('')}</div>`;
 }
 
+// A video in a chat has its space from the start, so the chat doesn't move when
+// it loads (on an iPhone, only once you tap play): its own shape, or a phone
+// video's until that's known. It's the size of a photo of that shape, at least
+// 180 pixels wide for its buttons and never taller than 400.
+const clipShape = f => (f.w > 0 && f.h > 0 ? Math.min(20 / 9, Math.max(9 / 20, f.w / f.h)) : 9 / 19.5);
+const clipStyle = f => { const r = clipShape(f); return `aspect-ratio:${r.toFixed(4)};width:min(320px,64vw,${Math.max(180, Math.round(340 * r))}px)`; };
+// A video this device can't play (made by a phone that records another kind) is a file to download.
+const badClip = new Set();
+const cantPlay = url => `<a class="file" href="${url}" download="video">${icon('video')}<span><b>This video can’t play here</b><small>Download it to watch</small></span>${icon('download')}</a>`;
+
 function fileHtml(m) {
   const f = m.file, url = fileUrl(f.id), p = S.progress[f.id];
   const dir = m.from === me() ? 'out' : 'in';
@@ -3693,7 +3750,10 @@ function fileHtml(m) {
     return url ? `<button class="img" data-view="${m.id}" style="${st}" aria-label="Open photo"><img src="${url}" alt=""></button>`
       : `<div class="img wait" style="${st}"><span data-prog="${f.id}" data-dir="${dir}">${esc(wait)}</span></div>`;
   }
-  if (/^video\//.test(f.type) && url) return `<video class="clip" src="${url}" controls playsinline preload="metadata"></video>`;
+  if (/^video\//.test(f.type) && url) {
+    return badClip.has(m.id) ? cantPlay(url)
+      : `<video class="clip" data-clip="${m.id}" src="${url}" style="${clipStyle(f)}" controls playsinline preload="metadata"></video>`;
+  }
   if (url && f.risk) return `<a class="file warn" href="${url}" download="${esc(f.name)}" data-risk="${m.id}">${icon('shield')}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · can run programs</small></span>${icon('download')}</a>`;
   return url
     ? `<a class="file" href="${url}" download="${esc(f.name)}">${icon('file')}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)}</small></span>${icon('download')}</a>`
@@ -3817,7 +3877,7 @@ function addTray(files) {
     const kind = /^video\//.test(file.type) ? 'video' : /^audio\//.test(file.type) ? 'voice' : /^image\//.test(file.type) ? 'photo' : 'file';
     const t = { file, kind, url: kind === 'photo' ? URL.createObjectURL(file) : '' };
     const known = () => { t.known = true; if (S.tray.includes(t)) paintWords(); };
-    if (kind === 'video' || kind === 'voice') t.wait = mediaLength(file).then(d => { t.dur = d; known(); });
+    if (kind === 'video' || kind === 'voice') t.wait = mediaInfo(file).then(i => { t.dur = i.dur; t.w = i.w; t.h = i.h; known(); });
     else if (kind === 'file' && TEXT_FILE(file)) t.wait = textWords(file).then(n => { t.words = n; known(); });
     S.tray.push(t);
   }
@@ -3833,15 +3893,16 @@ async function textWords(file) {
     return Math.ceil(streak.cost(part) * Math.max(1, file.size / 1e6));
   } catch { return 0; }
 }
-// How long a video or a sound file plays, in seconds (NaN when the browser can't tell).
-function mediaLength(file) {
+// How long a video or a sound file plays, in seconds (NaN when the browser
+// can't tell), and a video's width and height (0 when unknown).
+function mediaInfo(file) {
   return new Promise(res => {
     const el = document.createElement(/^audio\//.test(file.type) ? 'audio' : 'video'), url = URL.createObjectURL(file);
-    const end = d => { clearTimeout(t); el.removeAttribute('src'); URL.revokeObjectURL(url); res(d); };
+    const end = (dur, w = 0, h = 0) => { clearTimeout(t); el.removeAttribute('src'); URL.revokeObjectURL(url); res({ dur, w, h }); };
     const t = setTimeout(() => end(NaN), 5000);
     el.preload = 'metadata';
     el.muted = true;
-    el.onloadedmetadata = () => end(Number.isFinite(el.duration) ? el.duration : NaN);
+    el.onloadedmetadata = () => end(Number.isFinite(el.duration) ? el.duration : NaN, el.videoWidth || 0, el.videoHeight || 0);
     el.onerror = () => end(NaN);
     el.src = url;
   });
@@ -4394,7 +4455,7 @@ const camHooks = {
     if (!cv || !canWrite(cv)) return;
     streak.spend(camHooks.cost(text, m));
     bankChanged();
-    await sendFile(cv, file, { text, dur: m.dur });
+    await sendFile(cv, file, { text, dur: m.dur, w: m.w, h: m.h });
   },
   // What sending it to one chat uses: the words with it, and the photo, or the video's seconds.
   cost: (text, m) => streak.cost(text, [{ kind: m.kind === 'video' ? 'video' : 'photo', dur: m.dur }]),
@@ -5845,13 +5906,23 @@ function bind() {
     const v = e.target;
     if (!(v instanceof HTMLVideoElement) || v.dataset.bad) return;
     if (v.matches('video.clip')) {
-      const a = document.createElement('a');
-      a.className = 'file';
-      a.href = v.currentSrc || v.src;
-      a.download = 'video';
-      a.innerHTML = `${icon('video')}<span><b>This video can’t play here</b><small>Download it to watch</small></span>${icon('download')}`;
-      v.replaceWith(a);
+      if (v.dataset.clip) badClip.add(v.dataset.clip);
+      const url = v.getAttribute('src') || '';
+      keepView(() => { v.insertAdjacentHTML('afterend', cantPlay(/^blob:[\w:/.-]+$/.test(url) ? url : '')); v.remove(); });
     } else if (v.closest('.ppic')) { v.dataset.bad = 1; v.closest('.ppic').classList.add('bad'); }
+  }, true);
+  // A chat video's own shape, once it has loaded: its space changes to fit (the
+  // view staying where it is), and the message keeps it for next time.
+  document.addEventListener('loadedmetadata', e => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || !v.matches('video.clip[data-clip]') || !v.videoWidth || !v.videoHeight) return;
+    const m = S.index.get(v.dataset.clip), f = m?.file;
+    if (!f || (f.w === v.videoWidth && f.h === v.videoHeight)) return;
+    f.w = v.videoWidth;
+    f.h = v.videoHeight;
+    db.put('msgs', m);
+    const st = clipStyle(f);
+    keepView(() => { v.style.cssText = st; });
   }, true);
   $('#composer').addEventListener('submit', e => { e.preventDefault(); submit(); });
   const ta = $('#text');
