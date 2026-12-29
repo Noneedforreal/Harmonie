@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-w56QK83+8LFBJablCM2X8AWBndUah5p9LCULosKS6M0='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' data: blob: https: wss: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>harmonie</title>
+<meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
+<meta name="theme-color" content="#111214">
+<meta name="harmonie-version" content="25">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="harmonie">
+<link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script>try { const l = JSON.parse(localStorage.getItem('harmonie.look') || '{}'); if (l.t) document.documentElement.dataset.theme = l.t; if (l.x) document.documentElement.dataset.text = l.x; } catch {}</script>
+<script src="vendor/peerjs.min.js" defer></script>
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/relay.js">
+<link rel="modulepreload" href="js/net.js">
+<link rel="modulepreload" href="js/call.js">
+<link rel="modulepreload" href="js/media.js">
+<link rel="modulepreload" href="js/ringtone.js">
+<link rel="modulepreload" href="js/push.js">
+<link rel="modulepreload" href="vendor/qrcode.mjs">
+<link rel="modulepreload" href="js/move.js">
+<link rel="modulepreload" href="js/posts.js">
+<link rel="modulepreload" href="js/wall.js">
+<link rel="modulepreload" href="js/news.js">
+<link rel="modulepreload" href="js/effects.js">
+<link rel="modulepreload" href="js/camera.js">
+<link rel="modulepreload" href="js/hub.js">
+<link rel="modulepreload" href="js/chorus.js">
+<link rel="modulepreload" href="js/pages.js">
+<link rel="modulepreload" href="js/encore.js">
+<link rel="modulepreload" href="js/pwcheck.js">
+<link rel="modulepreload" href="js/guard.js">
+<link rel="modulepreload" href="js/streak.js">
+<link rel="modulepreload" href="js/owner.js">
+<link rel="modulepreload" href="js/legal.js">
+<link rel="modulepreload" href="js/safety.js">
+<link rel="modulepreload" href="js/hq.js">
+<link rel="modulepreload" href="js/panel.js">
+<link rel="modulepreload" href="js/kids.js">
+<link rel="modulepreload" href="js/credits.js">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="boot" class="boot"><div class="logo">harmonie<i>.</i></div><p id="bootMsg"></p></div>
+
+  <section id="welcome" class="welcome" aria-label="Welcome to harmonie" hidden>
+    <form id="hello" class="hello">
+      <div class="logo big">harmonie<i>.</i></div>
+      <p class="lede">Messages and calls that travel straight from your device to your friends’.</p>
+      <div id="helloAv" class="hello-av"></div>
+      <label for="helloName">What should friends call you?</label>
+      <input id="helloName" maxlength="40" required placeholder="Your name" autocomplete="nickname" enterkeyhint="go">
+      <div class="swatches" id="helloColors" role="radiogroup" aria-label="Colour"></div>
+      <div id="helloAge"></div>
+      <input type="text" id="helloUser" autocomplete="username" hidden>
+      <label for="helloPw" class="pw-only">Choose a password</label>
+      <input id="helloPw" class="pw-only" type="password" placeholder="At least 8 characters" autocomplete="new-password">
+      <input id="helloPw2" class="pw-only" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go">
+      <label class="check pw-only"><input type="checkbox" id="helloStay"> Stay signed in on this device</label>
+      <div id="helloAgreeBox"></div>
+      <p class="err" id="helloErr" role="alert" hidden></p>
+      <button class="btn primary wide" id="helloGo">Start</button>
+      <p class="fine" id="helloNote">No account and no server keeping your chats. Your password locks harmonie and encrypts everything it keeps on this device. It can’t be recovered, so keep it somewhere safe.</p>
+      <p class="alt">Already use harmonie on another device? <button type="button" class="link" id="helloSignIn">Sign in</button></p>
+    </form>
+    <form id="signin" class="hello" hidden>
+      <div class="logo big">harmonie<i>.</i></div>
+      <h1 class="auth-t">Sign in</h1>
+      <p class="lede" id="siLede">Your account lives on your devices, not on a server, so you bring it here from a device where you use harmonie.</p>
+      <div class="si-code">
+        <label for="siCode">On your other device, open <b>Settings › Privacy › Move to another device</b>. Type the code it shows, or scan its QR code with this device’s camera.</label>
+        <input id="siCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" maxlength="24">
+      </div>
+      <p class="si-file" hidden><b id="siFileName"></b> <button type="button" class="link" id="siUseCode">Use a code instead</button></p>
+      <input type="text" id="siUser" autocomplete="username" hidden>
+      <label for="siPw" id="siPwLabel">Choose a password for this device</label>
+      <input id="siPw" type="password" placeholder="At least 8 characters" autocomplete="new-password">
+      <input id="siPw2" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go">
+      <label class="check"><input type="checkbox" id="siStay"> Stay signed in on this device</label>
+      <p class="err" id="siErr" role="alert" hidden></p>
+      <p class="lede si-step" id="siStep" hidden></p>
+      <button class="btn primary wide" id="siGo">Sign in</button>
+      <label class="btn wide" id="siFileBtn" for="siFile">Use a backup file instead</label>
+      <input type="file" id="siFile" hidden>
+      <details class="same" id="siSame" hidden><summary></summary><div></div></details>
+      <button type="button" class="link" id="siBack">Create a new account instead</button>
+    </form>
+  </section>
+
+  <section id="auth" class="welcome" aria-label="Sign in" hidden>
+    <form id="authForm" class="hello">
+      <div class="logo">harmonie<i>.</i></div>
+      <div id="authAv" class="hello-av"></div>
+      <h1 id="authTitle" class="auth-t"></h1>
+      <p id="authSub" class="lede"></p>
+      <input type="text" id="authUser" autocomplete="username" hidden>
+      <input id="authPw" type="password" required aria-label="Password" autocomplete="current-password" enterkeyhint="go">
+      <input id="authPw2" type="password" placeholder="Type it again" autocomplete="new-password" aria-label="Type the password again" enterkeyhint="go" hidden>
+      <label class="check"><input type="checkbox" id="authStay"> Stay signed in on this device</label>
+      <p class="err" id="authErr" role="alert" hidden></p>
+      <button class="btn primary wide" id="authGo">Sign in</button>
+      <button type="button" class="link" id="authForgot">Forgot your password?</button>
+    </form>
+  </section>
+
+  <div id="shell" class="shell" hidden>
+    <main id="main" class="main">
+      <header id="top" class="top"></header>
+      <div id="connbar" class="connbar" role="status" hidden></div>
+      <div id="banner" class="banner"></div>
+      <section id="stage" class="stage" hidden aria-label="Call"></section>
+      <div id="view" class="view">
+        <div id="home" class="home"></div>
+        <div id="posts" class="posts" aria-label="Posts" hidden></div>
+        <div id="chorus" class="chorus" aria-label="Chorus" hidden></div>
+        <div id="encore" class="encore" aria-label="Encore" hidden></div>
+        <div id="feed" class="feed" role="log" aria-label="Messages" tabindex="0" hidden></div>
+        <button type="button" id="jump" class="jump" data-act="bottom" aria-label="Jump to the latest message" hidden></button>
+      </div>
+      <div id="typing" class="typing" aria-live="polite"></div>
+      <form id="composer" class="composer" autocomplete="off" hidden>
+        <div id="cxLeft" class="cx-left" role="status" hidden></div>
+        <div id="cxBar" class="cx-bar" hidden></div>
+        <div id="tray" class="tray" hidden></div>
+        <div class="cx-row" id="cxRow">
+          <button type="button" class="ib round soft" data-act="attach" data-icon="plus" aria-label="Attach photos or files"></button>
+          <input type="file" id="fileIn" multiple hidden>
+          <div class="cx-field">
+            <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
+            <button type="button" class="ib sm" data-act="emoji" data-icon="smile" aria-label="Emoji"></button>
+            <button type="button" class="ib sm" id="camBtn" data-act="camera" data-icon="camera" aria-label="Camera: send a photo or video"></button>
+          </div>
+          <button type="button" class="ib round soft" id="micBtn" data-act="mic" data-icon="mic" aria-label="Record a voice message"></button>
+          <button type="submit" class="ib round go" id="sendBtn" data-icon="send" aria-label="Send" hidden></button>
+        </div>
+        <div class="cx-rec" id="rec" hidden>
+          <button type="button" class="ib round soft" data-act="recCancel" data-icon="trash" aria-label="Discard recording"></button>
+          <span class="recdot"></span><span id="recTime" class="rec-time">0:00</span>
+          <span id="recLvl" class="rec-lvl"></span>
+          <button type="button" class="ib round go" data-act="recSend" data-icon="send" aria-label="Send voice message"></button>
+        </div>
+        <p class="cx-note" id="cxNote" hidden></p>
+      </form>
+    </main>
+    <nav id="dock" class="dock" aria-label="Friends"></nav>
+  </div>
+
+  <div id="layer"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="drop" class="dropzone" hidden>Drop to send</div>
+</body>
+</html>
