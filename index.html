@@ -7,7 +7,7 @@
 <title>harmonie</title>
 <meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
 <meta name="theme-color" content="#111214">
-<meta name="harmonie-version" content="26">
+<meta name="harmonie-version" content="27">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -31,6 +31,7 @@
 <link rel="modulepreload" href="js/push.js">
 <link rel="modulepreload" href="vendor/qrcode.mjs">
 <link rel="modulepreload" href="js/move.js">
+<link rel="modulepreload" href="js/mine.js">
 <link rel="modulepreload" href="js/posts.js">
 <link rel="modulepreload" href="js/wall.js">
 <link rel="modulepreload" href="js/news.js">
@@ -80,7 +81,7 @@
       <h1 class="auth-t">Sign in</h1>
       <p class="lede" id="siLede">Your account lives on your devices, not on a server, so you bring it here from a device where you use harmonie.</p>
       <div class="si-code">
-        <label for="siCode">On your other device, open <b>Settings › Privacy › Move to another device</b>. Type the code it shows, or scan its QR code with this device’s camera.</label>
+        <label for="siCode">On your other device, open <b>Settings › Privacy</b> and choose <b>Link a device</b> (to use both) or <b>Move to another device</b>. Type the code it shows, or scan its QR code with this device’s camera.</label>
         <input id="siCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" maxlength="24">
       </div>
       <p class="si-file" hidden><b id="siFileName"></b> <button type="button" class="link" id="siUseCode">Use a code instead</button></p>
