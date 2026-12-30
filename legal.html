@@ -50,11 +50,11 @@ footer { color: var(--mute); font-size: 14px; max-width: 760px; margin: 0 auto; 
 
 <section id="terms" data-doc="Terms of Service">
 <h1>Terms of Service</h1>
-<p class="date">Last updated: 29 December 2026</p>
+<p class="date">Last updated: 30 December 2026</p>
 <div class="box"><p><b>The short version.</b> You must be at least 13 to use harmonie, or have a kids account that your parent or guardian said yes to. If you are under 18, you need a parent’s or guardian’s permission. Be kind, keep yourself and others safe, and never use harmonie to hurt anyone, least of all a child. harmonie can’t read your messages, so it can’t check what people say. It gives you tools to block, report and get help, and we ban people who break these rules. harmonie is free and comes as it is, with no promises that it will always work.</p></div>
 
 <h2>1. What harmonie is</h2>
-<p>harmonie is a free messaging, calling and sharing app (“harmonie”, the “app”). It is made and run by a small independent team (“we”, “us”). Messages, calls, photos and posts go straight from your device to your friends’ devices when they can, encrypted so that only you and the people you send them to can read them. When a direct connection isn’t possible, they pass through a connection server in encrypted form. Your account lives on your devices: we don’t keep a copy of it, your messages or your contacts on any server. Our <a href="#privacy">Privacy Policy</a> explains this in detail.</p>
+<p>harmonie is a free messaging, calling and sharing app (“harmonie”, the “app”). It is made and run by a small independent team (“we”, “us”). Messages, calls, photos and posts go straight from your device to your friends’ devices when they can, encrypted so that only you and the people you send them to can read them. When a direct connection isn’t possible, messages, photos and posts pass through our server in encrypted form, and calls need a direct connection or a relay server you choose. Your account lives on your devices: we don’t keep a copy of it, your messages or your contacts on any server. Our <a href="#privacy">Privacy Policy</a> explains this in detail.</p>
 <p>By creating an account or using harmonie, you agree to these Terms, the <a href="#privacy">Privacy Policy</a> and the <a href="#safety">Safety rules</a>. If you don’t agree, please don’t use harmonie.</p>
 
 <h2>2. Who can use harmonie</h2>
@@ -135,7 +135,7 @@ footer { color: var(--mute); font-size: 14px; max-width: 760px; margin: 0 auto; 
 
 <section id="privacy" data-doc="Privacy Policy">
 <h1>Privacy Policy</h1>
-<p class="date">Last updated: 29 December 2026</p>
+<p class="date">Last updated: 30 December 2026</p>
 <div class="box"><p><b>The short version.</b> harmonie keeps your account, messages, contacts and photos on your own devices, encrypted with your password, not on our servers. Messages and calls are end-to-end encrypted. Some services see technical information, such as your internet (IP) address, when they help connect you. We collect anonymous counts of how many people use harmonie, with nothing that says who. If you report someone, we receive what you choose to send. Children under 13 can use harmonie only with a kids account that a parent says yes to (section 7). We don’t sell anything about you, show ads, or track you across other sites.</p></div>
 
 <h2>1. What stays on your device</h2>
@@ -147,7 +147,8 @@ footer { color: var(--mute); font-size: 14px; max-width: 760px; margin: 0 auto; 
 <h2>3. What leaves your device, and who sees it</h2>
 <table>
 <tr><th>Service</th><th>What it’s for</th><th>What it sees</th></tr>
-<tr><td>Connection server (PeerJS, run by the PeerJS project, or another server you choose in Settings)</td><td>Helps your device find your friends’ devices, and carries encrypted messages when a direct connection isn’t possible.</td><td>Your harmonie ID, your IP address, when you’re online, which IDs you connect to, and the size and timing of encrypted messages. Never their content.</td></tr>
+<tr><td>Connection server (PeerJS, run by the PeerJS project, or another server you choose in Settings)</td><td>Helps your device find your friends’ devices and set up direct connections.</td><td>Your harmonie ID, your IP address, when you’re online, and which IDs you connect to. Never what you send.</td></tr>
+<tr><td>harmonie’s post box (run by us on Cloudflare)</td><td>Carries encrypted messages, friend requests and device links when a direct connection isn’t possible.</td><td>Your harmonie ID and IP address, which IDs you send to, and the size and timing of encrypted messages. Never their content. Each one is deleted when it’s picked up, and after 3 minutes at most.</td></tr>
 <tr><td>Connection helpers (STUN servers run by Google and Cloudflare)</td><td>Tell your device its internet address so that it can connect directly.</td><td>Your IP address.</td></tr>
 <tr><td>Your friends’ devices</td><td>Direct connections.</td><td>Your IP address, as any direct internet connection does.</td></tr>
 <tr><td>Notification services (from Google, Apple, Mozilla or Microsoft, depending on your browser) and harmonie’s notification relay (run by us on Cloudflare)</td><td>Wake your friends’ devices for new messages and calls when harmonie isn’t open.</td><td>That a notification is being sent, its timing and size, and the notification address. The content is encrypted end to end. Our relay doesn’t keep any of it.</td></tr>
@@ -169,7 +170,7 @@ footer { color: var(--mute); font-size: 14px; max-width: 760px; margin: 0 auto; 
 
 <h2 id="kids">7. Children under 13 and kids accounts</h2>
 <p>harmonie asks how old you are when you start (under 13, 13 to 17, or 18 or older; never your birthday), and keeps the answer only on your device. Children under 13 can use harmonie only with a <b>kids account</b>, which a parent or legal guardian says yes to first. This section is our notice to parents about children’s information, as the US Children’s Online Privacy Protection Act (COPPA) asks.</p>
-<p><b>Before a parent says yes.</b> On the child’s device, choosing “Under 13” makes a kids account that can’t do anything yet: it shows a code for the parent. Nothing about the child is sent to us. To get the parent’s answer, the child’s device connects to the connection server (section 3), which sees its harmonie ID and IP address, as for every account.</p>
+<p><b>Before a parent says yes.</b> On the child’s device, choosing “Under 13” makes a kids account that can’t do anything yet: it shows a code for the parent. Nothing about the child is sent to us. To get the parent’s answer, the child’s device connects to the connection server (section 3), which sees its harmonie ID and IP address, as for every account. Only once we have said yes and the parent’s harmonie brings the answer does the child’s device also use our post box (section 3), which then sees the same.</p>
 <p><b>What we get from a parent.</b> The parent opens the code in harmonie on their own device, reads what a kids account is, and asks us to check that they are the child’s parent or guardian, in one of two ways: a short video call with us on harmonie (we don’t record it), or a photo of a form they sign. What they send is sealed so that only our own device can open it: the parent’s name on harmonie, the child’s first name, the parent’s and the child’s harmonie IDs, and, for the form, its photo. We use it only to check the parent’s permission, and our answer is a signature that names the two accounts.</p>
 <p><b>What a kids account shares, and with whom.</b> Like every account, a kids account keeps its messages, photos, videos, voice notes and contacts on the child’s device and the devices of the friends they talk to, encrypted, not on our servers (sections 1 and 2). We never see a child’s messages. The child’s harmonie sends their name, picture and messages only to friends the parent approved, also in groups. The services in section 3 see technical information such as IP addresses to make harmonie work, as for everyone. We don’t show children ads, we don’t sell or share their information, and we don’t let them post publicly, search the web in harmonie, or reach people the parent hasn’t approved.</p>
 <p><b>What the parent gets.</b> The parent’s harmonie shows the child’s friends and anyone waiting for the parent’s OK, and receives a safety alert when harmonie warns the child about a message (for example, someone asking for photos, to meet, or to keep a secret), saying the kind of warning and who it was from, never the messages themselves.</p>
@@ -180,7 +181,7 @@ footer { color: var(--mute); font-size: 14px; max-width: 760px; margin: 0 auto; 
 <h2>8. How long things are kept</h2>
 <ul>
 <li>On your device: until you delete them, remove your account, or clear harmonie’s data.</li>
-<li>Messages waiting on the connection server or a notification service: only until they are delivered, or a short time.</li>
+<li>Messages waiting in our post box or a notification service: only until they are delivered, or a short time (3 minutes at most in our post box).</li>
 <li>Reports: up to one year (section 4). Daily counts: kept as totals.</li>
 <li>A parent’s request for a kids account: 30 days if unanswered; after the answer, what they sent for 90 days, and the answer for up to 3 years (section 7).</li>
 </ul>
