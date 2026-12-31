@@ -7,7 +7,7 @@
 <title>harmonie</title>
 <meta name="description" content="Messages and calls that go straight from your device to your friends' devices.">
 <meta name="theme-color" content="#111214">
-<meta name="harmonie-version" content="35">
+<meta name="harmonie-version" content="36">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -39,6 +39,8 @@
 <link rel="modulepreload" href="js/camera.js">
 <link rel="modulepreload" href="js/hub.js">
 <link rel="modulepreload" href="js/chorus.js">
+<link rel="modulepreload" href="js/instant.js">
+<link rel="modulepreload" href="js/keys.js">
 <link rel="modulepreload" href="js/pages.js">
 <link rel="modulepreload" href="js/pwcheck.js">
 <link rel="modulepreload" href="js/guard.js">
@@ -139,6 +141,7 @@
           <div class="cx-field">
             <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
             <button type="button" class="ib sm" data-act="emoji" data-icon="smile" aria-label="Emoji"></button>
+            <button type="button" class="ib sm" id="kbBtn" data-act="hkb" data-icon="keyboard" aria-label="harmonie’s keyboard" aria-pressed="false" hidden></button>
             <button type="button" class="ib sm" id="camBtn" data-act="camera" data-icon="camera" aria-label="Camera: send a photo or video"></button>
           </div>
           <button type="button" class="ib round soft" id="micBtn" data-act="mic" data-icon="mic" aria-label="Record a voice message"></button>
