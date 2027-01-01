@@ -24,29 +24,30 @@ import{esc as r,icon as i}from"./ui.js";const m=/^h[a-z2-7]{25}$/,y=/^[a-z2-7]{2
     <p>I have read harmonie’s notice to parents and its Privacy Policy, and I agree to ${a} using a harmonie kids account, with me as their parent on harmonie.</p>
     <p>Code: <b class="mono">${r(f(e.id))}</b></p>
     <p>My full name: ______________<br>Signature: ______________<br>Date: ______________</p>
-  </div>`}function Y(e,{avatar:a,knows:s,when:t}){const n=r(e.name||"your child"),d=(e.asks||[]).map(o=>`<div class="kid-row">${a(o)}<span class="tx"><b>${r(o.name||"Someone")}</b>
+  </div>`}function Y(e,{avatar:a,knows:s,when:t}){const n=r(e.name||"your child"),c=(e.asks||[]).map(o=>`<div class="kid-row">${a(o)}<span class="tx"><b>${r(o.name||"Someone")}</b>
       <small>${o.in?`Asked to be friends with ${n}`:`${n} wants to be friends with them`} · ${s(o.id)?"also your friend":"not one of your friends"}</small><small class="mono">${r(o.id)}</small></span>
-      <span class="kid-acts"><button type="button" class="btn sm" data-kid="no" data-id="${r(o.id)}">No</button><button type="button" class="btn sm primary" data-kid="yes" data-id="${r(o.id)}">Yes</button></span></div>`).join(""),c=(e.friends||[]).map(o=>`<div class="kid-row">${a(o)}<span class="tx"><b>${r(o.name||"Friend")}</b><small class="mono">${r(o.id)}</small></span>
+      <span class="kid-acts"><button type="button" class="btn sm" data-kid="no" data-id="${r(o.id)}">No</button><button type="button" class="btn sm primary" data-kid="yes" data-id="${r(o.id)}">Yes</button></span></div>`).join(""),d=(e.friends||[]).map(o=>`<div class="kid-row">${a(o)}<span class="tx"><b>${r(o.name||"Friend")}</b><small class="mono">${r(o.id)}</small></span>
       <span class="kid-acts"><button type="button" class="btn sm" data-kid="remove" data-id="${r(o.id)}">Remove</button></span></div>`).join(""),l=(e.alerts||[]).slice().sort((o,p)=>p.at-o.at).slice(0,30).map(o=>`<li>${i("shield")}<span>${r(g(o,e.name))}<small>${r(t(o.at))}</small></span></li>`).join(""),h=e.acct?`<div class="kid-row"><span class="tx"><b>Another account</b><small>${n} asks to add another account on their device. It will be a kids account too, and you say yes to it the same way.</small></span>
       <span class="kid-acts"><button type="button" class="btn sm" data-kid="acctno">No</button><button type="button" class="btn sm primary" data-kid="acctyes">Yes</button></span></div>`:"";return`${e.paused?`<p class="warnbox">${i("shield")}<span><b>${n}’s harmonie is paused.</b> They can’t send or get messages or calls until you turn it back on.</span></p>`:""}
-    <h3>Waiting for your OK</h3>${h}${d||h?d:`<p class="fine">Nobody right now. When ${n} wants a new friend, it shows here.</p>`}
-    <h3>Friends</h3>${c||'<p class="fine">None yet, apart from you.</p>'}
+    <h3>Waiting for your OK</h3>${h}${c||h?c:`<p class="fine">Nobody right now. When ${n} wants a new friend, it shows here.</p>`}
+    <h3>Friends</h3>${d||'<p class="fine">None yet, apart from you.</p>'}
     <h3>Safety alerts</h3>${l?`<ul class="kid-alerts">${l}</ul>`:`<p class="fine">None. When harmonie warns ${n} about a message, you hear about it here.</p>`}
     <p class="fine">${n}’s chats stay private: you see who they talk to, not what they say.</p>
     <div class="list">
       <button type="button" data-kid="${e.paused?"resume":"pause"}">${i(e.paused?"check":"block")}<span>${e.paused?`Turn ${n}’s harmonie back on`:`Pause ${n}’s harmonie`}</span></button>
       <button type="button" data-kid="grad">${i("sparkle")}<span>${n} is 13 or older: graduate them</span></button>
       <button type="button" class="danger" data-kid="erase">${i("trash")}<span>Delete ${n}’s account</span></button>
-    </div>`}function H(e,{ready:a,name:s}){const t=r(e.name||"your child");return a?`<p>When ${t} is old enough, you can graduate them from their kids account. Here’s what changes:</p>
+    </div>`}function A(e,{ready:a,name:s}){const t=r(e.name||"your child");return a?`<p>When ${t} is old enough, you can graduate them from their kids account. Here’s what changes:</p>
     <ul class="kid-grad">
       <li><b>${t} gets a regular harmonie account</b>, with the extra protections harmonie has for 13 to 17.</li>
       <li><b>${t} chooses their own friends.</b> Friend requests waiting for your OK become theirs to answer.</li>
       <li><b>Chorus opens up</b>: ask anything, with answers from the web.</li>
       <li><b>Your part ends:</b> no more approving friends, safety alerts, pausing or deleting. ${t} looks after their account, and agrees to harmonie’s Terms themselves.</li>
       <li><b>You stay friends</b> on harmonie: ${r(s)} and ${t} can still message and call.</li>
+      <li><b>An account ${t} had before</b> can come back, with its friends and chats.</li>
     </ul>
     <p class="fine">It can’t be undone. Under 13, a child needs a kids account: graduate ${t} only once they’re 13 or older.</p>
     <label class="check"><input type="checkbox" id="kidGradOld"><span>${t} is 13 or older, and I’m their parent or guardian.</span></label>
     <p class="err" id="kidGradErr" role="alert" hidden></p>
     <div class="actions"><button class="btn" data-kid="back">Back</button><button class="btn primary" data-kid="gradgo">${i("sparkle")}Graduate ${t}</button></div>`:`<p class="warnbox">${i("shield")}<span><b>${t}’s harmonie needs updating first.</b> Have ${t} close harmonie fully and open it again, or tap <b>Update</b> when harmonie offers it. Then come back here.</span></p>
-    <div class="actions"><button class="btn" data-kid="back">Back</button></div>`}async function I(e,a=7e5){const s=await createImageBitmap(e);let t=s.width,n=s.height,d=.85;const c=Math.max(t,n);c>2e3&&(t=Math.round(t*2e3/c),n=Math.round(n*2e3/c));const l=document.createElement("canvas");for(let h=0;h<8;h++){l.width=t,l.height=n;const o=l.getContext("2d");o.fillStyle="#fff",o.fillRect(0,0,t,n),o.drawImage(s,0,0,t,n);const p=l.toDataURL("image/jpeg",d);if(p.length<=a)return s.close?.(),p;d>.6?d-=.12:(t=Math.round(t*.8),n=Math.round(n*.8))}throw s.close?.(),new Error("too big")}export{m as ID_RE,x as alertKinds,g as alertText,f as formCode,S as formHtml,H as gradHtml,$ as knockProof,w as linkFor,_ as linkOk,C as noticeHtml,Y as pageHtml,v as parseLink,I as shrink,T as waitHtml};
+    <div class="actions"><button class="btn" data-kid="back">Back</button></div>`}async function H(e,a=7e5){const s=await createImageBitmap(e);let t=s.width,n=s.height,c=.85;const d=Math.max(t,n);d>2e3&&(t=Math.round(t*2e3/d),n=Math.round(n*2e3/d));const l=document.createElement("canvas");for(let h=0;h<8;h++){l.width=t,l.height=n;const o=l.getContext("2d");o.fillStyle="#fff",o.fillRect(0,0,t,n),o.drawImage(s,0,0,t,n);const p=l.toDataURL("image/jpeg",c);if(p.length<=a)return s.close?.(),p;c>.6?c-=.12:(t=Math.round(t*.8),n=Math.round(n*.8))}throw s.close?.(),new Error("too big")}export{m as ID_RE,x as alertKinds,g as alertText,f as formCode,S as formHtml,A as gradHtml,$ as knockProof,w as linkFor,_ as linkOk,C as noticeHtml,Y as pageHtml,v as parseLink,H as shrink,T as waitHtml};
